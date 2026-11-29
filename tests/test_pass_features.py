@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from noisemaker_cpu.kernel_loader import load_kernel
-from noisemaker_cpu.pass_runner import Ctx, run_pass, run_pass_deriv
+from noisemaker_cpu.pass_runner import Ctx, run_pass, run_pass_deriv, run_pass_mrt
 from noisemaker_cpu.runtime import Runtime
 from noisemaker_cpu.surface import Surface
 from transpiler.codegen import emit_python
@@ -210,3 +210,40 @@ def test_run_pass_deriv_scopes_writes_to_the_viewport_box():
     assert np.all(rows[2:, 2:] == np.float32(0.25))
     assert np.all(rows[2:, :2, 0] > 0)
     assert np.all(rows[2:, :2, 3] == np.float32(1))
+
+
+def test_run_pass_mrt_scopes_writes_to_the_viewport_box():
+    """An MRT kernel in a viewport-scoped pass writes every attachment only
+    inside the box on the pre-restored destinations, like the -cpu
+    runCanonicalMrtPass viewport loop."""
+
+    source = """
+        layout(location = 0) out vec4 outA;
+        layout(location = 1) out vec4 outB;
+        void main() {
+            outA = vec4(gl_FragCoord.x, 0.0, 0.0, 1.0);
+            outB = vec4(0.0, gl_FragCoord.y, 0.0, 1.0);
+        }
+    """
+    normalized = normalize(source, {})
+    kernel = load_kernel(emit_python(parse(normalized["source"]), normalized["outputs"], normalized["varyings"]))
+    assert kernel.output_names == ("outA", "outB")
+
+    destinations = [Surface(4, 4), Surface(4, 4)]
+    for d in destinations:
+        d.data[:] = 0.25
+    surfaces = run_pass_mrt(kernel, Ctx(Runtime()), 4, 4, destinations=destinations, viewport={"x": 0, "y": 0, "w": 2, "h": 2})
+
+    assert surfaces[0] is destinations[0]
+    assert surfaces[1] is destinations[1]
+    rows0 = surfaces[0].data.reshape(4, 4, 4)
+    rows1 = surfaces[1].data.reshape(4, 4, 4)
+    # The box covers the bottom two presented rows, columns 0..1.
+    assert np.all(rows0[:2] == np.float32(0.25))
+    assert np.all(rows0[2:, 2:] == np.float32(0.25))
+    assert np.all(rows0[2:, :2, 0] > 0)
+    assert np.all(rows0[2:, :2, 3] == np.float32(1))
+    assert np.all(rows1[:2] == np.float32(0.25))
+    assert np.all(rows1[2:, 2:] == np.float32(0.25))
+    assert np.all(rows1[2:, :2, 1] > 0)
+    assert np.all(rows1[2:, :2, 3] == np.float32(1))
