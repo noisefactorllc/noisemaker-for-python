@@ -87,13 +87,17 @@ def blend_pass_output(blend, destination: Surface, previous: Surface | None):
         row[:] = src * _blend_weight(src_factor, src, dst) + dst * _blend_weight(dst_factor, src, dst)
 
 
-def run_pass_deriv(kernel, ctx: Ctx, width: int, height: int) -> Surface:
+def run_pass_deriv(kernel, ctx: Ctx, width: int, height: int, destination: Surface | None = None, viewport: dict | None = None) -> Surface:
     """Pass runner for kernels using dFdx/dFdy/fwidth. Mirrors the reference
     engine's wrapDerivatives: derivatives are computed in bottom-left pixel space
     over 2x2 quads. Each quad's 4 corners are probed in 'record' mode (arguments
     captured, no edge clamping — probes may fall outside the image like the GPU);
-    each real pixel then replays with FINE derivatives selected by its parity."""
-    surf = Surface(width, height)
+    each real pixel then replays with FINE derivatives selected by its parity.
+    `destination` receives the writes (fresh when None); `viewport` scopes the
+    pixels the kernel covers to the box like run_pass — the -cpu port wraps
+    derivative quad probing inside the kernel binding, so its single runPass
+    covers derivatives under a viewport too."""
+    surf = destination if destination is not None else Surface(width, height)
     data = surf.data
     rt = ctx.rt
     fw, fh = float(width), float(height)
@@ -112,9 +116,10 @@ def run_pass_deriv(kernel, ctx: Ctx, width: int, height: int) -> Surface:
 
     lane_cache = {}  # (quadX, quadY) -> [LL, LR, UL, UR] logs
     diff_cache = {}  # (quadX, quadY, xParity, yParity) -> fine diffs
-    for y in range(height):
+    row_start, row_end, col_start, col_end = _viewport_rows_cols(viewport, width, height)
+    for y in range(row_start, row_end):
         fy = height - y - 0.5
-        for x in range(width):
+        for x in range(col_start, col_end):
             fx = x + 0.5
             pixel_x = x
             pixel_y = height - 1 - y  # bottom-left pixel row
@@ -143,18 +148,24 @@ def run_pass_deriv(kernel, ctx: Ctx, width: int, height: int) -> Surface:
     return surf
 
 
-def run_pass(kernel, ctx: Ctx, width: int, height: int) -> Surface:
-    surf = Surface(width, height)
+def run_pass(kernel, ctx: Ctx, width: int, height: int, destination: Surface | None = None, viewport: dict | None = None) -> Surface:
+    """Run one pixel pass. `destination` receives the writes (fresh when None);
+    `viewport` (a resolved box, see renderer._pass_viewport_box) scopes the
+    pixels the kernel covers to the box on the full-size attachment, leaving
+    the restored backdrop outside it — port of noisemaker-cpu pass-runner's
+    viewport handling."""
+    surf = destination if destination is not None else Surface(width, height)
     data = surf.data
     out = [0.0, 0.0, 0.0, 0.0]
     fw = float(width)
     fh = float(height)
     if ctx.resolution is None:
         ctx.resolution = np.array([fw, fh], dtype=F32)
-    for y in range(height):
+    row_start, row_end, col_start, col_end = _viewport_rows_cols(viewport, width, height)
+    for y in range(row_start, row_end):
         fy = height - y - 0.5
         base = y * width * 4
-        for x in range(width):
+        for x in range(col_start, col_end):
             fx = x + 0.5
             ctx.frag_coord = np.array([fx, fy, 0.0, 1.0], dtype=F32)
             ctx.uv = np.array([fx / fw, fy / fh], dtype=F32)
@@ -167,22 +178,40 @@ def run_pass(kernel, ctx: Ctx, width: int, height: int) -> Surface:
     return surf
 
 
-def run_pass_mrt(kernel, ctx: Ctx, width: int, height: int) -> list[Surface]:
+def _viewport_rows_cols(viewport, width, height):
+    """Bottom-of-presented-image box: authored y=0 addresses the bottom row.
+    None covers the whole attachment."""
+    if viewport is None:
+        return 0, height, 0, width
+    row_start = max(0, height - viewport["y"] - viewport["h"])
+    row_end = min(height, height - viewport["y"])
+    col_start = max(0, viewport["x"])
+    col_end = min(width, viewport["x"] + viewport["w"])
+    return row_start, row_end, col_start, col_end
+
+
+def run_pass_mrt(kernel, ctx: Ctx, width: int, height: int, destinations: list[Surface] | None = None, viewport: dict | None = None) -> list[Surface]:
     """Run a kernel with multiple ``out vec4`` declarations into one surface
-    per declared output, preserving declaration/location order."""
+    per declared output, preserving declaration/location order. `destinations`
+    receives the writes (fresh surfaces when None); `viewport` scopes the
+    kernel's pixel loop to the box like run_pass."""
     output_names = getattr(kernel, "output_names", ())
     if len(output_names) < 2:
         raise ValueError("run_pass_mrt requires a kernel with at least two outputs")
-    surfaces = [Surface(width, height) for _ in output_names]
+    if destinations is None:
+        surfaces = [Surface(width, height) for _ in output_names]
+    else:
+        surfaces = list(destinations)
     outputs = [[0.0, 0.0, 0.0, 0.0] for _ in output_names]
     fw = float(width)
     fh = float(height)
     if ctx.resolution is None:
         ctx.resolution = np.array([fw, fh], dtype=F32)
-    for y in range(height):
+    row_start, row_end, col_start, col_end = _viewport_rows_cols(viewport, width, height)
+    for y in range(row_start, row_end):
         fy = height - y - 0.5
         base = y * width * 4
-        for x in range(width):
+        for x in range(col_start, col_end):
             fx = x + 0.5
             ctx.frag_coord = np.array([fx, fy, 0.0, 1.0], dtype=F32)
             ctx.uv = np.array([fx / fw, fy / fh], dtype=F32)

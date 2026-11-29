@@ -414,15 +414,17 @@ def _round_half_up(value) -> int:
     return math.floor(value + 0.5)
 
 
-def _size_component(spec, params, full_size, resources=None, axis="width"):
+def _size_component(spec, params, full_size, resources=None, axis="width", minimum=1):
+    # `minimum` mirrors the -cpu textureDimension's min bound: 1 for texture
+    # dimensions, 0 for pass-viewport origins (an authored 0 stays 0).
     if spec is None or (
         isinstance(spec, str) and spec in {"input", "screen", "auto", "resolution", "100%"}
     ):
         return full_size
     if isinstance(spec, (int, float)):
-        return max(1, _round_half_up(spec))
+        return max(minimum, _round_half_up(spec))
     if isinstance(spec, str) and spec.endswith("%"):
-        return max(1, _round_half_up(full_size * float(spec[:-1]) / 100))
+        return max(minimum, _round_half_up(full_size * float(spec[:-1]) / 100))
     if isinstance(spec, dict):
         input_override = spec.get("inputOverride")
         if input_override and resources and resources.get(input_override) is not None:
@@ -443,10 +445,10 @@ def _size_component(spec, params, full_size, resources=None, axis="width"):
                 value = float(value) ** spec["power"]
             if has_transform and spec["param"] not in params and "default" in spec:
                 value = spec["default"]
-            return max(1, _round_half_up(value))
+            return max(minimum, _round_half_up(value))
         if "screenDivide" in spec:
             divisor = max(1, float(params.get(spec["screenDivide"], spec.get("default", 1))))
-            return max(1, math.ceil(full_size / divisor))
+            return max(minimum, math.ceil(full_size / divisor))
         if "scale" in spec:
             computed = math.floor(full_size * spec["scale"])
             clamp = spec.get("clamp")
@@ -455,7 +457,7 @@ def _size_component(spec, params, full_size, resources=None, axis="width"):
                     computed = max(clamp["min"], computed)
                 if "max" in clamp:
                     computed = min(clamp["max"], computed)
-            return max(1, computed)
+            return max(minimum, computed)
     return full_size
 
 
@@ -473,7 +475,52 @@ def _particle_state_dimensions(params):
     return size, size
 
 
-def _destination_spec(effect, render_pass, name, params, width, height, attachments, particle_targets):
+def _pass_viewport_box(render_pass, dest_width, dest_height, params, canvas_width, canvas_height):
+    """Resolves an authored pass viewport to attachment pixels (port of
+    noisemaker-for-cpu renderer.js passViewportBox). Authored y=0 addresses the
+    bottom row of the presented image; omitted and null origins resolve to 0.
+    Unspecified w/h cover the whole attachment; percentage and { param } forms
+    resolve against the render canvas like the -cpu ctx."""
+    spec = render_pass.get("viewport")
+    if not isinstance(spec, dict):
+        return None
+    x = spec.get("x")
+    y = spec.get("y")
+    # An explicitly null w/h reaches the -cpu textureDimension unchanged and
+    # raises there (typeof null is "object" but null is falsy, so it falls
+    # through to the unsupported-dimension TypeError); an absent one covers
+    # the whole attachment.
+    w_spec = spec.get("w") if "w" in spec else spec.get("width")
+    h_spec = spec.get("h") if "h" in spec else spec.get("height")
+    has_w = "w" in spec or "width" in spec
+    has_h = "h" in spec or "height" in spec
+    if has_w and w_spec is None:
+        raise TypeError("Unsupported canonical texture dimension null")
+    if has_h and h_spec is None:
+        raise TypeError("Unsupported canonical texture dimension null")
+    return {
+        "x": 0 if x is None else _size_component(x, params, canvas_width, axis="width", minimum=0),
+        "y": 0 if y is None else _size_component(y, params, canvas_height, axis="height", minimum=0),
+        "w": dest_width if not has_w else _size_component(w_spec, params, canvas_width, axis="width"),
+        "h": dest_height if not has_h else _size_component(h_spec, params, canvas_height, axis="height"),
+    }
+
+
+def _restore_pass_backdrop(render_pass, destination, previous):
+    """Port of noisemaker-for-cpu renderer.js restorePassBackdrop: a pass
+    declaring `clear` starts its attachments transparent black (the render-pass
+    colour loadOp); otherwise the previous attachment contents accumulate across
+    iterations, and a previous surface of a different shape restores as a
+    clear."""
+    if render_pass.get("clear"):
+        destination.clear()
+    elif previous is not None and previous.data.shape == destination.data.shape:
+        destination.data[:] = previous.data
+    else:
+        destination.clear()
+
+
+def _destination_spec(effect, name, params, width, height, attachments, particle_targets):
     textures = effect.get("textures") or {}
     target = attachments.get(name)
     if particle_targets is not None and is_particle_state_name(name):
@@ -483,13 +530,12 @@ def _destination_spec(effect, render_pass, name, params, width, height, attachme
         return _particle_state_dimensions(params), _PARTICLE_STATE_FORMATS.get(name, "rgba16f")
     if isinstance(target, _TextureBinding):
         return (target.surface.width, target.surface.height), target.surface.format or "rgba16f"
+    # Destination sizes come from the texture spec, never the pass viewport
+    # (noisemaker-for-cpu canonicalDestination): an authored viewport bounds the
+    # pixels a pass renders, not the attachment it renders on.
     texture = textures.get(name, {})
-    viewport = render_pass.get("viewport") or {}
     size = tuple(
-        _size_component(
-            viewport.get(axis[0], viewport.get(axis, texture.get(axis[0], texture.get(axis)))),
-            params, full_size, attachments, axis,
-        )
+        _size_component(texture.get(axis[0], texture.get(axis)), params, full_size, attachments, axis)
         for axis, full_size in (("width", width), ("height", height))
     )
     return size, texture.get("format", "rgba16f")
@@ -873,8 +919,7 @@ def _render_effect_once(
                         if surf is None:
                             surf = blank
                     elif surf is None and particle_targets is not None and is_particle_state_name(source):
-                        size, fmt = _destination_spec(eff, p, source, param_values, width, height,
-                                                      attachments, particle_targets)
+                        size, fmt = _destination_spec(eff, source, param_values, width, height, attachments, particle_targets)
                         surf = Surface(*size)
                         surf.format = fmt
                         attachments[source] = surf
@@ -888,7 +933,7 @@ def _render_effect_once(
             target = attachments.get(out_names[0]) if out_names else None
             prior_output = _texture_surface(target)
             destinations = {
-                name: _destination_spec(eff, p, name, param_values, width, height, resources, particle_targets)
+                name: _destination_spec(eff, name, param_values, width, height, resources, particle_targets)
                 for name in out_names
             }
             if not out_names:
@@ -904,21 +949,29 @@ def _render_effect_once(
             resolution_width, resolution_height = (width, height) if len(out_names) > 1 else (pass_width, pass_height)
             pass_resolution = np.array([float(resolution_width), float(resolution_height)], dtype=F32)
             pass_uniforms.update({"resolution": pass_resolution})
+            # An authored pass viewport scopes the pixels the pass renders on
+            # its (texture-spec-sized) attachment (noisemaker-for-cpu
+            # passViewportBox): the MRT box covers its destinations, the
+            # single-output box defaults to the full frame.
+            viewport = _pass_viewport_box(
+                p,
+                pass_width if len(out_names) > 1 else width,
+                pass_height if len(out_names) > 1 else height,
+                param_values,
+                width,
+                height,
+            )
             mesh_op = get_mesh_op(effect_id, p["program"]) if p.get("drawMode") == "triangles" else None
             draw_op = mesh_op or (get_draw_op(effect_id, p["program"]) if p.get("drawMode") else None)
             produced = []
             if mesh_op is not None:
                 destination = Surface(pass_width, pass_height)
-                prior = prior_output
-                if prior is not None and prior.data.shape == destination.data.shape:
-                    destination.data[:] = prior.data
+                _restore_pass_backdrop(p, destination, prior_output)
                 mesh_op(textures, destination, pass_uniforms, p, external_inputs=external_inputs)
                 produced = [destination]
             elif draw_op is not None:
                 destination = Surface(pass_width, pass_height)
-                prior = prior_output
-                if prior is not None and prior.data.shape == destination.data.shape:
-                    destination.data[:] = prior.data
+                _restore_pass_backdrop(p, destination, prior_output)
                 # The adapter sees the attachment's declared format like the
                 # sibling's destination.format (set at surface creation).
                 destination.format = pass_format
@@ -939,10 +992,28 @@ def _render_effect_once(
                     kernel = adapter(rt, kernel)
                 if len(out_names) > 1:
                     out_names = [outputs[name] for name in kernel.output_names]
-                    produced = run_pass_mrt(kernel, ctx, pass_width, pass_height)
+                    if viewport is not None:
+                        # A boxed MRT pass restores each attachment's backdrop
+                        # before the kernel covers only the box, like the -cpu
+                        # runCanonicalMrtPass call sites.
+                        dest_surfaces = [Surface(pass_width, pass_height) for _ in out_names]
+                        for name, dest_surface in zip(out_names, dest_surfaces, strict=True):
+                            _restore_pass_backdrop(p, dest_surface, _texture_surface(resources.get(name)))
+                        produced = run_pass_mrt(
+                            kernel, ctx, pass_width, pass_height, destinations=dest_surfaces, viewport=viewport
+                        )
+                    else:
+                        produced = run_pass_mrt(kernel, ctx, pass_width, pass_height)
                 else:
                     runner = run_pass_deriv if getattr(kernel, "uses_derivatives", False) else run_pass
-                    produced = [runner(kernel, ctx, pass_width, pass_height)]
+                    if viewport is not None:
+                        destination = Surface(pass_width, pass_height)
+                        _restore_pass_backdrop(p, destination, prior_output)
+                        produced = [
+                            runner(kernel, ctx, pass_width, pass_height, destination=destination, viewport=viewport)
+                        ]
+                    else:
+                        produced = [runner(kernel, ctx, pass_width, pass_height)]
             for attach_name, surface in zip(out_names, produced, strict=True):
                 target = attachments.get(attach_name)
                 prior = _texture_surface(target)

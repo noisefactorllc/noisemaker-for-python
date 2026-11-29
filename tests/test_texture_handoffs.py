@@ -23,7 +23,7 @@ def effect(*passes, kind="filter", iterated=False, **fields):
     return {"namespace": "probe", "kind": kind, "params": params, "iterated": iterated, "passes": passes, **fields}
 
 
-def render_probes(monkeypatch, definitions, **kernels):
+def render_probes(monkeypatch, definitions, *, width=2, height=2, **kernels):
     effects = {"probe/" + name: spec for name, spec in definitions.items()}
 
     def fill_pixel(ctx, out):
@@ -37,7 +37,7 @@ def render_probes(monkeypatch, definitions, **kernels):
     monkeypatch.setattr(renderer, "_kernel_for", programs.__getitem__)
 
     def render(chain):
-        return renderer.render_dsl(f"search probe\n{chain}.write(o0)\nrender(o0)", width=2, height=2)
+        return renderer.render_dsl(f"search probe\n{chain}.write(o0)\nrender(o0)", width=width, height=height)
 
     return render
 
@@ -196,28 +196,43 @@ def test_storage_reader_sees_only_its_chain(monkeypatch):
 
 
 @pytest.mark.parametrize("iterated", [False, True])
-@pytest.mark.parametrize("final_viewport,size", [({"w": 1, "h": 1}, (1, 1)), ({}, (2, 2))])
-def test_local_storage_sized_for_each_write(monkeypatch, iterated, final_viewport, size):
+@pytest.mark.parametrize("final_viewport", [{"w": 1, "h": 1}, {}])
+def test_local_storage_sized_for_each_write(monkeypatch, iterated, final_viewport):
+    """A pass viewport bounds the pixels a pass renders, not the attachment:
+    both writes land on the texture-spec-sized (full-canvas) attachment, the
+    first scoped to its box, the second keeping the first write as its
+    restored backdrop outside its own box."""
     first = fill("work", 0.25, storage=True) | {"viewport": {"w": 2, "h": 1}}
     second = fill("work", 0.75, storage=True) | {"viewport": final_viewport}
     source = effect(first, second, kind="generator", iterated=iterated, outputTex="work")
     result = render_probes(monkeypatch, {"source": source})("source()")
 
-    assert (result.width, result.height) == size
-    assert result.to_rgba8() == bytes([191]) * (4 * size[0] * size[1])
+    assert (result.width, result.height) == (2, 2)
+    if final_viewport:
+        # The 1x1 box covers the bottom-left pixel; the restored backdrop keeps
+        # the first write everywhere else (top row was outside the first box).
+        assert result.to_rgba8() == bytes([0] * 8 + [191] * 4 + [64] * 4)
+    else:
+        assert result.to_rgba8() == bytes([191]) * 16
 
 
-@pytest.mark.parametrize("iterated,expected", [(False, (1, 1)), (True, (3, 3))])
+@pytest.mark.parametrize("iterated", [False, True])
 @pytest.mark.parametrize("name, group_format", [("global_xyz", "rgba32f"), ("global_rgba", "rgba8")])
-def test_only_group_particle_storage_uses_state_size(monkeypatch, iterated, expected, name, group_format):
+def test_only_group_particle_storage_uses_state_size(monkeypatch, iterated, name, group_format):
     write = fill(name, 0.5001, storage=True) | {"viewport": {"w": 1, "h": 1}}
     source = effect(write, kind="generator", iterated=iterated, outputTex=name)
     source["params"]["stateSize"] = {"type": "int", "default": 3}
     result = render_probes(monkeypatch, {"source": source})("source()")
-    assert (result.width, result.height) == expected
+    # The viewport no longer sizes the destination: non-iterated storage lands
+    # on a full-canvas attachment, iterated group state keeps the state size.
+    assert (result.width, result.height) == ((2, 2) if not iterated else (3, 3))
     assert result.format == (group_format if iterated else "rgba16f")
     expected_value = {"rgba32f": 0.5001, "rgba8": 128 / 255, "rgba16f": 0.5}[result.format]
-    assert result.data[0] == np.float32(expected_value)
+    # The 1x1 box covers the attachment's bottom-left pixel; the fresh
+    # attachment's restored backdrop stays transparent elsewhere.
+    box = result.data[((result.height - 1) * result.width) * 4]
+    assert box == np.float32(expected_value)
+    assert result.data[0] == np.float32(0)
 
 
 def test_declared_group_particle_target_keeps_its_dimensions(monkeypatch):
@@ -274,7 +289,11 @@ def test_writing_plain_input_uses_pass_viewport(monkeypatch):
     result = render_probes(monkeypatch, {"source": source, "edit": effect(write, outputTex="inputTex")})(
         "source().edit()"
     )
-    assert (result.width, result.height) == (1, 1)
+    # The write lands on a full-canvas attachment sized from the texture spec;
+    # the viewport box covers the bottom-left pixel and the restored backdrop
+    # keeps the source image everywhere else.
+    assert (result.width, result.height) == (2, 2)
+    assert result.to_rgba8() == bytes([64] * 8 + [128] * 4 + [64] * 4)
 
 
 @pytest.mark.parametrize("iterated", [False, True])
@@ -571,3 +590,49 @@ def test_standalone_can_publish_its_original_input(monkeypatch, destination):
     supplied.data[:] = 0.25
     frame = renderer.render_effect("probe/filter", inputs={"inputTex": supplied}, width=1, height=1)
     assert frame is supplied
+
+
+def test_viewport_boxed_pass_keeps_the_base_content_outside_the_box(monkeypatch):
+    """Mirrors noisemaker-for-cpu's canonical-render-graph viewportBox fixture:
+    a base fill then a viewport-boxed inset over the same attachment."""
+    base = fill("outputTex", 0)
+    inset = fill("outputTex", 1) | {"clear": False, "viewport": {"x": 0, "y": 0, "w": 32, "h": 32}}
+    source = effect(base, inset, kind="generator", outputTex="outputTex")
+    result = render_probes(monkeypatch, {"source": source}, width=64, height=64)("source()")
+
+    assert (result.width, result.height) == (64, 64)
+    rows = result.data.reshape(64, 64, 4)
+    # Bottom-of-presented-image convention: authored y=0 addresses the bottom
+    # row, so the box covers top-down rows 32..63, columns 0..31.
+    assert np.all(rows[:32] == 0)
+    assert np.all(rows[32:, :32] == np.float32(1))
+    assert np.all(rows[32:, 32:] == 0)
+
+
+def test_null_viewport_origins_resolve_to_zero(monkeypatch):
+    """Mirrors noisemaker-for-cpu's canonical-render-graph viewportNullOrigin
+    fixture: a null origin resolves to 0,0 like an omitted one."""
+    base = fill("outputTex", 0)
+    inset = fill("outputTex", 1) | {"clear": False, "viewport": {"x": None, "y": None, "w": 16, "h": 16}}
+    source = effect(base, inset, kind="generator", outputTex="outputTex")
+    result = render_probes(monkeypatch, {"source": source}, width=64, height=64)("source()")
+
+    rows = result.data.reshape(64, 64, 4)
+    assert np.all(rows[:48] == 0)
+    assert np.all(rows[48:, :16] == np.float32(1))
+    assert np.all(rows[48:, 16:] == 0)
+
+
+def test_clear_pass_starts_its_attachment_transparent_outside_its_box(monkeypatch):
+    """A pass declaring clear starts transparent black (the render-pass colour
+    loadOp) even over an existing attachment; without the flag the previous
+    contents accumulate."""
+    base = fill("work", 0.25)
+    wiped = fill("work", 0.75) | {"clear": True, "viewport": {"w": 1, "h": 1}}
+    source = effect(base, wiped, kind="generator", outputTex="work")
+    result = render_probes(monkeypatch, {"source": source})("source()")
+
+    rows = result.data.reshape(2, 2, 4)
+    assert np.all(rows[0] == 0)
+    assert np.all(rows[1][0] == np.float32(0.75))
+    assert np.all(rows[1][1] == 0)

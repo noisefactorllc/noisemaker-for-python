@@ -1,8 +1,10 @@
 import numpy as np
+import pytest
 
 from noisemaker_cpu.kernel_loader import load_kernel
-from noisemaker_cpu.pass_runner import Ctx
+from noisemaker_cpu.pass_runner import Ctx, run_pass, run_pass_deriv
 from noisemaker_cpu.runtime import Runtime
+from noisemaker_cpu.surface import Surface
 from transpiler.codegen import emit_python
 from transpiler.parser import parse
 from transpiler.preprocess import normalize
@@ -85,3 +87,126 @@ def test_texture_dimensions_ported_cpu_specs():
     assert _texture_dimensions({"width": 2.5, "height": "50%"}, {}, 9, 9) == (3, 5)
     assert _texture_dimensions({"width": {"param": "size", "multiply": 0.5}}, {"size": 5}, 80, 40) == (3, 40)
     assert _texture_dimensions({"width": "25%"}, {}, 6, 6) == (2, 6)
+
+
+def test_pass_viewport_box_resolves_origins_dims_and_fallbacks():
+    """Mirrors noisemaker-for-cpu's passViewportBox: null origins resolve to 0
+    (min bound 0, not 1), percentages resolve against the render canvas, and
+    unspecified w/h cover the whole attachment."""
+    from noisemaker_cpu.renderer import _pass_viewport_box
+
+    assert _pass_viewport_box({}, 6, 5, {}, 9, 9) is None
+    # An empty viewport object still resolves to the full-attachment box.
+    assert _pass_viewport_box({"viewport": {}}, 6, 5, {}, 9, 9) == {"x": 0, "y": 0, "w": 6, "h": 5}
+    # Omitted and null origins resolve to 0; an authored 0 stays 0.
+    assert _pass_viewport_box({"viewport": {"w": 16, "h": 16}}, 64, 64, {}, 64, 64) == {
+        "x": 0,
+        "y": 0,
+        "w": 16,
+        "h": 16,
+    }
+    assert _pass_viewport_box({"viewport": {"x": None, "y": None, "w": 16, "h": 16}}, 64, 64, {}, 64, 64) == {
+        "x": 0,
+        "y": 0,
+        "w": 16,
+        "h": 16,
+    }
+    assert _pass_viewport_box({"viewport": {"x": 0, "y": 0, "w": 1, "h": 1}}, 4, 4, {}, 4, 4) == {
+        "x": 0,
+        "y": 0,
+        "w": 1,
+        "h": 1,
+    }
+    # Percentage forms resolve against the render canvas, not the attachment.
+    assert _pass_viewport_box({"viewport": {"width": "50%", "height": "25%"}}, 8, 8, {}, 64, 32) == {
+        "x": 0,
+        "y": 0,
+        "w": 32,
+        "h": 8,
+    }
+    # An explicitly null w/h reaches the -cpu textureDimension unchanged and
+    # raises there like any other unsupported dimension.
+    with pytest.raises(TypeError, match="Unsupported canonical texture dimension null"):
+        _pass_viewport_box({"viewport": {"w": None, "h": None}}, 6, 5, {}, 9, 9)
+
+
+def test_restore_pass_backdrop_clears_declared_passes_and_restores_others():
+    """Mirrors noisemaker-for-cpu's restorePassBackdrop unit test."""
+    from noisemaker_cpu.renderer import _restore_pass_backdrop
+
+    previous = Surface(2, 2)
+    previous.data[:] = 0.5
+
+    # A `clear` pass matches the render-pass colour loadOp: the attachment
+    # starts transparent black even when a previous attachment exists.
+    cleared = Surface(2, 2)
+    cleared.data[:] = 0.25
+    _restore_pass_backdrop({"clear": True}, cleared, previous)
+    assert np.array_equal(cleared.data, np.zeros(16, dtype=np.float32))
+
+    # Without `clear` the previous contents accumulate across iterations.
+    restored = Surface(2, 2)
+    _restore_pass_backdrop({}, restored, previous)
+    assert np.array_equal(restored.data, previous.data)
+
+    # A previous attachment of a different shape restores as a clear.
+    mismatch = Surface(2, 1)
+    mismatch.data[:] = 0.75
+    _restore_pass_backdrop({}, mismatch, previous)
+    assert np.array_equal(mismatch.data, np.zeros(8, dtype=np.float32))
+
+
+def test_run_pass_scopes_writes_to_the_viewport_box():
+    """Mirrors noisemaker-for-cpu's pass-runner viewport rows/columns: authored
+    y=0 addresses the bottom row; pixels outside the box keep the backdrop."""
+
+    def frag(ctx, out):
+        out[:] = [ctx.frag_coord[0], ctx.frag_coord[1], 0.0, 1.0]
+
+    destination = Surface(4, 4)
+    destination.data[:] = 0.25
+    surface = run_pass(frag, Ctx(Runtime()), 4, 4, destination=destination, viewport={"x": 1, "y": 0, "w": 2, "h": 2})
+
+    assert surface is destination
+    rows = surface.data.reshape(4, 4, 4)
+    # Box rows: top-down 2..3; box columns: 1..2. Written pixels carry the
+    # kernel's fragCoord (bottom-left space).
+    assert np.all(rows[:2] == np.float32(0.25))
+    assert np.all(rows[2][0] == np.float32(0.25))
+    assert np.all(rows[3][0] == np.float32(0.25))
+    assert np.all(rows[2:, 3:] == np.float32(0.25))
+    assert rows[2][1][0] == np.float32(1.5)
+    assert rows[3][1][0] == np.float32(1.5)
+    assert rows[3][1][1] == np.float32(0.5)
+    assert rows[3][2][0] == np.float32(2.5)
+
+
+def test_run_pass_deriv_scopes_writes_to_the_viewport_box():
+    """A derivatives kernel in a viewport-scoped pass renders only its box on
+    the pre-restored destination, like the -cpu single runPass whose derivative
+    quad probing is wrapped inside the kernel binding."""
+
+    source = """
+        out vec4 fragColor;
+        void main() {
+            float d = fwidth(gl_FragCoord.x);
+            fragColor = vec4(gl_FragCoord.x, d, 0.0, 1.0);
+        }
+    """
+    normalized = normalize(source, {})
+    kernel = load_kernel(emit_python(parse(normalized["source"]), normalized["outputs"], normalized["varyings"]))
+    assert getattr(kernel, "uses_derivatives", False)
+
+    destination = Surface(4, 4)
+    destination.data[:] = 0.25
+    surface = run_pass_deriv(
+        kernel, Ctx(Runtime()), 4, 4, destination=destination, viewport={"x": 0, "y": 0, "w": 2, "h": 2}
+    )
+
+    assert surface is destination
+    rows = surface.data.reshape(4, 4, 4)
+    # The box covers the bottom two presented rows, columns 0..1.
+    assert np.all(rows[:2] == np.float32(0.25))
+    assert np.all(rows[2:, 2:] == np.float32(0.25))
+    assert np.all(rows[2:, :2, 0] > 0)
+    assert np.all(rows[2:, :2, 3] == np.float32(1))
