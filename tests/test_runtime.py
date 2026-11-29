@@ -84,6 +84,65 @@ def test_construct_integer_vectors_broadcast_one_scalar_and_fill_left_to_right()
     )
 
 
+def test_integer_vector_casts_match_numeric_boundaries_and_argument_lengths():
+    runtime = Runtime()
+    fixtures = (
+        (
+            np.float32,
+            [
+                float("nan"),
+                float("inf"),
+                float("-inf"),
+                0.0,
+                -0.0,
+                1.9,
+                -2.9,
+                2147483647.0,
+                2147483648.0,
+                -2147483648.0,
+                -2147483904.0,
+            ],
+            [0, 0, 0, 0, 0, 1, -2, -2147483648, -2147483648, -2147483648, 2147483392],
+            [0, 0, 0, 0, 0, 1, 4294967294, 2147483648, 2147483648, 2147483648, 2147483392],
+        ),
+        (
+            np.int32,
+            [0, 0, 1, -1, 2147483647, -2147483648],
+            [0, 0, 1, -1, 2147483647, -2147483648],
+            [0, 0, 1, 4294967295, 2147483647, 2147483648],
+        ),
+    )
+
+    for dtype, values, signed, unsigned in fixtures:
+        for width in (2, 3, 4):
+            for base, results in (("int", signed), ("uint", unsigned)):
+                for start in range(len(values)):
+                    indices = [(start + lane) % len(values) for lane in range(width)]
+                    vec = np.array([values[i] for i in indices], dtype=dtype)
+                    expected = np.array([results[i] for i in indices], dtype=np.int64)
+                    np.testing.assert_array_equal(runtime.construct(width, vec, base=base), expected)
+                    np.testing.assert_array_equal(runtime.construct(width, vec.tolist(), base=base), expected)
+                    np.testing.assert_array_equal(runtime.construct(width, vec, 0, base=base), expected)
+
+    for dtype in (np.float32, np.int32):
+        for width in (2, 3, 4):
+            for base, converted, tail in (
+                ("int", [1, -2, 3, -4, 5], -7),
+                ("uint", [1, 4294967294, 3, 4294967292, 5], 4294967289),
+            ):
+                for length in (0, width - 1, width + 1):
+                    vec = np.array([1, -2, 3, -4, 5][:length], dtype=dtype)
+                    for extra, converted_extra in ((None, 0), (0, 0), (-7, tail)):
+                        expected = list(converted[:length])
+                        if len(expected) < width:
+                            expected.append(converted_extra)
+                        while len(expected) < width:
+                            expected.append(0)
+                        expected = np.array(expected[:width], dtype=np.int64)
+                        np.testing.assert_array_equal(runtime.construct(width, vec, extra, base=base), expected)
+                        np.testing.assert_array_equal(runtime.construct(width, vec.tolist(), extra, base=base), expected)
+
+
 def test_isnan_returns_glsl_boolean_scalar_and_vector_results():
     runtime = Runtime()
 

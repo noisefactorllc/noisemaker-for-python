@@ -30,9 +30,6 @@ def test_tokenize_classifies_lexemes():
 
 
 def test_prototype_property_names_lex_as_identifiers_and_bind_as_variables():
-    # Mirrors the -cpu lexer fix (upstream e9b37133, keyword lookup limited to
-    # own properties): a lexeme named like an Object prototype property must
-    # lex as an identifier and bind as a let variable, not as a keyword.
     for name in ["toString", "valueOf", "constructor", "hasOwnProperty", "__proto__"]:
         assert tokenize_dsl(name)[0]["type"] == "identifier"
     assert [t["type"] for t in tokenize_dsl("scale.toString")] == ["identifier", "punctuation", "identifier", "eof"]
