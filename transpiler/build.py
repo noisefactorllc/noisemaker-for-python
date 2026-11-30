@@ -556,6 +556,160 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
             if source.count(old) != 1:
                 raise ValueError("renderLandscape3d exposed-face source changed")
             source = source.replace(old, new)
+    if effect_id == "render/renderLandscape3d" and program == "landscape":
+        # Upstream Noisemaker 3d798150 pins the isometric voxel ray setup and
+        # constants to exact binary32 bitcast values and computes correctly
+        # rounded division (divRound), so edge-grazing DDA rays evaluate
+        # identically across shader compilers; the billboard and isosurface
+        # branches keep their behavior. Same locked-build constraint as
+        # classicNoisedeck/effects above.
+        helpers = (
+            "#else\n"
+            "// Prevent FMA contraction and algebraic reassociation across backends.\n"
+            "float pin(float x) {\n"
+            "    float bound = 1e30 * resolution.x;\n"
+            "    return min(max(x, -bound), bound);\n"
+            "}\n"
+            "\n"
+            "vec3 pin3(vec3 v) {\n"
+            "    vec3 bound = vec3(1e30 * resolution.x);\n"
+            "    return min(max(v, -bound), bound);\n"
+            "}\n"
+            "\n"
+            "// Error of the product a * b against its rounded value p (Dekker).\n"
+            "float productError(float a, float b, float p) {\n"
+            "    float sa = pin(4097.0 * a);\n"
+            "    float ah = pin(sa - pin(sa - a));\n"
+            "    float al = a - ah;\n"
+            "    float sb = pin(4097.0 * b);\n"
+            "    float bh = pin(sb - pin(sb - b));\n"
+            "    float bl = b - bh;\n"
+            "    return pin(pin(pin(pin(ah * bh) - p) + pin(ah * bl)) + pin(al * bh)) + pin(al * bl);\n"
+            "}\n"
+            "\n"
+            "// Correctly rounded binary32 division, matching across GLSL and WGSL backends.\n"
+            "float divRound(float a, float b) {\n"
+            "    float q = pin(a / b);\n"
+            "    float p = pin(q * b);\n"
+            "    float r = pin(pin(a - p) - productError(q, b, p));\n"
+            "    return pin(q + pin(r / b));\n"
+            "}\n"
+        )
+        isoBranch = (
+            "    if (FILTERING == 0) {\n"
+            "        vec2 uv = (gl_FragCoord.xy + tileOffset - fullRes * 0.5) / fullRes.y;\n"
+            "        float aspect = fullRes.x / fullRes.y;\n"
+            "        // Fit the projected cube in either viewport orientation, with a small margin.\n"
+            "        float span = max(1.6329931619, 1.4142135624 / aspect) * size * 1.08 / max(zoom, 0.001);\n"
+            "        vec3 right = vec3(0.7071067812, 0.0, -0.7071067812);\n"
+            "        vec3 up = vec3(-0.4082482905, 0.8164965809, -0.4082482905);\n"
+            "        vec3 origin = vec3(size * 2.5) + right * (uv.x + panX) * span + up * (uv.y + panY) * span;\n"
+            "\n"
+            "        // The fixed isometric ray is (-1,-1,-1). Keeping it unnormalized gives unit DDA steps.\n"
+            "        vec3 nearT = origin - size;\n"
+            "        float enter = max(max(nearT.x, nearT.y), nearT.z);\n"
+            "        float leave = min(min(origin.x, origin.y), origin.z);\n"
+            "        if (enter >= leave) return;\n"
+            "        float distance = max(enter, 0.0);\n"
+            "        vec3 normal = vec3(0.0, 0.0, 1.0);\n"
+            "        if (nearT.y >= nearT.x && nearT.y >= nearT.z) normal = vec3(0.0, 1.0, 0.0);\n"
+            "        else if (nearT.x >= nearT.z) normal = vec3(1.0, 0.0, 0.0);\n"
+            "        IsoHit hit = traceIsosurface(origin, vec3(-1.0), distance, leave);\n"
+            "        if (hit.distance < 0.0) return;\n"
+            "        vec3 p = hit.position;\n"
+            "        if (hit.distance > distance) normal = isosurfaceNormal(p, normal);\n"
+            "        fragColor = vec4(lighting(sampleAtlasCoords(volumeCache, hit.coords, true).rgb, normal, vec3(0.5773502692)), 1.0);\n"
+            "        geoOut = vec4(normal * 0.5 + 0.5, clamp(hit.distance / (size * 4.0), 0.0, 1.0));\n"
+            "        return;\n"
+            "    }\n"
+            "\n"
+        )
+        pinnedSetup = (
+            "    // Pin isometric voxel ray setup and constants to exact binary32 values so\n"
+            "    // edge-grazing DDA rays evaluate identically across shader compilers and\n"
+            "    // GPU backends.\n"
+            "    float fitHeight = uintBitsToFloat(0x3fd105ecu);\n"
+            "    float fitWidth = uintBitsToFloat(0x3fb504f3u);\n"
+            "    float margin = uintBitsToFloat(0x3f8a3d71u);\n"
+            "    float minZoom = uintBitsToFloat(0x3a83126fu);\n"
+            "    float rightAxis = uintBitsToFloat(0x3f3504f3u);\n"
+            "    float upXZ = uintBitsToFloat(0xbed105ecu);\n"
+            "    float upY = uintBitsToFloat(0x3f5105ecu);\n"
+            "    float eps = uintBitsToFloat(0x38d1b717u);\n"
+            "    vec3 isoRight = vec3(rightAxis, 0.0, -rightAxis);\n"
+            "    vec3 isoUp = vec3(upXZ, upY, upXZ);\n"
+            "    vec2 coord = gl_FragCoord.xy;\n"
+            "    float ux = divRound(pin(pin(coord.x + tileOffset.x) - pin(fullRes.x * 0.5)), fullRes.y);\n"
+            "    float uy = divRound(pin(pin(coord.y + tileOffset.y) - pin(fullRes.y * 0.5)), fullRes.y);\n"
+            "    float aspect = divRound(fullRes.x, fullRes.y);\n"
+            "    // Fit the projected cube in either viewport orientation, with a small margin.\n"
+            "    float baseFit = max(fitHeight, divRound(fitWidth, aspect));\n"
+            "    float span = divRound(pin(pin(baseFit * size) * margin), max(zoom, minZoom));\n"
+            "    float px = pin(ux + panX);\n"
+            "    float py = pin(uy + panY);\n"
+            "    vec3 baseOrigin = vec3(pin(size * 2.5));\n"
+            "    vec3 rightOffset = pin3(pin3(isoRight * px) * span);\n"
+            "    vec3 upOffset = pin3(pin3(isoUp * py) * span);\n"
+            "    vec3 origin = pin3(pin3(baseOrigin + rightOffset) + upOffset);\n"
+        )
+        replacements = [
+            (
+                "        nextT += vec3(crossed) * delta;\n    }\n}\n\n#endif\n",
+                "        nextT += vec3(crossed) * delta;\n    }\n}\n\n" + helpers + "#endif\n",
+            ),
+            (
+                "    vec2 fullRes = fullResolution.x > 0.0 ? fullResolution : resolution;\n"
+                "    vec2 uv = (gl_FragCoord.xy + tileOffset - fullRes * 0.5) / fullRes.y;\n"
+                "#if VIEW_MODE == 2\n    renderPerspective(uv);\n#else\n"
+                "    float size = float(volumeSize);\n    float aspect = fullRes.x / fullRes.y;\n"
+                "    // Fit the projected cube in either viewport orientation, with a small margin.\n"
+                "    float span = max(1.6329931619, 1.4142135624 / aspect) * size * 1.08 / max(zoom, 0.001);\n"
+                "    vec3 right = vec3(0.7071067812, 0.0, -0.7071067812);\n"
+                "    vec3 up = vec3(-0.4082482905, 0.8164965809, -0.4082482905);\n"
+                "    vec3 origin = vec3(size * 2.5) + right * (uv.x + panX) * span + up * (uv.y + panY) * span;\n",
+                "    vec2 fullRes = fullResolution.x > 0.0 ? fullResolution : resolution;\n"
+                "#if VIEW_MODE == 2\n"
+                "    vec2 uv = (gl_FragCoord.xy + tileOffset - fullRes * 0.5) / fullRes.y;\n"
+                "    renderPerspective(uv);\n#else\n"
+                "    float size = float(volumeSize);\n" + isoBranch + pinnedSetup,
+            ),
+            (
+                "    if (FILTERING == 0) {\n"
+                "        IsoHit hit = traceIsosurface(origin, vec3(-1.0), distance, leave);\n"
+                "        if (hit.distance < 0.0) return;\n"
+                "        vec3 p = hit.position;\n"
+                "        if (hit.distance > distance) normal = isosurfaceNormal(p, normal);\n"
+                "        fragColor = vec4(lighting(sampleAtlasCoords(volumeCache, hit.coords, true).rgb, normal, vec3(0.5773502692)), 1.0);\n"
+                "        geoOut = vec4(normal * 0.5 + 0.5, clamp(hit.distance / (size * 4.0), 0.0, 1.0));\n"
+                "        return;\n    }\n",
+                "",
+            ),
+            (
+                "    vec3 nearT = origin - size;\n"
+                "    float enter = max(max(nearT.x, nearT.y), nearT.z);\n"
+                "    float leave = min(min(origin.x, origin.y), origin.z);\n"
+                "    if (enter >= leave) return;\n"
+                "    float distance = max(enter, 0.0);\n"
+                "    ivec3 cell = clamp(ivec3(floor(origin - (distance + 0.0001))), ivec3(0), ivec3(volumeSize - 1));\n"
+                "    vec3 nextT = origin - vec3(cell);\n",
+                "    vec3 nearT = pin3(origin - vec3(size));\n"
+                "    float enter = max(max(nearT.x, nearT.y), nearT.z);\n"
+                "    float leave = min(min(origin.x, origin.y), origin.z);\n"
+                "    if (enter >= leave) return;\n"
+                "    float distance = max(enter, 0.0);\n"
+                "    ivec3 cell = clamp(ivec3(floor(pin3(origin - vec3(pin(distance + eps))))), ivec3(0), ivec3(volumeSize - 1));\n"
+                "    vec3 nextT = pin3(origin - vec3(cell));\n",
+            ),
+            (
+                "        cell -= ivec3(crossed);\n        nextT += vec3(crossed);\n",
+                "        cell -= ivec3(crossed);\n        nextT = pin3(nextT + vec3(crossed));\n",
+            ),
+        ]
+        for old, new in replacements:
+            if source.count(old) != 1:
+                raise ValueError("renderLandscape3d pinned-ray source changed")
+            source = source.replace(old, new)
+
     if effect_id == "points/heightGrid" and program == "agent":
         # Upstream Noisemaker 75027859 keeps the height grid's depth in the
         # frame's proportions: the Z coordinate scales by the frame's aspect

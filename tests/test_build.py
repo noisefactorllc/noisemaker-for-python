@@ -849,6 +849,30 @@ def test_bundled_glyphmap_kernel_detects_tiling_from_the_full_resolution():
     assert "rt.length(_u_tileOffset)" not in kernel
 
 
+EXPOSED_FACE_SOURCE = (
+    "    return fallback;\n"
+    "}\n"
+    "\n"
+    "#if VIEW_MODE == 2\n"
+    "    }\n"
+    "    for (int step = 0; step < volumeSize * 3; step++) {\n"
+    "        if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(volumeSize))) || distance >= leave) break;\n"
+    "        if (density > 0.0 && density >= threshold) {\n"
+    "            vec3 worldNormal = forwardRotation(normal);\n"
+    "            fragColor = vec4(lighting(texelFetch(volumeCache, atlas, 0).rgb, worldNormal, viewDirection), 1.0);\n"
+    "        distance = min(min(nextT.x, nextT.y), nextT.z);\n"
+    "        bvec3 crossed = lessThanEqual(nextT, vec3(distance));\n"
+    "        normal = vec3(0.0);\n"
+    "    // A ray crosses at most 3*N cells, including tied boundaries.\n"
+    "    for (int step = 0; step < volumeSize * 3; step++) {\n"
+    "        if (any(lessThan(cell, ivec3(0))) || distance >= leave) break;\n"
+    "        if (density > 0.0 && density >= threshold) {\n"
+    "            vec3 color = texelFetch(volumeCache, atlas, 0).rgb;\n"
+    "        // Advance every tied axis so edge-only contacts cannot create stray voxels.\n"
+    "        bvec3 crossed = lessThanEqual(nextT, vec3(distance));\n"
+)
+
+
 def test_transpiler_mirrors_the_landscape_exposed_face_tie_break():
     # Upstream Noisemaker 7f3721e9 breaks the landscape voxel ray's edge ties
     # by exposure: a DDA step that crosses two boundaries at one distance
@@ -857,28 +881,7 @@ def test_transpiler_mirrors_the_landscape_exposed_face_tie_break():
     # (toward = the ray's stepDir) and the fixed-light pass (toward =
     # ivec3(-1)). The locked CDN build in bundle-lock.json predates that
     # revision, so the transpiler applies the same statements here.
-    source = (
-        "    return fallback;\n"
-        "}\n"
-        "\n"
-        "#if VIEW_MODE == 2\n"
-        "    }\n"
-        "    for (int step = 0; step < volumeSize * 3; step++) {\n"
-        "        if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(volumeSize))) || distance >= leave) break;\n"
-        "        if (density > 0.0 && density >= threshold) {\n"
-        "            vec3 worldNormal = forwardRotation(normal);\n"
-        "            fragColor = vec4(lighting(texelFetch(volumeCache, atlas, 0).rgb, worldNormal, viewDirection), 1.0);\n"
-        "        distance = min(min(nextT.x, nextT.y), nextT.z);\n"
-        "        bvec3 crossed = lessThanEqual(nextT, vec3(distance));\n"
-        "        normal = vec3(0.0);\n"
-        "    // A ray crosses at most 3*N cells, including tied boundaries.\n"
-        "    for (int step = 0; step < volumeSize * 3; step++) {\n"
-        "        if (any(lessThan(cell, ivec3(0))) || distance >= leave) break;\n"
-        "        if (density > 0.0 && density >= threshold) {\n"
-        "            vec3 color = texelFetch(volumeCache, atlas, 0).rgb;\n"
-        "        // Advance every tied axis so edge-only contacts cannot create stray voxels.\n"
-        "        bvec3 crossed = lessThanEqual(nextT, vec3(distance));\n"
-    )
+    source = PINNED_RAY_SOURCE
     adapted = build_module._adapt_source("render/renderLandscape3d", "landscape", source)
     assert "bool voxelOccupied(ivec3 cell) {" in adapted
     assert "vec3 exposedFace(ivec3 cell, bvec3 crossed, ivec3 toward, vec3 normal) {" in adapted
@@ -922,6 +925,120 @@ def test_bundled_landscape_kernel_breaks_edge_ties_by_exposure():
     # step's crossing flags, and the loop updates it in place.
     assert kernel.count("crossed = rt.construct(3, False)") == 2
     assert kernel.count('crossed[:] = rt.component_wise("lessThanEqual", nextT') == 2
+
+
+PINNED_RAY_SOURCE = (
+    "    return fallback;\n"
+    "}\n"
+    "\n"
+    "#if VIEW_MODE == 2\n"
+    "    }\n"
+    "    for (int step = 0; step < volumeSize * 3; step++) {\n"
+    "        if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(volumeSize))) || distance >= leave) break;\n"
+    "        if (density > 0.0 && density >= threshold) {\n"
+    "            vec3 worldNormal = forwardRotation(normal);\n"
+    "            fragColor = vec4(lighting(texelFetch(volumeCache, atlas, 0).rgb, worldNormal, viewDirection), 1.0);\n"
+    "        distance = min(min(nextT.x, nextT.y), nextT.z);\n"
+    "        bvec3 crossed = lessThanEqual(nextT, vec3(distance));\n"
+    "        normal = vec3(0.0);\n"
+    "        cell += ivec3(crossed) * stepDir;\n"
+    "        nextT += vec3(crossed) * delta;\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "#endif\n"
+    "    vec2 fullRes = fullResolution.x > 0.0 ? fullResolution : resolution;\n"
+    "    vec2 uv = (gl_FragCoord.xy + tileOffset - fullRes * 0.5) / fullRes.y;\n"
+    "#if VIEW_MODE == 2\n"
+    "    renderPerspective(uv);\n"
+    "#else\n"
+    "    float size = float(volumeSize);\n"
+    "    float aspect = fullRes.x / fullRes.y;\n"
+    "    // Fit the projected cube in either viewport orientation, with a small margin.\n"
+    "    float span = max(1.6329931619, 1.4142135624 / aspect) * size * 1.08 / max(zoom, 0.001);\n"
+    "    vec3 right = vec3(0.7071067812, 0.0, -0.7071067812);\n"
+    "    vec3 up = vec3(-0.4082482905, 0.8164965809, -0.4082482905);\n"
+    "    vec3 origin = vec3(size * 2.5) + right * (uv.x + panX) * span + up * (uv.y + panY) * span;\n"
+    "    vec3 nearT = origin - size;\n"
+    "    float enter = max(max(nearT.x, nearT.y), nearT.z);\n"
+    "    float leave = min(min(origin.x, origin.y), origin.z);\n"
+    "    if (enter >= leave) return;\n"
+    "    float distance = max(enter, 0.0);\n"
+    "    ivec3 cell = clamp(ivec3(floor(origin - (distance + 0.0001))), ivec3(0), ivec3(volumeSize - 1));\n"
+    "    vec3 nextT = origin - vec3(cell);\n"
+    "    if (FILTERING == 0) {\n"
+    "        IsoHit hit = traceIsosurface(origin, vec3(-1.0), distance, leave);\n"
+    "        if (hit.distance < 0.0) return;\n"
+    "        vec3 p = hit.position;\n"
+    "        if (hit.distance > distance) normal = isosurfaceNormal(p, normal);\n"
+    "        fragColor = vec4(lighting(sampleAtlasCoords(volumeCache, hit.coords, true).rgb, normal, vec3(0.5773502692)), 1.0);\n"
+    "        geoOut = vec4(normal * 0.5 + 0.5, clamp(hit.distance / (size * 4.0), 0.0, 1.0));\n"
+    "        return;\n"
+    "    }\n"
+    "    // A ray crosses at most 3*N cells, including tied boundaries.\n"
+    "    for (int step = 0; step < volumeSize * 3; step++) {\n"
+    "        if (any(lessThan(cell, ivec3(0))) || distance >= leave) break;\n"
+    "        if (density > 0.0 && density >= threshold) {\n"
+    "            vec3 color = texelFetch(volumeCache, atlas, 0).rgb;\n"
+    "        // Advance every tied axis so edge-only contacts cannot create stray voxels.\n"
+    "        bvec3 crossed = lessThanEqual(nextT, vec3(distance));\n"
+    "        cell -= ivec3(crossed);\n"
+    "        nextT += vec3(crossed);\n"
+)
+
+
+def test_transpiler_mirrors_the_landscape_pinned_isometric_ray():
+    # Upstream Noisemaker 3d798150 pins the isometric voxel ray's setup and
+    # constants to exact binary32 bitcast values and computes correctly
+    # rounded division (divRound), so edge-grazing DDA rays evaluate
+    # identically across shader compilers. The locked CDN build in
+    # bundle-lock.json predates that revision, so the transpiler applies the
+    # same statements here.
+    adapted = build_module._adapt_source("render/renderLandscape3d", "landscape", PINNED_RAY_SOURCE)
+    assert "float pin(float x) {" in adapted
+    assert "float divRound(float a, float b) {" in adapted
+    # uv scopes to each branch instead of computing unconditionally.
+    assert "#if VIEW_MODE == 2\n    vec2 uv = (gl_FragCoord.xy + tileOffset - fullRes * 0.5) / fullRes.y;\n    renderPerspective(uv);\n" in adapted
+    assert "    vec2 uv = (gl_FragCoord.xy + tileOffset - fullRes * 0.5) / fullRes.y;\n#if VIEW_MODE == 2\n" not in adapted
+    assert "    if (FILTERING == 0) {\n        vec2 uv = (gl_FragCoord.xy + tileOffset - fullRes * 0.5) / fullRes.y;\n" in adapted
+    # Constants bind through uintBitsToFloat bitcasts, and the ray setup runs
+    # through the pin/divRound helpers.
+    assert "    float fitHeight = uintBitsToFloat(0x3fd105ecu);" in adapted
+    assert "    float aspect = divRound(fullRes.x, fullRes.y);" in adapted
+    assert "    vec3 nearT = pin3(origin - vec3(size));" in adapted
+    assert (
+        "    ivec3 cell = clamp(ivec3(floor(pin3(origin - vec3(pin(distance + eps))))), ivec3(0), ivec3(volumeSize - 1));"
+        in adapted
+    )
+    # The loop's nextT advance pins itself.
+    assert "        nextT = pin3(nextT + vec3(crossed));" in adapted
+    assert "        nextT += vec3(crossed);\n" not in adapted
+    # Guards: a changed canonical source raises instead of skipping.
+    import pytest
+
+    with pytest.raises(ValueError, match="renderLandscape3d pinned-ray source changed"):
+        build_module._adapt_source("render/renderLandscape3d", "landscape", EXPOSED_FACE_SOURCE)
+    # Other effects keep the raw form.
+    assert build_module._adapt_source("render/renderLit3d", "renderLit3d", PINNED_RAY_SOURCE) == PINNED_RAY_SOURCE
+
+
+def test_bundled_landscape_kernel_pins_the_isometric_ray():
+    kernel = (
+        Path(build_module.BUNDLE) / "kernels" / "python" / "render__renderLandscape3d__landscape.py"
+    ).read_text()
+
+    # Upstream 3d798150: the isometric voxel ray setup pins to exact binary32
+    # values through uintBitsToFloat bitcasts and correctly rounded division.
+    assert "def pin__float(x):" in kernel
+    assert "def divRound__float_float(a, b):" in kernel
+    assert "fitHeight = rt.uint_bits_to_float(rt.i(1070663148))" in kernel
+    assert "aspect = divRound__float_float(rt.swizzle(fullRes, \"x\"), rt.swizzle(fullRes, \"y\"))" in kernel
+    assert "nearT = pin3__vec3(" in kernel
+    # uv scopes into the billboard and isosurface branches; the pinned DDA
+    # path computes its own pinned cell/nextT, and the loop advance pins.
+    assert kernel.count("uv = rt.construct(2, rt.fdiv(") == 2
+    assert "nextT[:] = pin3__vec3(" in kernel
+    assert 'nextT[:] = rt.binary("+", nextT, rt.construct(3, crossed), 3, "float")' not in kernel
 
 
 def test_bundled_artifact_sets_match():
