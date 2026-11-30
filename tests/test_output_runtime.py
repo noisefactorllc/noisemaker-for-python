@@ -474,6 +474,201 @@ def test_frame_export_queue_close_destroys_every_slot_once_and_backend_loss_aban
     assert [slot.destroys for slot in lost_adapter.slots] == [0, 0]
 
 
+def test_frame_export_queue_handles_reentrant_close_during_configure():
+    events = []
+    queue = None
+
+    class CloseInCreateAdapter:
+        def create_slot(self, index, descriptor):
+            events.append(("create", index))
+            queue.close()
+            return index
+
+        def begin(self, *_args):
+            pass
+
+        def poll(self, *_args):
+            return False
+
+        def read(self, *_args):
+            return None
+
+        def destroy_slot(self, slot):
+            events.append(("destroy", slot))
+
+    queue = FrameExportQueue(CloseInCreateAdapter(), slots=2)
+    queue.configure({"width": 4, "height": 4})
+    assert events == [("create", 0), ("destroy", 0)]
+    assert queue.adapter is None
+    assert not queue.available
+
+    lost_events = []
+    lost_queue = None
+
+    class BackendLostInCreateAdapter:
+        def create_slot(self, index, descriptor):
+            lost_events.append(("create", index))
+            if index == 1:
+                lost_queue.close(backend_lost=True)
+            return index
+
+        def begin(self, *_args):
+            pass
+
+        def poll(self, *_args):
+            return False
+
+        def read(self, *_args):
+            return None
+
+        def destroy_slot(self, slot):
+            lost_events.append(("destroy", slot))
+
+    lost_queue = FrameExportQueue(BackendLostInCreateAdapter(), slots=2)
+    lost_queue.configure({"width": 4, "height": 4})
+    assert lost_events == [("create", 0), ("create", 1)]
+    assert lost_queue.adapter is None
+    assert not lost_queue.available
+
+    reconf_events = []
+    reconf_queue = None
+
+    class CloseInDestroyAdapter:
+        def create_slot(self, index, descriptor):
+            reconf_events.append(("create", index, descriptor["width"]))
+            return index
+
+        def begin(self, *_args):
+            pass
+
+        def poll(self, *_args):
+            return False
+
+        def read(self, *_args):
+            return None
+
+        def destroy_slot(self, slot):
+            reconf_events.append(("destroy", slot))
+            reconf_queue.close()
+
+    reconf_queue = FrameExportQueue(CloseInDestroyAdapter(), slots=2)
+    reconf_queue.configure({"width": 4, "height": 4})
+    reconf_queue.configure({"width": 8, "height": 8})
+    assert reconf_events == [
+        ("create", 0, 4),
+        ("create", 1, 4),
+        ("destroy", 0),
+        ("destroy", 1),
+    ]
+    assert reconf_queue.adapter is None
+    assert not reconf_queue.available
+
+
+def test_frame_export_queue_handles_reentrant_close_during_enqueue_and_poll():
+    errors = []
+    queue = None
+
+    class CloseInBeginAdapter:
+        def create_slot(self, index, descriptor):
+            return index
+
+        def begin(self, *_args):
+            queue.close()
+
+        def poll(self, *_args):
+            return False
+
+        def read(self, *_args):
+            return None
+
+        def destroy_slot(self, _slot):
+            pass
+
+    queue = FrameExportQueue(CloseInBeginAdapter(), slots=2, on_error=errors.append)
+    queue.configure({"width": 4, "height": 4})
+    assert queue.enqueue("f", 1, lambda *_args: None) is False
+    assert queue.stats == {"accepted": 0, "dropped": 0, "completed": 0, "failed": 0}
+    assert errors == []
+
+    throwing_errors = []
+    throwing_queue = None
+
+    class CloseAndRaiseInBeginAdapter(CloseInBeginAdapter):
+        def begin(self, *_args):
+            throwing_queue.close()
+            raise RuntimeError("begin after close")
+
+    throwing_queue = FrameExportQueue(CloseAndRaiseInBeginAdapter(), slots=2, on_error=throwing_errors.append)
+    throwing_queue.configure({"width": 4, "height": 4})
+    assert throwing_queue.enqueue("f", 2, lambda *_args: None) is False
+    assert throwing_queue.stats == {"accepted": 0, "dropped": 0, "completed": 0, "failed": 0}
+    assert throwing_errors == []
+
+    poll_errors = []
+    reads = []
+    poll_queue = None
+
+    class CloseInPollAdapter(CloseInBeginAdapter):
+        def begin(self, *_args):
+            pass
+
+        def poll(self, *_args):
+            poll_queue.close()
+            return True
+
+        def read(self, *_args):
+            reads.append("read")
+            return "frame"
+
+    poll_queue = FrameExportQueue(CloseInPollAdapter(), slots=2, on_error=poll_errors.append)
+    poll_queue.configure({"width": 4, "height": 4})
+    assert poll_queue.enqueue("f", 1, lambda *_args: None) is True
+    poll_queue.poll()
+    assert reads == []
+    assert poll_errors == []
+    assert poll_queue.stats == {"accepted": 1, "dropped": 0, "completed": 0, "failed": 0}
+
+    read_errors = []
+    delivered = []
+    read_queue = None
+
+    class CloseInReadAdapter(CloseInBeginAdapter):
+        def begin(self, *_args):
+            pass
+
+        def poll(self, *_args):
+            return True
+
+        def read(self, *_args):
+            read_queue.close()
+            return "frame"
+
+    read_queue = FrameExportQueue(CloseInReadAdapter(), slots=2, on_error=read_errors.append)
+    read_queue.configure({"width": 4, "height": 4})
+    assert read_queue.enqueue("f", 1, lambda frame, *_args: delivered.append(frame)) is True
+    read_queue.poll()
+    assert delivered == []
+    assert read_errors == []
+    assert read_queue.stats == {"accepted": 1, "dropped": 0, "completed": 0, "failed": 0}
+
+    cb_adapter = FakeAdapter()
+    cb_queue = FrameExportQueue(cb_adapter, slots=2)
+    cb_delivered = []
+    cb_queue.configure({"width": 4, "height": 4})
+
+    def first_cb(frame, *_args):
+        cb_delivered.append(frame)
+        cb_queue.close()
+
+    assert cb_queue.enqueue("first", 1, first_cb) is True
+    assert cb_queue.enqueue("second", 2, lambda frame, *_args: cb_delivered.append(frame)) is True
+    cb_adapter.slots[0].ready = True
+    cb_adapter.slots[1].ready = True
+    cb_queue.poll()
+    assert cb_delivered == ["first"]
+    assert cb_queue.stats == {"accepted": 2, "dropped": 0, "completed": 1, "failed": 0}
+
+
 def test_cpu_frame_export_copies_top_down_rows_into_stable_reusable_storage():
     surface = Surface(1, 2, np.array([1, 0, 0.5, 1, 0, 0.25, 1, 1], dtype=np.float32))
     queue = FrameExportQueue(CpuFrameExportAdapter(), slots=2)
