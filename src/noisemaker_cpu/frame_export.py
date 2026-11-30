@@ -40,6 +40,7 @@ class FrameExportQueue:
         self._slots = [_QueueSlot() for _ in range(slots)]
         self._configured = False
         self._closed = False
+        self._backend_lost = False
         self.stats = {"accepted": 0, "dropped": 0, "completed": 0, "failed": 0}
 
     @property
@@ -53,14 +54,23 @@ class FrameExportQueue:
         self._configured = False
         if destroy_error is not None:
             raise destroy_error
+        if self._closed:
+            return
+        adapter = self.adapter
         try:
             for index, record in enumerate(self._slots):
-                record.adapter_slot = self.adapter.create_slot(index, descriptor)
+                adapter_slot = adapter.create_slot(index, descriptor)
+                if self._closed:
+                    if not self._backend_lost:
+                        adapter.destroy_slot(adapter_slot)
+                    return
+                record.adapter_slot = adapter_slot
                 record.created = True
         except Exception:
-            cleanup_error = self._destroy_slots()
-            if cleanup_error is not None:
-                self._report(cleanup_error)
+            if not self._closed:
+                cleanup_error = self._destroy_slots()
+                if cleanup_error is not None:
+                    self._report(cleanup_error)
             raise
         self._configured = True
 
@@ -82,9 +92,13 @@ class FrameExportQueue:
         try:
             self.adapter.begin(record.adapter_slot, frame, timestamp)
         except Exception as error:
+            if self._closed:
+                return False
             self._release(record)
             self.stats["failed"] += 1
             self._report(error)
+            return False
+        if self._closed or not self._configured:
             return False
         self.stats["accepted"] += 1
         return True
@@ -92,20 +106,27 @@ class FrameExportQueue:
     def poll(self) -> None:
         if not self._configured or self._closed:
             return
+        adapter = self.adapter
         for record in self._slots:
             if not record.pending:
                 continue
             try:
-                ready = self.adapter.poll(record.adapter_slot)
+                ready = adapter.poll(record.adapter_slot)
+                if self._closed:
+                    return
                 if ready is False:
                     continue
                 if ready is not True:
                     raise TypeError("Frame export adapter poll must return a boolean")
-                frame = self.adapter.read(record.adapter_slot)
+                frame = adapter.read(record.adapter_slot)
+                if self._closed:
+                    return
                 timestamp = record.timestamp
                 on_frame = record.on_frame
                 context = record.context
             except Exception as error:
+                if self._closed:
+                    return
                 self._release(record)
                 self.stats["failed"] += 1
                 self._report(error)
@@ -115,15 +136,20 @@ class FrameExportQueue:
                 on_frame(frame, timestamp, context)
                 self.stats["completed"] += 1
             except Exception as error:
+                if self._closed:
+                    return
                 self.stats["failed"] += 1
                 self._report(error)
+            if self._closed:
+                return
 
     def close(self, *, backend_lost=False) -> None:
         if self._closed:
             return
         self._closed = True
+        self._backend_lost = backend_lost is True
         self._configured = False
-        if backend_lost:
+        if self._backend_lost:
             self._abandon_slots()
             destroy_error = None
         else:
