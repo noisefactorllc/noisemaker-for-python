@@ -295,15 +295,20 @@ def _coerce(spec: dict, value, name: str | None = None, *, vector_dtype=F32):
         if isinstance(value, str):
             choices = spec.get("choices") or {}
             key = value.split(".")[-1]  # "oscType.sine" -> "sine"
-            if value in choices:
-                number = int(choices[value])
-            elif key in choices:
-                number = int(choices[key])
-            else:
-                try:
+            try:
+                if value in choices:
+                    number = int(choices[value])
+                elif key in choices:
+                    number = int(choices[key])
+                else:
                     number = int(float(value))
-                except ValueError:
-                    return 0  # CDN member with no inline choices: defaults are the 0th member
+            except (TypeError, ValueError) as error:
+                if choices:
+                    valid = ", ".join(choice for choice, item in choices.items() if item is not None)
+                    raise ValueError(f'Parameter "{name}" must be one of {valid}') from None
+                if isinstance(error, TypeError):
+                    raise
+                return 0  # CDN member with no inline choices: defaults are the 0th member
         else:
             number = int(value)
         _check_param_range(spec, name, number)
