@@ -668,6 +668,24 @@ def test_frame_export_queue_handles_reentrant_close_during_enqueue_and_poll():
     assert cb_delivered == ["first"]
     assert cb_queue.stats == {"accepted": 2, "dropped": 0, "completed": 1, "failed": 0}
 
+    for backend_lost in (False, True):
+        raise_errors = []
+        raise_adapter = FakeAdapter()
+        raise_queue = FrameExportQueue(raise_adapter, slots=2, on_error=raise_errors.append)
+        raise_queue.configure({"width": 4, "height": 4})
+
+        def close_and_raise(*_args):
+            raise_queue.close(backend_lost=backend_lost)
+            raise RuntimeError("callback failed after close")
+
+        assert raise_queue.enqueue("first", 1, close_and_raise) is True
+        assert raise_queue.enqueue("second", 2, lambda *_args: None) is True
+        raise_adapter.slots[0].ready = True
+        raise_adapter.slots[1].ready = True
+        raise_queue.poll()
+        assert raise_errors == []
+        assert raise_queue.stats == {"accepted": 2, "dropped": 0, "completed": 0, "failed": 0}
+
 
 def test_cpu_frame_export_copies_top_down_rows_into_stable_reusable_storage():
     surface = Surface(1, 2, np.array([1, 0, 0.5, 1, 0, 0.25, 1, 1], dtype=np.float32))

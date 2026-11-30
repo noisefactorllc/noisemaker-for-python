@@ -136,6 +136,8 @@ class FrameExportQueue:
                 on_frame(frame, timestamp, context)
                 self.stats["completed"] += 1
             except Exception as error:
+                if self._closed:
+                    return
                 self.stats["failed"] += 1
                 self._report(error)
             if self._closed:
