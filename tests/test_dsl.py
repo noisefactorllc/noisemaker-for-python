@@ -455,3 +455,85 @@ def test_dsl_alias_deprecation_warns_once_per_alias(capsys):
         ],
     )
     assert capsys.readouterr().err.count("is deprecated") == 1
+
+
+def test_dsl_division_by_zero_and_signed_zero():
+    """GAP-037: binary `/` follows IEEE-754 non-finite arithmetic and preserves -0.0."""
+    import math
+
+    effects = _effects()
+    recip_dsl = "search synth\nlet x = 1 / 0\nlet y = 1 / x\nnoise(speed: y).write(o0)\nrender(o0)\n"
+    plan = compile_dsl(recip_dsl, effects)
+    speed = plan["chains"][0]["steps"][0]["params"]["speed"]
+    assert speed == 0.0 and math.copysign(1.0, speed) == 1.0
+    surface = render_dsl(recip_dsl, width=4, height=4)
+    assert surface.width == 4 and surface.height == 4
+
+    sign_dsl = (
+        "search synth\n"
+        "let pos_inf = 1 / 0\n"
+        "let neg_inf = -1 / 0\n"
+        "let neg_zero_inf = 1 / (-0)\n"
+        "let pos_zero_inf = -1 / (-0)\n"
+        "let zero_div_zero = 0 / 0\n"
+        "noise(scaleX: pos_inf, scaleY: neg_inf, speed: neg_zero_inf, "
+        "octaves: pos_zero_inf, seed: zero_div_zero).write(o0)\n"
+        "render(o0)\n"
+    )
+    params = compile_dsl(sign_dsl, effects)["chains"][0]["steps"][0]["params"]
+    assert math.isinf(params["scaleX"]) and params["scaleX"] > 0
+    assert math.isinf(params["scaleY"]) and params["scaleY"] < 0
+    assert math.isinf(params["speed"]) and params["speed"] < 0
+    assert math.isinf(params["octaves"]) and params["octaves"] > 0
+    assert math.isnan(params["seed"])
+
+    for expr in (
+        "1 / (1 / -0)",
+        "1 / (1 / -0.0)",
+        "1 / (1 / -(3 - 3))",
+        "1 / (1 / (-1 * 0))",
+        "1 / (1 / (-0 + -0))",
+        "1 / (1 / (-0 - 0))",
+    ):
+        val = compile_dsl(
+            f"search synth\nnoise(speed: {expr}).write(o0)\nrender(o0)\n", effects
+        )["chains"][0]["steps"][0]["params"]["speed"]
+        assert val == 0.0 and math.copysign(1.0, val) == -1.0, expr
+
+    osc_ok = compile_dsl(
+        "search synth\nnoise(speed: osc(min: 1 / (1 / 0))).write(o0)\nrender(o0)\n", effects
+    )
+    assert osc_ok["chains"][0]["steps"][0]["params"]["speed"]["min"] == 0.0
+
+    with pytest.raises(DslError, match=r"osc\(\) min must be a number or a nested osc\(\)"):
+        compile_dsl("search synth\nnoise(speed: osc(min: 1 / 0)).write(o0)\nrender(o0)\n", effects)
+    with pytest.raises(DslError, match=r"osc\(\) type must resolve to a supported oscKind value"):
+        compile_dsl("search synth\nnoise(speed: osc(type: 1 / 0)).write(o0)\nrender(o0)\n", effects)
+    with pytest.raises(DslError, match=r"osc\(\) type must resolve to a supported oscKind value"):
+        compile_dsl("search synth\nnoise(speed: osc(type: 0 / 0)).write(o0)\nrender(o0)\n", effects)
+
+    finite = compile_dsl("search synth\nnoise(speed: 12 / 3).write(o0)\nrender(o0)\n", effects)
+    assert finite["chains"][0]["steps"][0]["params"]["speed"] == 4.0
+
+
+def test_nonfinite_numeric_parameters_rejected_cleanly():
+    """GAP-037: non-finite float/int parameters raise TypeError instead of OverflowError/ValueError or passing NaN."""
+    for expr in ("1 / 0", "-1 / 0", "0 / 0"):
+        with pytest.raises(TypeError, match='Parameter "speed" must be an integer'):
+            render_dsl(
+                f"search synth\nnoise(speed: {expr}).write(o0)\nrender(o0)\n",
+                width=4,
+                height=4,
+            )
+        with pytest.raises(TypeError, match='Parameter "brightness" must be a finite number'):
+            render_dsl(
+                f"search synth, filter\nnoise().adjust(brightness: {expr}).write(o0)\nrender(o0)\n",
+                width=4,
+                height=4,
+            )
+
+    for bad in (float("inf"), float("-inf"), float("nan"), "inf", "-inf", "nan"):
+        with pytest.raises(TypeError, match='Parameter "speed" must be an integer'):
+            render_effect("synth/noise", {"speed": bad}, width=4, height=4)
+        with pytest.raises(TypeError, match='Parameter "brightness" must be a finite number'):
+            render_effect("filter/adjust", {"brightness": bad}, width=4, height=4)

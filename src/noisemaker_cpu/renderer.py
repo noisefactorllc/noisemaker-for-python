@@ -225,6 +225,9 @@ def _coerce(spec: dict, value, name: str | None = None):
             choices = spec.get("choices") or {}
             value = choices.get(value, choices.get(value.split(".")[-1], value))
         number = float(value)
+        if not math.isfinite(number):
+            label = f'Parameter "{name}"' if name is not None else "Float parameter"
+            raise TypeError(f"{label} must be a finite number")
         _check_param_range(spec, name, number)
         # Keep the full double like the JS oracle: canonical kernels bind
         # uniforms as plain JS numbers (csl/glsl-runtime.js stores Float32Array
@@ -235,6 +238,8 @@ def _coerce(spec: dict, value, name: str | None = None):
         # computes a negative zero-width remainder.
         return number
     if t in ("int", "enum", "member"):
+        label = f'Parameter "{name}"' if name is not None else "Integer parameter"
+        expected = "an integer" if t == "int" else "an enum value"
         if isinstance(value, str):
             choices = spec.get("choices") or {}
             key = value.split(".")[-1]  # "oscType.sine" -> "sine"
@@ -244,10 +249,15 @@ def _coerce(spec: dict, value, name: str | None = None):
                 number = int(choices[key])
             else:
                 try:
-                    number = int(float(value))
+                    parsed = float(value)
                 except ValueError:
                     return 0  # CDN member with no inline choices: defaults are the 0th member
+                if not math.isfinite(parsed):
+                    raise TypeError(f"{label} must be {expected}")
+                number = int(parsed)
         else:
+            if isinstance(value, (float, np.floating)) and not math.isfinite(float(value)):
+                raise TypeError(f"{label} must be {expected}")
             number = int(value)
         _check_param_range(spec, name, number)
         return number

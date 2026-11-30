@@ -23,6 +23,17 @@ def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _ieee_divide(left, right):
+    left_f = float(left)
+    right_f = float(right)
+    if right_f != 0.0:
+        return left_f / right_f
+    if math.isnan(left_f) or math.isnan(right_f) or left_f == 0.0:
+        return float("nan")
+    neg = math.copysign(1.0, left_f) * math.copysign(1.0, right_f) < 0.0
+    return float("-inf") if neg else float("inf")
+
+
 def _is_surface(value):
     return isinstance(value, dict) and value.get("kind") == "surface"
 
@@ -189,7 +200,7 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None):
             return left - right
         if operator == "*":
             return left * right
-        return left / right
+        return _ieee_divide(left, right)
     if kind == "Chain" and bindings.pending is not None:
         return bindings.compile_inline_chain(value)
     raise DslError(f"Unsupported DSL value {kind}", value.get("loc"))
@@ -268,7 +279,32 @@ def _surface_marker(value, name, loc):
     raise DslError(f'Parameter "{name}" must be a surface reference', loc)
 
 
-def _normalize_effect(effect_id, spec, args):
+def _member_enum_root(pspec):
+    prefix = pspec.get("enumPath") or pspec.get("enum")
+    if isinstance(prefix, str) and prefix:
+        return prefix.split(".", 1)[0]
+    default = pspec.get("default")
+    if isinstance(default, str) and "." in default:
+        return default.split(".", 1)[0]
+    return None
+
+
+def _is_enum_identifier(node, bindings, seen=None):
+    if not isinstance(node, dict) or node.get("kind") != "identifier":
+        return False
+    name = node["name"]
+    if name not in bindings:
+        return True
+    if seen is None:
+        seen = set()
+    if name in seen:
+        return False
+    seen.add(name)
+    binding = bindings[name]
+    return binding["kind"] == "value" and _is_enum_identifier(binding["expr"], bindings, seen)
+
+
+def _normalize_effect(effect_id, spec, args, bindings=None, raw_args=None):
     """Map a call's arguments onto the effect's params, splitting value params
     (handed to render_effect) from surface bindings.
 
@@ -322,12 +358,22 @@ def _normalize_effect(effect_id, spec, args):
             if marker is not None:
                 surfaces[name] = marker
         else:
-            params[name] = arg["value"]
+            value = arg["value"]
+            if pspec.get("type") == "member" and bindings is not None and isinstance(value, str):
+                enum_root = _member_enum_root(pspec)
+                raw_val = raw_args[index]["value"] if raw_args is not None and index < len(raw_args) else None
+                if enum_root and enum_root in bindings and _is_enum_identifier(raw_val, bindings):
+                    value = 0
+            params[name] = value
     for name, pspec in param_specs.items():
         if pspec.get("type") == "surface" and name not in provided and "default" in pspec:
             marker = _surface_marker(pspec["default"], name, None)
             if marker is not None:
                 surfaces[name] = marker
+        elif pspec.get("type") == "member" and name not in provided and bindings is not None:
+            enum_root = _member_enum_root(pspec)
+            if enum_root and enum_root in bindings:
+                params[name] = 0
     return params, surfaces
 
 
@@ -351,7 +397,10 @@ def _compile_chain(chain, bindings, search, effects, inline=False):
             elif binding["kind"] == "partial":
                 call = _merge_partial(binding["call"], call)
             else:
-                raise DslError(f'Binding "{call["name"]}" is not callable', call["loc"])
+                namespaces = [call["namespace"]] if call.get("namespace") else search
+                is_builtin = not call.get("namespace") and call["name"] in {"read", "write", "write3d", "read3d"}
+                if not is_builtin and _resolve_effect(call["name"], namespaces, effects) is None:
+                    raise DslError(f'Binding "{call["name"]}" is not callable', call["loc"])
         outer_pending = bindings.pending
         bindings.pending = []
         try:
@@ -431,7 +480,7 @@ def _compile_chain(chain, bindings, search, effects, inline=False):
                     call["loc"],
                 )
             has_image = True
-        params, surfaces = _normalize_effect(effect_id, spec, args)
+        params, surfaces = _normalize_effect(effect_id, spec, args, bindings, call["args"])
         step = {"kind": "effect", "effect_id": effect_id, "params": params, "surfaces": surfaces, "loc": call["loc"]}
         if inline_chains:
             step["inlineChains"] = inline_chains
