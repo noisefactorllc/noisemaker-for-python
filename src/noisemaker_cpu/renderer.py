@@ -302,7 +302,7 @@ def _coerce(spec: dict, value, name: str | None = None, *, vector_dtype=F32):
                     number = int(choices[key])
                 else:
                     number = int(float(value))
-            except (TypeError, ValueError) as error:
+            except (TypeError, ValueError, OverflowError) as error:
                 if choices:
                     valid = ", ".join(choice for choice, item in choices.items() if item is not None)
                     raise ValueError(f'Parameter "{name}" must be one of {valid}') from None

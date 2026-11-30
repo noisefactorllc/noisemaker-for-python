@@ -58,6 +58,14 @@ def test_numeric_choice_contract_rejects_unknown_names_and_group_headings(kind, 
 
 
 @pytest.mark.parametrize("kind", ["int", "enum", "member"])
+@pytest.mark.parametrize("value", ["inf", "nan"])
+def test_numeric_choice_contract_rejects_non_finite_numeric_strings(kind, value):
+    spec = {"type": kind, "choices": {"group": None, "first": 0, "second": 2}}
+    with pytest.raises(ValueError, match=r'^Parameter "mode" must be one of first, second$'):
+        _coerce(spec, value, "mode")
+
+
+@pytest.mark.parametrize("kind", ["int", "enum", "member"])
 @pytest.mark.parametrize(("value", "expected"), [("first", 0), ("mode.second", 2), ("2", 2), (2, 2)])
 def test_numeric_choice_contract_preserves_valid_names_and_numeric_values(kind, value, expected):
     spec = {"type": kind, "choices": {"group": None, "first": 0, "second": 2}}
