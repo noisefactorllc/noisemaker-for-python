@@ -988,21 +988,12 @@ PINNED_RAY_SOURCE = (
 
 
 def test_transpiler_mirrors_the_landscape_pinned_isometric_ray():
-    # Upstream Noisemaker 3d798150 pins the isometric voxel ray's setup and
-    # constants to exact binary32 bitcast values and computes correctly
-    # rounded division (divRound), so edge-grazing DDA rays evaluate
-    # identically across shader compilers. The locked CDN build in
-    # bundle-lock.json predates that revision, so the transpiler applies the
-    # same statements here.
     adapted = build_module._adapt_source("render/renderLandscape3d", "landscape", PINNED_RAY_SOURCE)
     assert "float pin(float x) {" in adapted
     assert "float divRound(float a, float b) {" in adapted
-    # uv scopes to each branch instead of computing unconditionally.
     assert "#if VIEW_MODE == 2\n    vec2 uv = (gl_FragCoord.xy + tileOffset - fullRes * 0.5) / fullRes.y;\n    renderPerspective(uv);\n" in adapted
     assert "    vec2 uv = (gl_FragCoord.xy + tileOffset - fullRes * 0.5) / fullRes.y;\n#if VIEW_MODE == 2\n" not in adapted
     assert "    if (FILTERING == 0) {\n        vec2 uv = (gl_FragCoord.xy + tileOffset - fullRes * 0.5) / fullRes.y;\n" in adapted
-    # Constants bind through uintBitsToFloat bitcasts, and the ray setup runs
-    # through the pin/divRound helpers.
     assert "    float fitHeight = uintBitsToFloat(0x3fd105ecu);" in adapted
     assert "    float aspect = divRound(fullRes.x, fullRes.y);" in adapted
     assert "    vec3 nearT = pin3(origin - vec3(size));" in adapted
@@ -1010,15 +1001,12 @@ def test_transpiler_mirrors_the_landscape_pinned_isometric_ray():
         "    ivec3 cell = clamp(ivec3(floor(pin3(origin - vec3(pin(distance + eps))))), ivec3(0), ivec3(volumeSize - 1));"
         in adapted
     )
-    # The loop's nextT advance pins itself.
     assert "        nextT = pin3(nextT + vec3(crossed));" in adapted
     assert "        nextT += vec3(crossed);\n" not in adapted
-    # Guards: a changed canonical source raises instead of skipping.
     import pytest
 
     with pytest.raises(ValueError, match="renderLandscape3d pinned-ray source changed"):
         build_module._adapt_source("render/renderLandscape3d", "landscape", EXPOSED_FACE_SOURCE)
-    # Other effects keep the raw form.
     assert build_module._adapt_source("render/renderLit3d", "renderLit3d", PINNED_RAY_SOURCE) == PINNED_RAY_SOURCE
 
 
@@ -1027,15 +1015,11 @@ def test_bundled_landscape_kernel_pins_the_isometric_ray():
         Path(build_module.BUNDLE) / "kernels" / "python" / "render__renderLandscape3d__landscape.py"
     ).read_text()
 
-    # Upstream 3d798150: the isometric voxel ray setup pins to exact binary32
-    # values through uintBitsToFloat bitcasts and correctly rounded division.
     assert "def pin__float(x):" in kernel
     assert "def divRound__float_float(a, b):" in kernel
     assert "fitHeight = rt.uint_bits_to_float(rt.i(1070663148))" in kernel
     assert "aspect = divRound__float_float(rt.swizzle(fullRes, \"x\"), rt.swizzle(fullRes, \"y\"))" in kernel
     assert "nearT = pin3__vec3(" in kernel
-    # uv scopes into the billboard and isosurface branches; the pinned DDA
-    # path computes its own pinned cell/nextT, and the loop advance pins.
     assert kernel.count("uv = rt.construct(2, rt.fdiv(") == 2
     assert "nextT[:] = pin3__vec3(" in kernel
     assert 'nextT[:] = rt.binary("+", nextT, rt.construct(3, crossed), 3, "float")' not in kernel

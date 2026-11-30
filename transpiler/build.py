@@ -557,12 +557,6 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
                 raise ValueError("renderLandscape3d exposed-face source changed")
             source = source.replace(old, new)
     if effect_id == "render/renderLandscape3d" and program == "landscape":
-        # Upstream Noisemaker 3d798150 pins the isometric voxel ray setup and
-        # constants to exact binary32 bitcast values and computes correctly
-        # rounded division (divRound), so edge-grazing DDA rays evaluate
-        # identically across shader compilers; the billboard and isosurface
-        # branches keep their behavior. Same locked-build constraint as
-        # classicNoisedeck/effects above.
         helpers = (
             "#else\n"
             "// Prevent FMA contraction and algebraic reassociation across backends.\n"
