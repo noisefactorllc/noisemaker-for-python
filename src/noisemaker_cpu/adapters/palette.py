@@ -44,8 +44,10 @@ def f32(x) -> float:
 
 
 def _to_int32(x) -> int:
-    """JS `x | 0`: ToInt32 — truncate toward zero, then wrap to signed 32-bit."""
-    n = math.trunc(float(x)) & 0xFFFFFFFF
+    """JS `x | 0`: ToInt32 — ToNumber first (null converts to +0, non-finite
+    values to +0), then truncate toward zero and wrap to signed 32-bit."""
+    value = 0.0 if x is None else float(x)
+    n = 0 if not math.isfinite(value) else math.trunc(value) & 0xFFFFFFFF
     return n - 0x100000000 if n >= 0x80000000 else n
 
 

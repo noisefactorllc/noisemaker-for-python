@@ -72,6 +72,20 @@ def test_numeric_choice_contract_preserves_valid_names_and_numeric_values(kind, 
     assert _coerce(spec, value, "mode") == expected
 
 
+@pytest.mark.parametrize("value", [None, float("inf"), float("-inf"), float("nan")])
+def test_int_rejects_null_and_non_finite_numbers(value):
+    spec = {"type": "int", "choices": {"first": 0, "second": 2}}
+    with pytest.raises(TypeError, match='Parameter "mode" must be an integer'):
+        _coerce(spec, value, "mode", explicit_null=True)
+
+
+def test_enum_rejects_null_number_and_passes_non_finite_numbers_through():
+    spec = {"type": "enum", "choices": {"first": 0, "second": 2}}
+    with pytest.raises(TypeError, match='Parameter "mode" must be an enum value'):
+        _coerce(spec, None, "mode", explicit_null=True)
+    assert _coerce(spec, float("inf"), "mode", explicit_null=True) == float("inf")
+
+
 @pytest.mark.parametrize("choices", [None, {}])
 def test_member_without_inline_choices_preserves_bundle_default_fallback(choices):
     spec = {"type": "member", "default": "palette.brushedMetal"}

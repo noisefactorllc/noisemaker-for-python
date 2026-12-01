@@ -190,6 +190,12 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None):
             return left - right
         if operator == "*":
             return left * right
+        if right == 0:
+            # Upstream numbers are IEEE doubles: x/0 is +/-Infinity and 0/0 is
+            # NaN, with -0 keeping the divisor's sign. Python raises instead.
+            if left == 0 or (isinstance(left, float) and math.isnan(left)):
+                return math.nan
+            return math.copysign(math.inf, math.copysign(1.0, left) * math.copysign(1.0, right))
         return left / right
     if kind == "Chain" and bindings.pending is not None:
         return bindings.compile_inline_chain(value)
@@ -209,6 +215,32 @@ def _bound_expression(value, bindings):
     return value
 
 
+def _json_clone_number(value):
+    # Upstream substitutes a `let`-bound value through its serialized (JSON)
+    # form, so a `let`-bound non-finite Number argument resolves to the JSON
+    # clone: None for Infinity/-Infinity/NaN and 0 for -0. A directly written
+    # literal keeps its own value (float and int parameters reject both
+    # shapes, as upstream does).
+    if value == 0:
+        return 0.0
+    if not math.isfinite(value):
+        return None
+    return value
+
+
+def _resolve_arg_value(node, bindings, value):
+    if not _is_number(value):
+        return value
+    if math.isfinite(value) and not (value == 0 and math.copysign(1.0, value) < 0):
+        return value
+    if not isinstance(node, dict) or node.get("kind") != "identifier":
+        return value
+    binding = bindings.get(node["name"])
+    if binding is None or binding["kind"] != "value":
+        return value
+    return _json_clone_number(value)
+
+
 def _resolve_args(args, bindings, call, spec):
     resolved = []
     for index, arg in enumerate(args):
@@ -223,7 +255,9 @@ def _resolve_args(args, bindings, call, spec):
                 f"Chain for argument '{name}' in {call['name']}() may contain only effect calls",
                 value["loc"], "S001",
             )
-        resolved.append({**arg, "value": _evaluate_value(arg["value"], bindings)})
+        resolved.append(
+            {**arg, "value": _resolve_arg_value(arg["value"], bindings, _evaluate_value(arg["value"], bindings))}
+        )
     return resolved
 
 
@@ -405,7 +439,21 @@ def _normalize_effect(effect_id, spec, args):
             if marker is not None:
                 surfaces[name] = marker
         else:
-            params[name] = arg["value"]
+            value = arg["value"]
+            ptype = pspec.get("type")
+            if ptype in ("bool", "boolean") and (value is None or _is_number(value)):
+                # The DSL validator coerces a boolean parameter from a Number
+                # argument with `value !== 0` (finite and non-finite alike)
+                # and from a JSON-cloned None the same way.
+                value = value != 0
+            elif ptype in ("member", "palette") and (
+                value is None or (_is_number(value) and not math.isfinite(value))
+            ):
+                # Upstream passes a non-finite Number argument through
+                # member/palette validation and resolves a `let`-bound one to
+                # its JSON-cloned None; the uniform binds the raw value.
+                pass
+            params[name] = value
     for name, pspec in param_specs.items():
         if pspec.get("type") == "surface" and name not in provided and "default" in pspec:
             marker = _surface_marker(pspec["default"], name, None)

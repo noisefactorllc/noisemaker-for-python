@@ -656,8 +656,8 @@ class Runtime:
         # storage shape; the canonical path expresses the same op
         # component-wise). Without it, synth/solid's vec4 `color` param leaks
         # its fourth channel and solid alpha diverges from the oracle.
-        a_scalar = _is_scalar(a)
-        b_scalar = _is_scalar(b)
+        a_scalar = _is_scalar(a) or a is None
+        b_scalar = _is_scalar(b) or b is None
         # JS scalars are plain float64 numbers: an element read from a stored
         # Float32Array is f32-EXACT but participates in later arithmetic at
         # float64 precision. NumPy scalar operands (np.float32 element reads)
@@ -666,8 +666,8 @@ class Runtime:
         # where f32((x+0.055)) then f32(/1.055) fed pow a different argument
         # than the oracle). Convert numpy scalars to Python floats; real f32
         # storage still rounds at the vector consumption boundaries.
-        av = float(a) if a_scalar else np.asarray(a, dtype=np.float64)
-        bv = float(b) if b_scalar else np.asarray(b, dtype=np.float64)
+        av = (0.0 if a is None else float(a)) if a_scalar else np.asarray(a, dtype=np.float64)
+        bv = (0.0 if b is None else float(b)) if b_scalar else np.asarray(b, dtype=np.float64)
         if op == "+":
             r = np.add(av, bv)
         elif op == "-":
@@ -695,17 +695,17 @@ class Runtime:
         # operands are integers. Preserve that fractional JS result; explicit
         # int/ivec construction remains the coercion boundary.
         if op == "/":
-            av = np.asarray(a, dtype=np.float64)
-            bv = np.asarray(b, dtype=np.float64)
+            av = np.asarray(0.0 if a is None else a, dtype=np.float64)
+            bv = np.asarray(0.0 if b is None else b, dtype=np.float64)
             with np.errstate(divide="ignore", invalid="ignore"):
                 result = np.divide(av, bv)
-            if _is_scalar(a) and _is_scalar(b):
+            if (_is_scalar(a) or a is None) and (_is_scalar(b) or b is None):
                 return float(result)
             return np.asarray(result, dtype=np.float64)
         if base == "uint" and self.js_uvec_numbers:
             return _js_uint_binary(op, a, b)
-        if _is_scalar(a) and _is_scalar(b):
-            return _int_scalar(op, int(a), int(b), base)
+        if (_is_scalar(a) or a is None) and (_is_scalar(b) or b is None):
+            return _int_scalar(op, 0 if a is None else int(a), 0 if b is None else int(b), base)
         # element-wise: uint uses uint64 (mul wraps mod 2^64 -> mask mod 2^32)
         dt = np.uint64 if base == "uint" else np.int64
         av = (np.asarray(a).astype(np.int64) & _U32).astype(dt) if base == "uint" else np.asarray(a).astype(np.int64)
@@ -715,8 +715,16 @@ class Runtime:
 
     @staticmethod
     def _logical(op, a, b):
-        av = float(a) if _is_scalar(a) else np.asarray(a)
-        bv = float(b) if _is_scalar(b) else np.asarray(b)
+        # A raw JS null (a JSON-cloned `let`-bound non-finite Number bound into
+        # the uniforms) is loosely equal only to null/undefined; every other
+        # operator converts it to +0 (ToNumber).
+        a_null, b_null = a is None, b is None
+        if op == "==" and (a_null or b_null):
+            return a_null and b_null
+        if op == "!=" and (a_null or b_null):
+            return not (a_null and b_null)
+        av = 0.0 if a_null else (float(a) if _is_scalar(a) else np.asarray(a))
+        bv = 0.0 if b_null else (float(b) if _is_scalar(b) else np.asarray(b))
         if op == "==":
             return bool(np.all(av == bv))
         if op == "!=":
