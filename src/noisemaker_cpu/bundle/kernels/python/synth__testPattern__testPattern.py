@@ -16,7 +16,7 @@ def run_pixel(ctx, out):
         if (bool((bool((bool((bool((bool(rt.binary("<", digit, rt.i(0))) or bool(rt.binary(">", digit, rt.i(9))))) or bool(rt.binary("<", x, rt.i(0))))) or bool(rt.binary(">", x, rt.i(2))))) or bool(rt.binary("<", y, rt.i(0))))) or bool(rt.binary(">", y, rt.i(4)))):
             return False
         bitIndex = rt.binary("+", rt.binary("*", y, rt.i(3), 1, "int"), rt.binary("-", rt.i(2), x, 1, "int"), 1, "int")
-        return rt.binary("==", rt.binary("&", rt.binary(">>", g.GLYPH[int(digit)], bitIndex, 1, "int"), rt.i(1), 1, "int"), rt.i(1))
+        return rt.binary("==", rt.binary("&", rt.binary(">>", g.GLYPH[rt.int32_index(digit)], bitIndex, 1, "int"), rt.i(1), 1, "int"), rt.i(1))
     def renderNumber__int_vec2(number, cellUV):
         cellUV = rt.copy(cellUV, "float")
         numDigits = rt.i(1)
@@ -42,7 +42,7 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", i, rt.i(3))):
                 break
-            digits[int(i)] = rt.binary("%", temp, rt.i(10), 1, "int")
+            digits[rt.int32_index(i)] = rt.binary("%", temp, rt.i(10), 1, "int")
             temp = rt.construct(1, rt.binary("/", temp, rt.f(10.0), 1, "float"), base="int")
         d = rt.i(0)
         _for1_first = True
@@ -63,7 +63,7 @@ def run_pixel(ctx, out):
                 localY = rt.binary("/", rt.binary("-", rt.swizzle(cellUV, "y"), startY, 1, "float"), glyphHeight, 1, "float")
                 gx = rt.construct(1, rt.binary("*", localX, rt.f(3.0), 1, "float"), base="int")
                 gy = rt.construct(1, rt.binary("*", localY, rt.f(5.0), 1, "float"), base="int")
-                digit = digits[int(rt.binary("-", rt.binary("-", numDigits, rt.i(1), 1, "int"), d, 1, "int"))]
+                digit = digits[rt.int32_index(rt.binary("-", rt.binary("-", numDigits, rt.i(1), 1, "int"), d, 1, "int"))]
                 return sampleGlyph__int_int_int(digit, gx, gy)
         return False
     def checkerboard__vec2(uv):
@@ -84,7 +84,7 @@ def run_pixel(ctx, out):
         bar = rt.construct(1, rt.binary("*", rt.swizzle(uv, "x"), rt.f(8.0), 1, "float"), base="int")
         bar = rt.component_wise("clamp", bar, rt.i(0), rt.i(7), width=1)
         colors = rt.array([rt.construct(3, rt.f(1.0), rt.f(1.0), rt.f(1.0)), rt.construct(3, rt.f(1.0), rt.f(1.0), rt.f(0.0)), rt.construct(3, rt.f(0.0), rt.f(1.0), rt.f(1.0)), rt.construct(3, rt.f(0.0), rt.f(1.0), rt.f(0.0)), rt.construct(3, rt.f(1.0), rt.f(0.0), rt.f(1.0)), rt.construct(3, rt.f(1.0), rt.f(0.0), rt.f(0.0)), rt.construct(3, rt.f(0.0), rt.f(0.0), rt.f(1.0)), rt.construct(3, rt.f(0.0), rt.f(0.0), rt.f(0.0))])
-        return rt.construct(4, colors[int(bar)], rt.f(1.0))
+        return rt.construct(4, colors[rt.int32_index(bar)], rt.f(1.0))
     def gradient__vec2(uv):
         uv = rt.copy(uv, "float")
         return rt.construct(4, rt.construct(3, rt.swizzle(uv, "x")), rt.f(1.0))

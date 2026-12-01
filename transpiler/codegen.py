@@ -670,6 +670,15 @@ class CodeGen:
         if obj_t.get("mat"):
             n = obj_t["mat"]
             return (f"rt.mat_col({obj_code}, {idx_code}, {n})", {"base": "float", "width": n})
+        # JS emits `[index | 0]`: ToInt32, so a non-finite runtime index
+        # coerces to 0 where a bare int() conversion raises. A constant
+        # integer literal keeps the bare int() emission its published
+        # guard tests assert; the coercion is the identity there.
+        read = (
+            f"int({idx_code})"
+            if re.fullmatch(r"rt\.i\(-?\d+\)|-?\d+", idx_code)
+            else f"rt.int32_index({idx_code})"
+        )
         if obj_t.get("array"):
             if self.effect_id == "filter/spookyTicker":
                 # GLYPHS[digit * 8 + gy]: the compiled oracle keeps the raw
@@ -680,8 +689,8 @@ class CodeGen:
                     f"rt.array_read({obj_code}, {idx_code})",
                     {"base": base_of(obj_t), "width": obj_t["width"]},
                 )
-            return (f"{obj_code}[int({idx_code})]", {"base": base_of(obj_t), "width": obj_t["width"]})
-        return (f"{obj_code}[int({idx_code})]", {"base": base_of(obj_t), "width": 1})
+            return (f"{obj_code}[{read}]", {"base": base_of(obj_t), "width": obj_t["width"]})
+        return (f"{obj_code}[{read}]", {"base": base_of(obj_t), "width": 1})
 
     def _e_unary(self, node, scope):
         if node["op"] in ("++", "--"):  # prefix

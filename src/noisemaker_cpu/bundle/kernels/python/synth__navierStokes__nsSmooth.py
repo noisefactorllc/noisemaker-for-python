@@ -100,7 +100,7 @@ def run_pixel(ctx, out):
                             _for1_first = False
                             if not (rt.binary("<", i, rt.i(3))):
                                 break
-                            p[int(rt.binary("+", rt.binary("*", j, rt.i(3), 1, "int"), i, 1, "int"))] = rt.construct(4, fetchTex__ivec2_ivec2_ivec2(rt.binary("+", baseI, rt.construct(2, rt.binary("-", i, rt.i(1), 1, "int"), rt.binary("-", j, rt.i(1), 1, "int"), base="int"), 2, "int"), minIdx, maxIdx))
+                            p[rt.int32_index(rt.binary("+", rt.binary("*", j, rt.i(3), 1, "int"), i, 1, "int"))] = rt.construct(4, fetchTex__ivec2_ivec2_ivec2(rt.binary("+", baseI, rt.construct(2, rt.binary("-", i, rt.i(1), 1, "int"), rt.binary("-", j, rt.i(1), 1, "int"), base="int"), 2, "int"), minIdx, maxIdx))
                     r0 = catmull3v__vec4_vec4_vec4_float(p[int(rt.i(0))], p[int(rt.i(1))], p[int(rt.i(2))], rt.swizzle(f, "x"))
                     r1 = catmull3v__vec4_vec4_vec4_float(p[int(rt.i(3))], p[int(rt.i(4))], p[int(rt.i(5))], rt.swizzle(f, "x"))
                     r2 = catmull3v__vec4_vec4_vec4_float(p[int(rt.i(6))], p[int(rt.i(7))], p[int(rt.i(8))], rt.swizzle(f, "x"))
@@ -124,7 +124,7 @@ def run_pixel(ctx, out):
                                 _for3_first = False
                                 if not (rt.binary("<", i, rt.i(4))):
                                     break
-                                p[int(rt.binary("+", rt.binary("*", j, rt.i(4), 1, "int"), i, 1, "int"))] = rt.construct(4, fetchTex__ivec2_ivec2_ivec2(rt.binary("+", baseI, rt.construct(2, rt.binary("-", i, rt.i(1), 1, "int"), rt.binary("-", j, rt.i(1), 1, "int"), base="int"), 2, "int"), minIdx, maxIdx))
+                                p[rt.int32_index(rt.binary("+", rt.binary("*", j, rt.i(4), 1, "int"), i, 1, "int"))] = rt.construct(4, fetchTex__ivec2_ivec2_ivec2(rt.binary("+", baseI, rt.construct(2, rt.binary("-", i, rt.i(1), 1, "int"), rt.binary("-", j, rt.i(1), 1, "int"), base="int"), 2, "int"), minIdx, maxIdx))
                         r0 = catmull4v__vec4_vec4_vec4_vec4_float(p[int(rt.i(0))], p[int(rt.i(1))], p[int(rt.i(2))], p[int(rt.i(3))], rt.swizzle(f, "x"))
                         r1 = catmull4v__vec4_vec4_vec4_vec4_float(p[int(rt.i(4))], p[int(rt.i(5))], p[int(rt.i(6))], p[int(rt.i(7))], rt.swizzle(f, "x"))
                         r2 = catmull4v__vec4_vec4_vec4_vec4_float(p[int(rt.i(8))], p[int(rt.i(9))], p[int(rt.i(10))], p[int(rt.i(11))], rt.swizzle(f, "x"))
@@ -149,7 +149,7 @@ def run_pixel(ctx, out):
                                     _for5_first = False
                                     if not (rt.binary("<", i, rt.i(3))):
                                         break
-                                    p[int(rt.binary("+", rt.binary("*", j, rt.i(3), 1, "int"), i, 1, "int"))] = rt.construct(4, fetchTex__ivec2_ivec2_ivec2(rt.binary("+", baseI, rt.construct(2, rt.binary("-", i, rt.i(1), 1, "int"), rt.binary("-", j, rt.i(1), 1, "int"), base="int"), 2, "int"), minIdx, maxIdx))
+                                    p[rt.int32_index(rt.binary("+", rt.binary("*", j, rt.i(3), 1, "int"), i, 1, "int"))] = rt.construct(4, fetchTex__ivec2_ivec2_ivec2(rt.binary("+", baseI, rt.construct(2, rt.binary("-", i, rt.i(1), 1, "int"), rt.binary("-", j, rt.i(1), 1, "int"), base="int"), 2, "int"), minIdx, maxIdx))
                             r0 = quad3v__vec4_vec4_vec4_float(p[int(rt.i(0))], p[int(rt.i(1))], p[int(rt.i(2))], rt.swizzle(f, "x"))
                             r1 = quad3v__vec4_vec4_vec4_float(p[int(rt.i(3))], p[int(rt.i(4))], p[int(rt.i(5))], rt.swizzle(f, "x"))
                             r2 = quad3v__vec4_vec4_vec4_float(p[int(rt.i(6))], p[int(rt.i(7))], p[int(rt.i(8))], rt.swizzle(f, "x"))
@@ -173,7 +173,7 @@ def run_pixel(ctx, out):
                                         _for7_first = False
                                         if not (rt.binary("<", i, rt.i(4))):
                                             break
-                                        p[int(rt.binary("+", rt.binary("*", j, rt.i(4), 1, "int"), i, 1, "int"))] = rt.construct(4, fetchTex__ivec2_ivec2_ivec2(rt.binary("+", baseI, rt.construct(2, rt.binary("-", i, rt.i(1), 1, "int"), rt.binary("-", j, rt.i(1), 1, "int"), base="int"), 2, "int"), minIdx, maxIdx))
+                                        p[rt.int32_index(rt.binary("+", rt.binary("*", j, rt.i(4), 1, "int"), i, 1, "int"))] = rt.construct(4, fetchTex__ivec2_ivec2_ivec2(rt.binary("+", baseI, rt.construct(2, rt.binary("-", i, rt.i(1), 1, "int"), rt.binary("-", j, rt.i(1), 1, "int"), base="int"), 2, "int"), minIdx, maxIdx))
                                 r0 = bicubic4v__vec4_vec4_vec4_vec4_float(p[int(rt.i(0))], p[int(rt.i(1))], p[int(rt.i(2))], p[int(rt.i(3))], rt.swizzle(f, "x"))
                                 r1 = bicubic4v__vec4_vec4_vec4_vec4_float(p[int(rt.i(4))], p[int(rt.i(5))], p[int(rt.i(6))], p[int(rt.i(7))], rt.swizzle(f, "x"))
                                 r2 = bicubic4v__vec4_vec4_vec4_vec4_float(p[int(rt.i(8))], p[int(rt.i(9))], p[int(rt.i(10))], p[int(rt.i(11))], rt.swizzle(f, "x"))

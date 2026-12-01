@@ -34,7 +34,7 @@ def run_pixel(ctx, out):
         gy = rt.trunc_param_div(rt.binary("/", localY, iScale, 1, "int"))
         if (bool((bool((bool(rt.binary("<", gx, rt.i(0))) or bool(rt.binary(">=", gx, g.GLYPH_W)))) or bool(rt.binary("<", gy, rt.i(0))))) or bool(rt.binary(">=", gy, g.GLYPH_H))):
             return rt.f(0.0)
-        row = g.GLYPHS[int(rt.binary("+", rt.binary("*", digit, rt.i(8), 1, "int"), gy, 1, "int"))]
+        row = g.GLYPHS[rt.int32_index(rt.binary("+", rt.binary("*", digit, rt.i(8), 1, "int"), gy, 1, "int"))]
         return rt.construct(1, rt.binary("&", rt.binary(">>", row, rt.binary("-", rt.i(6), gx, 1, "int"), 1, "int"), rt.i(1), 1, "int"))
     def main__void():
         iScale = rt.component_wise("max", rt.construct(1, rt.binary("*", rt.construct(1, g.BASE_SCALE), _u_renderScale, 1, "float"), base="int"), rt.i(1), width=1)

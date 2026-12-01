@@ -194,16 +194,16 @@ def run_pixel(ctx, out):
                 break
             a = rt.f(0.0)
             b = rt.f(0.0)
-            if rt.binary("<", rt.component_wise("abs", direction[int(axis)], width=1), rt.f(1e-08)):
-                if (bool(rt.binary("<", origin[int(axis)], rt.f(0.0))) or bool(rt.binary(">=", origin[int(axis)], size))):
+            if rt.binary("<", rt.component_wise("abs", direction[rt.int32_index(axis)], width=1), rt.f(1e-08)):
+                if (bool(rt.binary("<", origin[rt.int32_index(axis)], rt.f(0.0))) or bool(rt.binary(">=", origin[rt.int32_index(axis)], size))):
                     return
             else:
-                a = rt.binary("/", rt.unary("-", origin[int(axis)]), direction[int(axis)], 1, "float")
-                b = rt.binary("/", rt.binary("-", size, origin[int(axis)], 1, "float"), direction[int(axis)], 1, "float")
-                nearT[int(axis)] = rt.f32(rt.component_wise("min", a, b, width=1))
-                farT[int(axis)] = rt.f32(rt.component_wise("max", a, b, width=1))
-                delta[int(axis)] = rt.f32(rt.binary("/", rt.f(1.0), rt.component_wise("abs", direction[int(axis)], width=1), 1, "float"))
-                stepDir[int(axis)] = (rt.i(1) if rt.binary(">", direction[int(axis)], rt.f(0.0)) else rt.unary("-", rt.i(1)))
+                a = rt.binary("/", rt.unary("-", origin[rt.int32_index(axis)]), direction[rt.int32_index(axis)], 1, "float")
+                b = rt.binary("/", rt.binary("-", size, origin[rt.int32_index(axis)], 1, "float"), direction[rt.int32_index(axis)], 1, "float")
+                nearT[rt.int32_index(axis)] = rt.f32(rt.component_wise("min", a, b, width=1))
+                farT[rt.int32_index(axis)] = rt.f32(rt.component_wise("max", a, b, width=1))
+                delta[rt.int32_index(axis)] = rt.f32(rt.binary("/", rt.f(1.0), rt.component_wise("abs", direction[rt.int32_index(axis)], width=1), 1, "float"))
+                stepDir[rt.int32_index(axis)] = (rt.i(1) if rt.binary(">", direction[rt.int32_index(axis)], rt.f(0.0)) else rt.unary("-", rt.i(1)))
         enter = rt.component_wise("max", rt.component_wise("max", rt.swizzle(nearT, "x"), rt.swizzle(nearT, "y"), width=1), rt.swizzle(nearT, "z"), width=1)
         leave = rt.component_wise("min", rt.component_wise("min", rt.swizzle(farT, "x"), rt.swizzle(farT, "y"), width=1), rt.swizzle(farT, "z"), width=1)
         distance = rt.component_wise("max", enter, rt.f(0.1), width=1)
@@ -220,9 +220,9 @@ def run_pixel(ctx, out):
             if not (rt.binary("<", axis, rt.i(3))):
                 break
             boundary = rt.f(0.0)
-            if rt.binary("!=", stepDir[int(axis)], rt.i(0)):
-                boundary = rt.binary("+", rt.construct(1, cell[int(axis)]), (rt.f(1.0) if rt.binary(">", stepDir[int(axis)], rt.i(0)) else rt.f(0.0)), 1, "float")
-                nextT[int(axis)] = rt.f32(rt.binary("/", rt.binary("-", boundary, origin[int(axis)], 1, "float"), direction[int(axis)], 1, "float"))
+            if rt.binary("!=", stepDir[rt.int32_index(axis)], rt.i(0)):
+                boundary = rt.binary("+", rt.construct(1, cell[rt.int32_index(axis)]), (rt.f(1.0) if rt.binary(">", stepDir[rt.int32_index(axis)], rt.i(0)) else rt.f(0.0)), 1, "float")
+                nextT[rt.int32_index(axis)] = rt.f32(rt.binary("/", rt.binary("-", boundary, origin[rt.int32_index(axis)], 1, "float"), direction[rt.int32_index(axis)], 1, "float"))
         viewDirection = rt.normalize(rt.unary("-", cameraRay))
         normal = rt.normalize(rt.unary("-", direction))
         if rt.binary(">=", enter, rt.f(0.1)):

@@ -300,12 +300,6 @@ def _coerce(spec: dict, value, name: str | None = None, *, vector_dtype=F32, exp
         if value is None or (
             isinstance(value, (int, float)) and not isinstance(value, bool) and not math.isfinite(value)
         ):
-            # Upstream's DSL validator alone relaxes member/palette validation:
-            # a non-finite Number passes through and a `let`-bound one binds
-            # its JSON-cloned None. int still requires an integer (null and
-            # non-finite reject) and enum still requires a number (null
-            # rejects; a non-finite Number passes the typeof check on both
-            # paths). The direct API keeps every rejection.
             if t == "enum" and value is not None:
                 _check_param_range(spec, name, value)
                 return value
@@ -340,9 +334,6 @@ def _coerce(spec: dict, value, name: str | None = None, *, vector_dtype=F32, exp
         if not allow_non_finite and not isinstance(value, bool) and (
             value is None or isinstance(value, (int, float, np.integer, np.floating))
         ):
-            # The direct API keeps boolean-only validation (upstream's option
-            # is unset there): a Number argument, finite or not, and a null
-            # reject. Only the DSL path coerces numbers with `value !== 0`.
             raise TypeError(f'Parameter "{name}" must be boolean')
         if isinstance(value, str):
             return value.strip().lower() in ("1", "true", "yes", "on")

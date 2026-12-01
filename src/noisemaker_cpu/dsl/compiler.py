@@ -216,11 +216,6 @@ def _bound_expression(value, bindings):
 
 
 def _json_clone_number(value):
-    # Upstream substitutes a `let`-bound value through its serialized (JSON)
-    # form, so a `let`-bound non-finite Number argument resolves to the JSON
-    # clone: None for Infinity/-Infinity/NaN and 0 for -0. A directly written
-    # literal keeps its own value (float and int parameters reject both
-    # shapes, as upstream does).
     if value == 0:
         return 0.0
     if not math.isfinite(value):
@@ -442,16 +437,10 @@ def _normalize_effect(effect_id, spec, args):
             value = arg["value"]
             ptype = pspec.get("type")
             if ptype in ("bool", "boolean") and (value is None or _is_number(value)):
-                # The DSL validator coerces a boolean parameter from a Number
-                # argument with `value !== 0` (finite and non-finite alike)
-                # and from a JSON-cloned None the same way.
                 value = value != 0
             elif ptype in ("member", "palette") and (
                 value is None or (_is_number(value) and not math.isfinite(value))
             ):
-                # Upstream passes a non-finite Number argument through
-                # member/palette validation and resolves a `let`-bound one to
-                # its JSON-cloned None; the uniform binds the raw value.
                 pass
             params[name] = value
     for name, pspec in param_specs.items():

@@ -52,8 +52,8 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", i, rt.i(9))):
                 break
-            texSample = rt.swizzle(rt.texture(_u_inputTex, rt.construct(2, rt.fdiv(rt.construct(2, rt.binary("-", rt.binary("*", rt.binary("+", uv, rt.binary("*", rt.binary("*", offsets[int(i)], _u_amount, 2, 'float'), _u_renderScale, 2, 'float'), 2, 'float'), _u_fullResolution, 2, 'float'), _u_tileOffset, 2, 'float')), rt.construct(2, rt.texture_size(_u_inputTex)), 2))), "rgb")
-            conv[:] = rt.binary("+", conv, rt.binary("*", texSample, kernel[int(i)], 3, 'float'), 3, "float")
+            texSample = rt.swizzle(rt.texture(_u_inputTex, rt.construct(2, rt.fdiv(rt.construct(2, rt.binary("-", rt.binary("*", rt.binary("+", uv, rt.binary("*", rt.binary("*", offsets[rt.int32_index(i)], _u_amount, 2, 'float'), _u_renderScale, 2, 'float'), 2, 'float'), _u_fullResolution, 2, 'float'), _u_tileOffset, 2, 'float')), rt.construct(2, rt.texture_size(_u_inputTex)), 2))), "rgb")
+            conv[:] = rt.binary("+", conv, rt.binary("*", texSample, kernel[rt.int32_index(i)], 3, 'float'), 3, "float")
         return conv
     def colorGeneralEmboss__vec2_vec2(uv, texelSize):
         uv = rt.copy(uv, "float")
@@ -90,11 +90,11 @@ def run_pixel(ctx, out):
             _for1_first = False
             if not (rt.binary("<", i, rt.i(9))):
                 break
-            basePx = baseOffsetsPx[int(i)]
+            basePx = baseOffsetsPx[rt.int32_index(i)]
             rotatedPx = rt.construct(2, rt.binary("*", rt.construct_raw(2, rt.binary("+", rt.binary("*", ct, rt.swizzle(basePx, "x"), 1, "float"), rt.binary("*", st, rt.swizzle(basePx, "y"), 1, "float"), 1, "float"), rt.binary("+", rt.binary("*", rt.unary("-", st), rt.swizzle(basePx, "x"), 1, "float"), rt.binary("*", ct, rt.swizzle(basePx, "y"), 1, "float"), 1, "float")), _u_height, 2, 'float'))
             offsetUV = rt.construct(2, rt.binary("*", rt.binary("*", rt.binary("*", rotatedPx, texelSize, 2, 'float'), _u_amount, 2, 'float'), _u_renderScale, 2, 'float'))
             texSample = rt.swizzle(rt.texture(_u_inputTex, rt.construct(2, rt.fdiv(rt.construct(2, rt.binary("-", rt.binary("*", rt.binary("+", uv, offsetUV, 2, 'float'), _u_fullResolution, 2, 'float'), _u_tileOffset, 2, 'float')), rt.construct(2, rt.texture_size(_u_inputTex)), 2))), "rgb")
-            conv[:] = rt.binary("+", conv, rt.binary("*", texSample, kernel[int(i)], 3, 'float'), 3, "float")
+            conv[:] = rt.binary("+", conv, rt.binary("*", texSample, kernel[rt.int32_index(i)], 3, 'float'), 3, "float")
         return conv
     def grayEmboss__vec2_vec3(uv, centerRGB):
         uv = rt.copy(uv, "float")

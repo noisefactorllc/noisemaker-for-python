@@ -169,7 +169,7 @@ def run_pixel(ctx, out):
             if rt.binary(">=", k, numRoots):
                 break
             angle = rt.fdiv(rt.binary("*", g.TAU, rt.construct(1, k), 1, "float"), rt.construct(1, intDeg), 1)
-            roots[int(k)] = rt.construct(2, rt.construct(2, rt.component_wise("cos", angle, width=1), rt.component_wise("sin", angle, width=1)))
+            roots[rt.int32_index(k)] = rt.construct(2, rt.construct(2, rt.component_wise("cos", angle, width=1), rt.component_wise("sin", angle, width=1)))
         iter = rt.f(0.0)
         convergedRoot = rt.unary("-", rt.i(1))
         convergeDist = rt.f(1.0)
@@ -236,8 +236,8 @@ def run_pixel(ctx, out):
                     break
                 if rt.binary(">=", k, numRoots):
                     break
-                dx = rt.binary("-", zx, rt.swizzle(roots[int(k)], "x"), 1, "float")
-                dy = rt.binary("-", zy, rt.swizzle(roots[int(k)], "y"), 1, "float")
+                dx = rt.binary("-", zx, rt.swizzle(roots[rt.int32_index(k)], "x"), 1, "float")
+                dy = rt.binary("-", zy, rt.swizzle(roots[rt.int32_index(k)], "y"), 1, "float")
                 d = rt.component_wise("sqrt", rt.binary("+", rt.binary("*", dx, dx, 1, "float"), rt.binary("*", dy, dy, 1, "float"), 1, "float"), width=1)
                 if rt.binary("<", d, _u_tolerance):
                     convergedRoot = k

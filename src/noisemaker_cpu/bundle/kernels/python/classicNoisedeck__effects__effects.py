@@ -249,9 +249,9 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", i, rt.i(9))):
                 break
-            color = rt.swizzle(rt.texture(_u_inputTex, rt.construct(2, rt.fdiv(rt.construct(2, rt.binary("-", rt.binary("*", rt.binary("+", uv, rt.binary("*", offset[int(i)], _u_effectAmt, 2, 'float'), 2, 'float'), _u_fullResolution, 2, 'float'), _u_tileOffset, 2, 'float')), rt.construct(2, rt.texture_size(_u_inputTex)), 2))), "rgb")
-            conv[:] = rt.binary("+", conv, rt.binary("*", color, kernel[int(i)], 3, 'float'), 3, "float")
-            kernelWeight = rt.binary("+", kernelWeight, kernel[int(i)], 1, "float")
+            color = rt.swizzle(rt.texture(_u_inputTex, rt.construct(2, rt.fdiv(rt.construct(2, rt.binary("-", rt.binary("*", rt.binary("+", uv, rt.binary("*", offset[rt.int32_index(i)], _u_effectAmt, 2, 'float'), 2, 'float'), _u_fullResolution, 2, 'float'), _u_tileOffset, 2, 'float')), rt.construct(2, rt.texture_size(_u_inputTex)), 2))), "rgb")
+            conv[:] = rt.binary("+", conv, rt.binary("*", color, kernel[rt.int32_index(i)], 3, 'float'), 3, "float")
+            kernelWeight = rt.binary("+", kernelWeight, kernel[rt.int32_index(i)], 1, "float")
         if divide:
             conv = rt.assign_swizzle(conv, "rgb", rt.binary("/", rt.swizzle(conv, "rgb"), kernelWeight, 3, "float"))
         return rt.component_wise("clamp", rt.swizzle(conv, "rgb"), rt.f(0.0), rt.f(1.0), width=3)
@@ -591,7 +591,7 @@ def run_pixel(ctx, out):
                 tapBudget = rt.construct(2, rt.binary("*", rt.construct_raw(2, rt.f(256.0)), _u_invFullResolution, 2, 'float'))
                 tapB[:] = rt.component_wise("min", rt.component_wise("max", tapB, rt.unary("-", tapBudget), width=2), tapBudget, width=2)
             tex = rt.texture(_u_inputTex, rt.construct(2, rt.fdiv(rt.construct(2, rt.binary("-", rt.binary("*", rt.binary("+", st, tapB, 2, 'float'), _u_fullResolution, 2, 'float'), _u_tileOffset, 2, 'float')), rt.construct(2, rt.texture_size(_u_inputTex)), 2)))
-            products[int(rt.construct(1, t, base="int"))] = rt.construct(3, rt.component_wise("min", rt.component_wise("max", rt.binary("*", rt.swizzle(tex, "rgb"), weight, 3, 'float'), rt.construct(3, rt.unary("-", rt.f(1e+38))), width=3), rt.construct(3, rt.f(1e+38)), width=3))
+            products[rt.int32_index(rt.construct(1, t, base="int"))] = rt.construct(3, rt.component_wise("min", rt.component_wise("max", rt.binary("*", rt.swizzle(tex, "rgb"), weight, 3, 'float'), rt.construct(3, rt.unary("-", rt.f(1e+38))), width=3), rt.construct(3, rt.f(1e+38)), width=3))
             total = rt.binary("+", total, rt.component_wise("min", rt.component_wise("max", weight, rt.unary("-", rt.f(1e+38)), width=1), rt.f(1e+38), width=1), 1, "float")
         i = rt.i(0)
         _for4_first = True
@@ -601,7 +601,7 @@ def run_pixel(ctx, out):
             _for4_first = False
             if not (rt.binary("<", i, rt.i(41))):
                 break
-            color[:] = rt.binary("+", color, products[int(i)], 3, "float")
+            color[:] = rt.binary("+", color, products[rt.int32_index(i)], 3, "float")
         r = rt.binary("/", rt.f(1.0), total, 1, "float")
         tr = rt.component_wise("min", rt.component_wise("max", rt.binary("*", total, r, 1, "float"), rt.unary("-", rt.f(1e+38)), width=1), rt.f(1e+38), width=1)
         r = rt.binary("*", r, rt.binary("-", rt.f(2.0), tr, 1, "float"), 1, "float")

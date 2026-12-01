@@ -59,9 +59,9 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", i, rt.i(9))):
                 break
-            texSample = rt.swizzle(rt.texture(_u_inputTex, rt.construct(2, rt.fdiv(rt.construct(2, rt.binary("-", rt.binary("*", rt.binary("+", uv, rt.binary("*", rt.binary("*", offsets[int(i)], _u_amount, 2, 'float'), _u_renderScale, 2, 'float'), 2, 'float'), _u_fullResolution, 2, 'float'), _u_tileOffset, 2, 'float')), rt.construct(2, rt.texture_size(_u_inputTex)), 2))), "rgb")
-            convX[:] = rt.binary("+", convX, rt.binary("*", texSample, sobel_x[int(i)], 3, 'float'), 3, "float")
-            convY[:] = rt.binary("+", convY, rt.binary("*", texSample, sobel_y[int(i)], 3, 'float'), 3, "float")
+            texSample = rt.swizzle(rt.texture(_u_inputTex, rt.construct(2, rt.fdiv(rt.construct(2, rt.binary("-", rt.binary("*", rt.binary("+", uv, rt.binary("*", rt.binary("*", offsets[rt.int32_index(i)], _u_amount, 2, 'float'), _u_renderScale, 2, 'float'), 2, 'float'), _u_fullResolution, 2, 'float'), _u_tileOffset, 2, 'float')), rt.construct(2, rt.texture_size(_u_inputTex)), 2))), "rgb")
+            convX[:] = rt.binary("+", convX, rt.binary("*", texSample, sobel_x[rt.int32_index(i)], 3, 'float'), 3, "float")
+            convY[:] = rt.binary("+", convY, rt.binary("*", texSample, sobel_y[rt.int32_index(i)], 3, 'float'), 3, "float")
         dist = rt.distance(convX, convY)
         result = rt.construct(3, rt.binary("*", rt.swizzle(origColor, "rgb"), dist, 3, 'float'))
         blended = rt.component_wise("mix", rt.swizzle(origColor, "rgb"), result, _u_alpha, width=3)

@@ -2,12 +2,9 @@
 validation — port of noisemaker-for-cpu test/dsl-nonfinite-params.test.js
 (GAP-097).
 
-The pinned reference compiler evaluates a bool parameter from a Number
-argument with `value !== 0`, passes a direct non-finite Number through
-member/palette validation, and resolves a `let`-bound non-finite Number to
-its JSON-serialized form (None, with -0 becoming 0). Upstream numbers are
-IEEE doubles, so `x / 0` evaluates to +/-Infinity and `0 / 0` to NaN rather
-than raising.
+Upstream numbers are IEEE doubles, so `x / 0` evaluates to +/-Infinity and
+`0 / 0` to NaN rather than raising. The upstream range's pinned-reference-
+compiler leg needs a JS runtime and stays in noisemaker-for-cpu's own suite.
 """
 
 import math
@@ -15,110 +12,170 @@ import math
 from noisemaker_cpu.dsl.compiler import compile_dsl
 from noisemaker_cpu.renderer import _meta, render_dsl
 
+NON_FINITE = ["1 / 0", "-1 / 0", "0 / 0"]
+NUMBER_VALUES = {"1 / 0": math.inf, "-1 / 0": -math.inf, "0 / 0": math.nan}
 
-def _param_of(source, key):
+CASES = [
+    {
+        "label": "noise(ridges: V)",
+        "template": "search synth\nnoise(ridges: V).write(o0)\nrender(o0)",
+        "portId": "synth/noise",
+        "param": "ridges",
+        "type": "bool",
+    },
+    {
+        "label": "curl(ridges: V)",
+        "template": "search synth, filter\ncurl(ridges: V).write(o0)\nrender(o0)",
+        "portId": "synth/curl",
+        "param": "ridges",
+        "type": "bool",
+    },
+    {
+        "label": "channel(channel: V)",
+        "template": "search synth, filter\nnoise().channel(channel: V).write(o0)\nrender(o0)",
+        "portId": "filter/channel",
+        "param": "channel",
+        "type": "member",
+    },
+    {
+        "label": "osc2d(oscType: V)",
+        "template": "search synth\nosc2d(oscType: V).write(o0)\nrender(o0)",
+        "portId": "synth/osc2d",
+        "param": "oscType",
+        "type": "member",
+    },
+    {
+        "label": "palette(index: V)",
+        "template": "search synth, filter\nnoise().palette(index: V).write(o0)\nrender(o0)",
+        "portId": "filter/palette",
+        "param": "index",
+        "type": "palette",
+    },
+    {
+        "label": "palette3d(index: V)",
+        "template": "search synth3d, filter3d, render\nnoise3d(seed: 1).palette3d(index: V).render3d().write(o0)\nrender(o0)",
+        "portId": "filter3d/palette3d",
+        "param": "index",
+        "type": "member",
+    },
+]
+
+_MISSING = object()
+
+
+def _case_programs(bound, value):
+    programs = []
+    for entry in CASES:
+        if bound:
+            lines = entry["template"].split("\n")
+            source = f"search {lines[0][len('search '):]}\nlet x = {value}\n" + "\n".join(lines[1:]).replace("V", "x")
+        else:
+            source = entry["template"].replace("V", value)
+        programs.append({**entry, "bound": bound, "value": value, "source": source})
+    return programs
+
+
+def _all_programs():
+    return [
+        program
+        for value in NON_FINITE
+        for bound in (False, True)
+        for program in _case_programs(bound, value)
+    ]
+
+
+def _port_param(source, port_id, param):
     plan = compile_dsl(source, _meta()["effects"])
     for chain in plan["chains"]:
         for step in chain["steps"]:
-            if step["kind"] == "effect" and key in step["params"]:
-                return step["params"][key]
-    return None
+            if step["kind"] == "effect" and step["effect_id"] == port_id and param in step["params"]:
+                return step["params"][param]
+    return _MISSING
+
+
+def _same_value(left, right):
+    if (
+        isinstance(left, (int, float)) and not isinstance(left, bool)
+        and isinstance(right, (int, float)) and not isinstance(right, bool)
+    ):
+        if math.isnan(left) and math.isnan(right):
+            return True
+        return left == right and math.copysign(1.0, left) == math.copysign(1.0, right)
+    return left == right
 
 
 def test_bool_parameters_coerce_non_finite_number_arguments():
-    for value in ["1 / 0", "-1 / 0", "0 / 0"]:
-        direct = _param_of(f"search synth\nnoise(ridges: {value}).write(o0)\nrender(o0)", "ridges")
-        assert direct is True, f"ridges: {value}"
-        bound = _param_of(f"search synth\nlet x = {value}\nnoise(ridges: x).write(o0)\nrender(o0)", "ridges")
-        assert bound is True, f"ridges: let x = {value}"
-    assert _param_of("search synth\nnoise(ridges: 0).write(o0)\nrender(o0)", "ridges") is False
-    assert _param_of("search synth\nnoise(ridges: 2).write(o0)\nrender(o0)", "ridges") is True
-    assert _param_of("search synth, filter\ncurl(ridges: 1 / 0).write(o0)\nrender(o0)", "ridges") is True
-    assert _param_of("search synth, filter\ncurl(ridges: 0 / 0).write(o0)\nrender(o0)", "ridges") is True
+    for entry in _case_programs(False, "1 / 0") + _case_programs(True, "0 / 0"):
+        if entry["type"] != "bool":
+            continue
+        assert _port_param(entry["source"], entry["portId"], entry["param"]) is True, f'{entry["label"]}: {entry["source"]}'
+    assert _port_param("search synth\nnoise(ridges: 0).write(o0)\nrender(o0)", "synth/noise", "ridges") is False
+    assert _port_param("search synth\nnoise(ridges: 2).write(o0)\nrender(o0)", "synth/noise", "ridges") is True
 
 
 def test_member_parameters_pass_non_finite_numbers_through_and_json_clone_let_bound_ones():
-    values = {"1 / 0": math.inf, "-1 / 0": -math.inf, "0 / 0": math.nan}
-    for source, expected in values.items():
-        direct = _param_of(f"search synth, filter\nnoise().channel(channel: {source}).write(o0)\nrender(o0)", "channel")
-        assert direct == expected or (math.isnan(direct) and math.isnan(expected)), f"channel: {source}"
-        bound = _param_of(f"search synth, filter\nlet x = {source}\nnoise().channel(channel: x).write(o0)\nrender(o0)", "channel")
-        assert bound is None, f"channel: let x = {source}"
-    bound_zero = _param_of(
-        "search synth, filter\nlet x = -0\nnoise().channel(channel: x).write(o0)\nrender(o0)", "channel"
+    for value in NON_FINITE:
+        for entry in CASES:
+            if entry["type"] != "member":
+                continue
+            direct = _port_param(entry["template"].replace("V", value), entry["portId"], entry["param"])
+            assert _same_value(direct, NUMBER_VALUES[value]), f'{entry["label"]}: {value}'
+            bound_source = next(
+                item["source"] for item in _case_programs(True, value) if item["portId"] == entry["portId"]
+            )
+            assert _port_param(bound_source, entry["portId"], entry["param"]) is None, f'{entry["label"]}: let x = {value}'
+    bound_zero = _port_param(
+        next(item["source"] for item in _case_programs(True, "-0") if item["portId"] == "filter/channel"),
+        "filter/channel",
+        "channel",
     )
     assert bound_zero == 0
     assert math.copysign(1.0, bound_zero) > 0
-    assert _param_of("search synth\nosc2d(oscType: 1 / 0).write(o0)\nrender(o0)", "oscType") == math.inf
-    assert _param_of("search synth\nlet x = 1 / 0\nosc2d(oscType: x).write(o0)\nrender(o0)", "oscType") is None
 
 
 def test_palette_parameters_pass_non_finite_numbers_through_and_json_clone_let_bound_ones():
-    direct = _param_of("search synth, filter\nnoise().palette(index: 1 / 0).write(o0)\nrender(o0)", "index")
-    assert direct == math.inf
-    nan = _param_of("search synth, filter\nnoise().palette(index: 0 / 0).write(o0)\nrender(o0)", "index")
-    assert math.isnan(nan)
-    bound = _param_of("search synth, filter\nlet x = 1 / 0\nnoise().palette(index: x).write(o0)\nrender(o0)", "index")
-    assert bound is None
-    bound_zero = _param_of(
-        "search synth, filter\nlet x = -0\nnoise().palette(index: x).write(o0)\nrender(o0)", "index"
+    for value in NON_FINITE:
+        for entry in CASES:
+            if entry["type"] != "palette":
+                continue
+            direct = _port_param(entry["template"].replace("V", value), entry["portId"], entry["param"])
+            assert _same_value(direct, NUMBER_VALUES[value]), f'{entry["label"]}: {value}'
+            bound_source = next(
+                item["source"] for item in _case_programs(True, value) if item["portId"] == entry["portId"]
+            )
+            assert _port_param(bound_source, entry["portId"], entry["param"]) is None, f'{entry["label"]}: let x = {value}'
+    bound_zero = _port_param(
+        next(item["source"] for item in _case_programs(True, "-0") if item["portId"] == "filter/palette"),
+        "filter/palette",
+        "index",
     )
     assert bound_zero == 0
     assert math.copysign(1.0, bound_zero) > 0
-    for value in ["1 / 0", "0 / 0"]:
-        direct3d = _param_of(
-            "search synth3d, filter3d, render\n"
-            f"noise3d(seed: 1).palette3d(index: {value}).render3d().write(o0)\nrender(o0)",
-            "index",
-        )
-        bound3d = _param_of(
-            "search synth3d, filter3d, render\n"
-            f"let x = {value}\nnoise3d(seed: 1).palette3d(index: x).render3d().write(o0)\nrender(o0)",
-            "index",
-        )
-        assert direct3d is not None
-        assert bound3d is None, f"palette3d: let x = {value}"
 
 
 def test_palette_typed_classicnoisedeck_param_binds_json_cloned_none():
-    value = _param_of(
-        "search synth, classicNoisedeck\nlet x = 1 / 0\nfractal(palette: x).write(o0)\nrender(o0)", "palette"
+    value = _port_param(
+        "search synth, classicNoisedeck\nlet x = 1 / 0\nfractal(palette: x).write(o0)\nrender(o0)",
+        "classicNoisedeck/fractal",
+        "palette",
     )
     assert value is None
 
 
 def test_compiling_non_finite_boolean_and_member_arguments_emits_no_diagnostics(capsys):
-    for source in [
-        "search synth\nnoise(ridges: 1 / 0).write(o0)\nrender(o0)",
-        "search synth\nlet x = 0 / 0\nnoise(ridges: x).write(o0)\nrender(o0)",
-        "search synth, filter\ncurl(ridges: 1 / 0).write(o0)\nrender(o0)",
-        "search synth, filter\nnoise().channel(channel: 1 / 0).write(o0)\nrender(o0)",
-        "search synth, filter\nlet x = 1 / 0\nnoise().channel(channel: x).write(o0)\nrender(o0)",
-        "search synth\nosc2d(oscType: 1 / 0).write(o0)\nrender(o0)",
-        "search synth, filter\nnoise().palette(index: 1 / 0).write(o0)\nrender(o0)",
-        "search synth3d, filter3d, render\nnoise3d(seed: 1).palette3d(index: 1 / 0).render3d().write(o0)\nrender(o0)",
-    ]:
-        compile_dsl(source, _meta()["effects"])
+    for program in _all_programs():
+        compile_dsl(program["source"], _meta()["effects"])
     assert capsys.readouterr().err == ""
 
 
 def test_runtime_rendering_handles_non_finite_and_null_member_and_palette_values():
-    for source in [
-        "search synth\nnoise(ridges: 1 / 0).write(o0)\nrender(o0)",
-        "search synth, filter\nnoise().channel(channel: 1 / 0).write(o0)\nrender(o0)",
-        "search synth, filter\nlet x = 1 / 0\nnoise().channel(channel: x).write(o0)\nrender(o0)",
-        "search synth\nosc2d(oscType: 1 / 0).write(o0)\nrender(o0)",
-        "search synth, filter\nnoise().palette(index: 1 / 0).write(o0)\nrender(o0)",
-        "search synth, filter\nlet x = 0 / 0\nnoise().palette(index: x).write(o0)\nrender(o0)",
-        "search synth3d, filter3d, render\n"
-        "noise3d(seed: 1, volumeSize: 4).palette3d(volumeSize: 4, index: 1 / 0).render3d().write(o0)\n"
-        "render(o0)",
-        "search synth3d, filter3d, render\n"
-        "let x = 1 / 0\n"
-        "noise3d(seed: 1, volumeSize: 4).palette3d(volumeSize: 4, index: x).render3d().write(o0)\n"
-        "render(o0)",
-    ]:
-        surface = render_dsl(source, width=8, height=8, seed=1, time=0.25)
-        assert surface.width == 8, source
+    for program in _all_programs():
+        source3d = (
+            program["source"]
+            .replace("noise3d(seed: 1)", "noise3d(seed: 1, volumeSize: 4)")
+            .replace("palette3d(", "palette3d(volumeSize: 4, ")
+        )
+        surface = render_dsl(source3d, width=8, height=8, seed=1, time=0.25)
+        assert surface.width == 8, source3d
         data = surface.data.ravel().tolist()
-        assert all(value == value and -math.inf < value < math.inf for value in data), source
+        assert all(value == value and -math.inf < value < math.inf for value in data), source3d

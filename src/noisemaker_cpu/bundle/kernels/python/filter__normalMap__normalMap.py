@@ -94,11 +94,11 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", i, rt.i(9))):
                 break
-            offset = g.SOBEL_OFFSETS[int(i)]
+            offset = g.SOBEL_OFFSETS[rt.int32_index(i)]
             sample_coord = rt.construct(2, wrap_coord__int_int(rt.binary("+", rt.construct(1, rt.swizzle(global_id, "x"), base="int"), rt.swizzle(offset, "x"), 1, "int"), width_i), wrap_coord__int_int(rt.binary("+", rt.construct(1, rt.swizzle(global_id, "y"), base="int"), rt.swizzle(offset, "y"), 1, "int"), height_i), base="int")
             value = compute_reference_value__ivec2_uint(sample_coord, channelCount)
-            dx = rt.binary("+", dx, rt.binary("*", value, g.SOBEL_X_KERNEL[int(i)], 1, "float"), 1, "float")
-            dy = rt.binary("+", dy, rt.binary("*", value, g.SOBEL_Y_KERNEL[int(i)], 1, "float"), 1, "float")
+            dx = rt.binary("+", dx, rt.binary("*", value, g.SOBEL_X_KERNEL[rt.int32_index(i)], 1, "float"), 1, "float")
+            dy = rt.binary("+", dy, rt.binary("*", value, g.SOBEL_Y_KERNEL[rt.int32_index(i)], 1, "float"), 1, "float")
         x_value = rt.component_wise("clamp", rt.binary("+", rt.binary("*", dx, rt.f(0.5), 1, "float"), rt.f(0.5), 1, "float"), rt.f(0.0), rt.f(1.0), width=1)
         y_value = rt.component_wise("clamp", rt.binary("+", rt.binary("*", dy, rt.f(0.5), 1, "float"), rt.f(0.5), 1, "float"), rt.f(0.0), rt.f(1.0), width=1)
         z_value = rt.component_wise("clamp", rt.binary("-", rt.f(1.0), rt.binary("*", rt.binary("+", rt.component_wise("abs", dx, width=1), rt.component_wise("abs", dy, width=1), 1, "float"), rt.f(0.5), 1, "float"), 1, "float"), rt.f(0.0), rt.f(1.0), width=1)

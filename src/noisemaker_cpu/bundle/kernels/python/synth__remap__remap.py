@@ -54,7 +54,7 @@ def run_pixel(ctx, out):
         q = rt.copy(q, "float")
         t = [False, rt.f(1e+30)]
         last = rt.binary("-", n, rt.i(1), 1, "int")
-        lastPack = _u_data[int(rt.binary("+", base, rt.binary("/", last, rt.i(2), 1, "int"), 1, "int"))]
+        lastPack = _u_data[rt.int32_index(rt.binary("+", base, rt.binary("/", last, rt.i(2), 1, "int"), 1, "int"))]
         prev = rt.construct(2, rt.binary("*", (rt.swizzle(lastPack, "xy") if rt.binary("==", rt.binary("%", last, rt.i(2), 1, "int"), rt.i(0)) else rt.swizzle(lastPack, "zw")), _u_fullResolution, 2, 'float'))
         pairs = rt.binary("/", rt.binary("+", n, rt.i(1), 1, "int"), rt.i(2), 1, "int")
         pair = rt.i(0)
@@ -67,7 +67,7 @@ def run_pixel(ctx, out):
                 break
             if rt.binary(">=", pair, pairs):
                 break
-            pack = _u_data[int(rt.binary("+", base, pair, 1, "int"))]
+            pack = _u_data[rt.int32_index(rt.binary("+", base, pair, 1, "int"))]
             v0 = rt.construct(2, rt.binary("*", rt.swizzle(pack, "xy"), _u_fullResolution, 2, 'float'))
             t = testEdge__struct1_vec2_vec2_vec2_bool(t, v0, prev, q, needDist)
             prev[:] = v0
@@ -100,11 +100,11 @@ def run_pixel(ctx, out):
             z = rt.binary("-", rt.binary("-", activeCount, rt.i(1), 1, "int"), k, 1, "int")
             if rt.binary("<", z, rt.i(0)):
                 break
-            zoneMeta = _u_data[int(rt.binary("+", rt.i(2), z, 1, "int"))]
+            zoneMeta = _u_data[rt.int32_index(rt.binary("+", rt.i(2), z, 1, "int"))]
             n = rt.component_wise("min", rt.construct(1, rt.swizzle(zoneMeta, "x"), base="int"), rt.binary("*", rt.i(32), rt.i(2), 1, "int"), width=1)
             if (bool(rt.binary("<", n, rt.i(3))) or bool(rt.binary("<", rt.swizzle(zoneMeta, "y"), rt.f(0.5)))):
                 continue
-            bounds = _u_data[int(rt.binary("+", rt.i(267), z, 1, "int"))]
+            bounds = _u_data[rt.int32_index(rt.binary("+", rt.i(267), z, 1, "int"))]
             if (bool(rt.component_wise("any", rt.component_wise("lessThan", p, rt.binary("-", rt.swizzle(bounds, "xy"), dilate, 2, 'float'), width=2), width=2)) or bool(rt.component_wise("any", rt.component_wise("greaterThan", p, rt.binary("+", rt.swizzle(bounds, "zw"), dilate, 2, 'float'), width=2), width=2))):
                 continue
             base = rt.binary("+", rt.i(10), rt.binary("*", z, rt.i(32), 1, "int"), 1, "int")

@@ -97,9 +97,9 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", i, rt.i(9))):
                 break
-            color = rt.swizzle(rt.texture(_u_inputTex, rt.binary("+", localUV, rt.binary("*", offset[int(i)], _u_effectWidth, 2, 'float'), 2, 'float')), "rgb")
-            conv[:] = rt.binary("+", conv, rt.binary("*", color, kernel[int(i)], 3, 'float'), 3, "float")
-            kernelWeight = rt.binary("+", kernelWeight, kernel[int(i)], 1, "float")
+            color = rt.swizzle(rt.texture(_u_inputTex, rt.binary("+", localUV, rt.binary("*", offset[rt.int32_index(i)], _u_effectWidth, 2, 'float'), 2, 'float')), "rgb")
+            conv[:] = rt.binary("+", conv, rt.binary("*", color, kernel[rt.int32_index(i)], 3, 'float'), 3, "float")
+            kernelWeight = rt.binary("+", kernelWeight, kernel[rt.int32_index(i)], 1, "float")
         if divide:
             conv = rt.assign_swizzle(conv, "rgb", rt.binary("/", rt.swizzle(conv, "rgb"), kernelWeight, 3, "float"))
         return rt.component_wise("clamp", rt.swizzle(conv, "rgb"), rt.f(0.0), rt.f(1.0), width=3)

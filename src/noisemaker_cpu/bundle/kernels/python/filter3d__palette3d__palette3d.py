@@ -89,7 +89,7 @@ def run_pixel(ctx, out):
         else:
             if rt.binary("==", _u_rotation, rt.i(1)):
                 t = rt.binary("-", t, _u_time, 1, "float")
-        entry = g.PALETTES[int(rt.binary("-", _u_paletteIndex, rt.i(1), 1, "int"))]
+        entry = g.PALETTES[rt.int32_index(rt.binary("-", _u_paletteIndex, rt.i(1), 1, "int"))]
         mode = rt.construct(1, rt.swizzle(entry[0], "w"), base="int")
         paletteColor = cosinePalette__float_vec3_vec3_vec3_vec3(t, rt.construct(3, rt.swizzle(entry[0], "xyz")), rt.construct(3, rt.swizzle(entry[1], "xyz")), rt.construct(3, rt.swizzle(entry[2], "xyz")), rt.construct(3, rt.swizzle(entry[3], "xyz")))
         finalColor = rt.construct(3, 0.0)

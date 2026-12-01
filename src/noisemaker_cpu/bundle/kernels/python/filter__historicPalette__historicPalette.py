@@ -57,7 +57,7 @@ def run_pixel(ctx, out):
             if rt.binary("==", _u_rotation, rt.i(1)):
                 t = rt.binary("-", t, _u_time, 1, "float")
         t = rt.component_wise("fract", t, width=1)
-        pal = g.PALETTES[int(idx)]
+        pal = g.PALETTES[rt.int32_index(idx)]
         paletteColor = sampleHistoricPalette__struct1_float_float(pal, t, _u_smoothness)
         blendedColor = rt.component_wise("mix", rt.swizzle(inputColor, "rgb"), paletteColor, _u_alpha, width=3)
         g.fragColor[:] = rt.construct(4, blendedColor, rt.swizzle(inputColor, "a"))

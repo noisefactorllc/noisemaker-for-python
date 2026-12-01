@@ -22,10 +22,10 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", i, rt.i(3))):
                 break
-            if rt.binary("<=", srgb[int(i)], rt.f(0.04045)):
-                linear[int(i)] = rt.f32(rt.binary("/", srgb[int(i)], rt.f(12.92), 1, "float"))
+            if rt.binary("<=", srgb[rt.int32_index(i)], rt.f(0.04045)):
+                linear[rt.int32_index(i)] = rt.f32(rt.binary("/", srgb[rt.int32_index(i)], rt.f(12.92), 1, "float"))
             else:
-                linear[int(i)] = rt.f32(rt.component_wise("pow", rt.binary("/", rt.binary("+", srgb[int(i)], rt.f(0.055), 1, "float"), rt.f(1.055), 1, "float"), rt.f(2.4), width=1))
+                linear[rt.int32_index(i)] = rt.f32(rt.component_wise("pow", rt.binary("/", rt.binary("+", srgb[rt.int32_index(i)], rt.f(0.055), 1, "float"), rt.f(1.055), 1, "float"), rt.f(2.4), width=1))
         return linear
     def linearToSrgb__vec3(linear):
         linear = rt.copy(linear, "float")
@@ -38,10 +38,10 @@ def run_pixel(ctx, out):
             _for1_first = False
             if not (rt.binary("<", i, rt.i(3))):
                 break
-            if rt.binary("<=", linear[int(i)], rt.f(0.0031308)):
-                srgb[int(i)] = rt.f32(rt.binary("*", linear[int(i)], rt.f(12.92), 1, "float"))
+            if rt.binary("<=", linear[rt.int32_index(i)], rt.f(0.0031308)):
+                srgb[rt.int32_index(i)] = rt.f32(rt.binary("*", linear[rt.int32_index(i)], rt.f(12.92), 1, "float"))
             else:
-                srgb[int(i)] = rt.f32(rt.binary("-", rt.binary("*", rt.f(1.055), rt.component_wise("pow", linear[int(i)], rt.f(0.4166666666666667), width=1), 1, "float"), rt.f(0.055), 1, "float"))
+                srgb[rt.int32_index(i)] = rt.f32(rt.binary("-", rt.binary("*", rt.f(1.055), rt.component_wise("pow", linear[rt.int32_index(i)], rt.f(0.4166666666666667), width=1), 1, "float"), rt.f(0.055), 1, "float"))
         return srgb
     def rgbToHsl__vec3(rgb):
         rgb = rt.copy(rgb, "float")
@@ -252,10 +252,10 @@ def run_pixel(ctx, out):
             _for2_first = False
             if not (rt.binary("<", i, rt.i(3))):
                 break
-            if rt.binary("<", rgb[int(i)], rt.f(0.5)):
-                result[int(i)] = rt.f32(rt.binary("*", rt.binary("*", rt.f(2.0), rgb[int(i)], 1, "float"), l, 1, "float"))
+            if rt.binary("<", rgb[rt.int32_index(i)], rt.f(0.5)):
+                result[rt.int32_index(i)] = rt.f32(rt.binary("*", rt.binary("*", rt.f(2.0), rgb[rt.int32_index(i)], 1, "float"), l, 1, "float"))
             else:
-                result[int(i)] = rt.f32(rt.binary("-", rt.f(1.0), rt.binary("*", rt.binary("*", rt.f(2.0), rt.binary("-", rt.f(1.0), rgb[int(i)], 1, "float"), 1, "float"), rt.binary("-", rt.f(1.0), l, 1, "float"), 1, "float"), 1, "float"))
+                result[rt.int32_index(i)] = rt.f32(rt.binary("-", rt.f(1.0), rt.binary("*", rt.binary("*", rt.f(2.0), rt.binary("-", rt.f(1.0), rgb[rt.int32_index(i)], 1, "float"), 1, "float"), rt.binary("-", rt.f(1.0), l, 1, "float"), 1, "float"), 1, "float"))
         (result.__setitem__(0, rt.binary("+", rt.binary("*", rt.binary("-", rt.swizzle(result, "x"), rt.f(0.5), 1, "float"), rt.f(1.4), 1, "float"), rt.f(0.5), 1, "float")), result.__setitem__(1, rt.binary("+", rt.binary("*", rt.binary("-", rt.swizzle(result, "y"), rt.f(0.5), 1, "float"), rt.f(1.4), 1, "float"), rt.f(0.5), 1, "float")), result.__setitem__(2, rt.binary("+", rt.binary("*", rt.binary("-", rt.swizzle(result, "z"), rt.f(0.5), 1, "float"), rt.f(1.4), 1, "float"), rt.f(0.5), 1, "float")), result)[-1]
         highlightMask = rt.component_wise("smoothstep", rt.f(0.5), rt.f(1.0), l, width=1)
         result = rt.assign_swizzle(result, "b", rt.binary("+", rt.swizzle(result, "b"), rt.binary("*", highlightMask, rt.f(0.05), 1, "float"), 1, "float"))
@@ -296,10 +296,10 @@ def run_pixel(ctx, out):
             _for3_first = False
             if not (rt.binary("<", i, rt.i(3))):
                 break
-            if rt.binary(">", rgb[int(i)], threshold):
-                result[int(i)] = rt.f32(rt.binary("*", rt.f(2.0), rt.binary("-", rt.f(1.0), rgb[int(i)], 1, "float"), 1, "float"))
+            if rt.binary(">", rgb[rt.int32_index(i)], threshold):
+                result[rt.int32_index(i)] = rt.f32(rt.binary("*", rt.f(2.0), rt.binary("-", rt.f(1.0), rgb[rt.int32_index(i)], 1, "float"), 1, "float"))
             else:
-                result[int(i)] = rt.f32(rt.binary("*", rt.f(2.0), rgb[int(i)], 1, "float"))
+                result[rt.int32_index(i)] = rt.f32(rt.binary("*", rt.f(2.0), rgb[rt.int32_index(i)], 1, "float"))
         hsl = rgbToHsl__vec3(result)
         hsl = rt.assign_swizzle(hsl, "y", rt.component_wise("min", rt.binary("*", rt.swizzle(hsl, "y"), rt.f(1.5), 1, "float"), rt.f(1.0), width=1))
         result[:] = hslToRgb__vec3(hsl)

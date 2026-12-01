@@ -51,7 +51,7 @@ def run_pixel(ctx, out):
                 sampleX = wrapCoord__int_int(rt.binary("+", rt.swizzle(coord, "x"), rt.binary("*", kx, offset, 1, "int"), 1, "int"), rt.swizzle(texSize, "x"))
                 sampleY = wrapCoord__int_int(rt.binary("+", rt.swizzle(coord, "y"), rt.binary("*", ky, offset, 1, "int"), 1, "int"), rt.swizzle(texSize, "y"))
                 texel = rt.texel_fetch(_u_colorTex, rt.construct(2, sampleX, sampleY, base="int"), rt.i(0))
-                samples[int(idx)] = getLuminosity__vec3(rt.swizzle(texel, "rgb"))
+                samples[rt.int32_index(idx)] = getLuminosity__vec3(rt.swizzle(texel, "rgb"))
                 idx = rt.binary("+", idx, rt.i(1), 1, "int")
         gx = rt.binary("+", rt.binary("-", rt.binary("+", rt.binary("-", rt.binary("+", rt.unary("-", samples[int(rt.i(0))]), samples[int(rt.i(2))], 1, "float"), rt.binary("*", rt.f(2.0), samples[int(rt.i(3))], 1, "float"), 1, "float"), rt.binary("*", rt.f(2.0), samples[int(rt.i(5))], 1, "float"), 1, "float"), samples[int(rt.i(6))], 1, "float"), samples[int(rt.i(8))], 1, "float")
         gy = rt.binary("+", rt.binary("+", rt.binary("+", rt.binary("-", rt.binary("-", rt.unary("-", samples[int(rt.i(0))]), rt.binary("*", rt.f(2.0), samples[int(rt.i(1))], 1, "float"), 1, "float"), samples[int(rt.i(2))], 1, "float"), samples[int(rt.i(6))], 1, "float"), rt.binary("*", rt.f(2.0), samples[int(rt.i(7))], 1, "float"), 1, "float"), samples[int(rt.i(8))], 1, "float")

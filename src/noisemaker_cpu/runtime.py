@@ -331,6 +331,14 @@ def array_read(arr, idx):
     return arr[i]
 
 
+def int32_index(idx):
+    """JS `expr[index | 0]` subscript coercion (codegen IndexExpression):
+    ToInt32 — ToNumber first, so a None (undefined) or non-finite value
+    coerces to 0; a finite value truncates toward zero."""
+    value = 0.0 if idx is None else float(idx)
+    return int(value) if math.isfinite(value) else 0
+
+
 _SWIZZLE = {"x": 0, "y": 1, "z": 2, "w": 3, "r": 0, "g": 1, "b": 2, "a": 3, "s": 0, "t": 1, "p": 2, "q": 3}
 # Every legal swizzle name (2-4 components) resolved once: kernels re-read the
 # same swizzle strings millions of times per render, and per-call list builds
@@ -465,6 +473,10 @@ class Runtime:
     def array_read(self, arr, idx):
         """JS array indexing with a numeric index (see ``array_read``)."""
         return array_read(arr, idx)
+
+    def int32_index(self, idx):
+        """JS `index | 0` subscript coercion (see ``int32_index``)."""
+        return int32_index(idx)
 
     # ---- construction ----
     def construct(self, width: int, *comps, base="float"):
@@ -705,7 +717,19 @@ class Runtime:
         if base == "uint" and self.js_uvec_numbers:
             return _js_uint_binary(op, a, b)
         if (_is_scalar(a) or a is None) and (_is_scalar(b) or b is None):
-            return _int_scalar(op, 0 if a is None else int(a), 0 if b is None else int(b), base)
+            av = 0.0 if a is None else a
+            bv = 0.0 if b is None else b
+            a_nan = isinstance(av, float) and math.isnan(av)
+            b_nan = isinstance(bv, float) and math.isnan(bv)
+            if a_nan or b_nan:
+                # JS numbers carry no int/float split (csl/runtime.js
+                # binaryScalar): a NaN operand propagates raw through the
+                # arithmetic operators and reads as 0 through ToInt32 for the
+                # bitwise and shift operators.
+                if op in ("&", "|", "^", "<<", ">>"):
+                    return _int_scalar(op, 0 if a_nan else int(av), 0 if b_nan else int(bv), base)
+                return math.nan
+            return _int_scalar(op, int(av), int(bv), base)
         # element-wise: uint uses uint64 (mul wraps mod 2^64 -> mask mod 2^32)
         dt = np.uint64 if base == "uint" else np.int64
         av = (np.asarray(a).astype(np.int64) & _U32).astype(dt) if base == "uint" else np.asarray(a).astype(np.int64)

@@ -27,6 +27,11 @@ PROBE_SOURCE = (
 
 def run_entry(extra_env, timeout=240):
     env = dict(os.environ)
+    # The shard variables select one round-robin slice of the changed-path
+    # tests. These probes pin the whole-selection gate behaviors, so they run
+    # the entrypoint unsharded even inside a sharded invocation.
+    for name in ("NM_SHARD_INDEX", "NM_SHARD_COUNT"):
+        env.pop(name, None)
     env.update(extra_env)
     return subprocess.run(
         ["sh", str(ENTRY)],
@@ -68,5 +73,23 @@ def test_failing_selection_propagates_pytest_status():
         )
         assert result.returncode != 0
         assert "no test file references the changed paths" not in result.stdout
+    finally:
+        probe.unlink(missing_ok=True)
+
+
+def test_shard_split_runs_its_round_robin_slice():
+    probe = REPO / PROBE
+    probe.write_text(PROBE_SOURCE, encoding="utf-8")
+    try:
+        result = run_entry(
+            {"NM_CHANGED_FILES": PROBE + "\n", "NM_SHARD_INDEX": "0", "NM_SHARD_COUNT": "1"}
+        )
+        assert result.returncode == 0
+        assert "NM_SHARD_INDEX=0 selection" in result.stdout
+        result = run_entry(
+            {"NM_CHANGED_FILES": PROBE + "\n", "NM_SHARD_INDEX": "1", "NM_SHARD_COUNT": "1"}
+        )
+        assert result.returncode == 0
+        assert "no selected tests in this shard" in result.stdout
     finally:
         probe.unlink(missing_ok=True)

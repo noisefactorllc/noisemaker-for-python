@@ -74,9 +74,9 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", i, rt.i(9))):
                 break
-            height = getHeight__vec2(rt.construct(2, rt.binary("+", uv, offsets[int(i)], 2, 'float')))
-            dx = rt.binary("+", dx, rt.binary("*", height, sobel_x[int(i)], 1, "float"), 1, "float")
-            dy = rt.binary("+", dy, rt.binary("*", height, sobel_y[int(i)], 1, "float"), 1, "float")
+            height = getHeight__vec2(rt.construct(2, rt.binary("+", uv, offsets[rt.int32_index(i)], 2, 'float')))
+            dx = rt.binary("+", dx, rt.binary("*", height, sobel_x[rt.int32_index(i)], 1, "float"), 1, "float")
+            dy = rt.binary("+", dy, rt.binary("*", height, sobel_y[rt.int32_index(i)], 1, "float"), 1, "float")
         dx = rt.binary("*", dx, _u_normalStrength, 1, "float")
         dy = rt.binary("*", dy, _u_normalStrength, 1, "float")
         normal = rt.normalize(rt.construct(3, rt.unary("-", dx), rt.unary("-", dy), rt.f(1.0)))

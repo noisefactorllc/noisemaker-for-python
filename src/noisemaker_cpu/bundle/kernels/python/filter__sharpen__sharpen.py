@@ -47,8 +47,8 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", i, rt.i(9))):
                 break
-            texSample = rt.swizzle(rt.texture(_u_inputTex, rt.construct(2, rt.fdiv(rt.construct(2, rt.binary("-", rt.binary("*", rt.binary("+", uv, rt.binary("*", rt.binary("*", offsets[int(i)], _u_amount, 2, 'float'), _u_renderScale, 2, 'float'), 2, 'float'), _u_fullResolution, 2, 'float'), _u_tileOffset, 2, 'float')), rt.construct(2, rt.texture_size(_u_inputTex)), 2))), "rgb")
-            conv[:] = rt.binary("+", conv, rt.binary("*", texSample, kernel[int(i)], 3, 'float'), 3, "float")
+            texSample = rt.swizzle(rt.texture(_u_inputTex, rt.construct(2, rt.fdiv(rt.construct(2, rt.binary("-", rt.binary("*", rt.binary("+", uv, rt.binary("*", rt.binary("*", offsets[rt.int32_index(i)], _u_amount, 2, 'float'), _u_renderScale, 2, 'float'), 2, 'float'), _u_fullResolution, 2, 'float'), _u_tileOffset, 2, 'float')), rt.construct(2, rt.texture_size(_u_inputTex)), 2))), "rgb")
+            conv[:] = rt.binary("+", conv, rt.binary("*", texSample, kernel[rt.int32_index(i)], 3, 'float'), 3, "float")
         g.fragColor[:] = rt.construct(4, rt.component_wise("clamp", conv, rt.f(0.0), rt.f(1.0), width=3), rt.swizzle(origColor, "a"))
     main__void()
     _c = g.fragColor

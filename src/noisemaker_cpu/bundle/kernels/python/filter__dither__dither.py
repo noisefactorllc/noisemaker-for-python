@@ -217,10 +217,10 @@ def run_pixel(ctx, out):
         x = rt.construct(1, rt.swizzle(scaledCoord, "x"), base="int")
         y = rt.construct(1, rt.swizzle(scaledCoord, "y"), base="int")
         if rt.binary("==", type, g.DITHER_BAYER_2X2):
-            return rt.mat_col(g.bayer2x2, rt.binary("&", y, rt.i(1), 1, "int"), 4)[int(rt.binary("&", x, rt.i(1), 1, "int"))]
+            return rt.mat_col(g.bayer2x2, rt.binary("&", y, rt.i(1), 1, "int"), 4)[rt.int32_index(rt.binary("&", x, rt.i(1), 1, "int"))]
         else:
             if rt.binary("==", type, g.DITHER_BAYER_4X4):
-                return rt.mat_col(g.bayer4x4, rt.binary("&", y, rt.i(3), 1, "int"), 4)[int(rt.binary("&", x, rt.i(3), 1, "int"))]
+                return rt.mat_col(g.bayer4x4, rt.binary("&", y, rt.i(3), 1, "int"), 4)[rt.int32_index(rt.binary("&", x, rt.i(3), 1, "int"))]
             else:
                 if rt.binary("==", type, g.DITHER_BAYER_8X8):
                     return getBayer8x8__int_int(x, y)
@@ -260,10 +260,10 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", i, rt.i(4))):
                 break
-            dist = colorDistance__vec3_vec3(color, pal[int(i)])
+            dist = colorDistance__vec3_vec3(color, pal[rt.int32_index(i)])
             if rt.binary("<", dist, minDist):
                 minDist = dist
-                closest[:] = pal[int(i)]
+                closest[:] = pal[rt.int32_index(i)]
         return closest
     def findClosest15__vec3_vec3(color, pal):
         color = rt.copy(color, "float")
@@ -278,10 +278,10 @@ def run_pixel(ctx, out):
             _for1_first = False
             if not (rt.binary("<", i, rt.i(15))):
                 break
-            dist = colorDistance__vec3_vec3(color, pal[int(i)])
+            dist = colorDistance__vec3_vec3(color, pal[rt.int32_index(i)])
             if rt.binary("<", dist, minDist):
                 minDist = dist
-                closest[:] = pal[int(i)]
+                closest[:] = pal[rt.int32_index(i)]
         return closest
     def findClosest16__vec3_vec3(color, pal):
         color = rt.copy(color, "float")
@@ -296,10 +296,10 @@ def run_pixel(ctx, out):
             _for2_first = False
             if not (rt.binary("<", i, rt.i(16))):
                 break
-            dist = colorDistance__vec3_vec3(color, pal[int(i)])
+            dist = colorDistance__vec3_vec3(color, pal[rt.int32_index(i)])
             if rt.binary("<", dist, minDist):
                 minDist = dist
-                closest[:] = pal[int(i)]
+                closest[:] = pal[rt.int32_index(i)]
         return closest
     def findClosestPaletteColor__vec3_int(color, paletteType):
         color = rt.copy(color, "float")
@@ -380,7 +380,7 @@ def run_pixel(ctx, out):
             _for3_first = False
             if not (rt.binary("<", i, g.FS_ERR_W)):
                 break
-            errRow[int(i)] = rt.construct(3, rt.construct(3, rt.binary("*", fsSeedNoise__ivec2_int(blockOrigin, i), stepScale, 3, 'float')))
+            errRow[rt.int32_index(i)] = rt.construct(3, rt.construct(3, rt.binary("*", fsSeedNoise__ivec2_int(blockOrigin, i), stepScale, 3, 'float')))
         carried = rt.construct(3, rt.f(0.0))
         r = rt.unary("-", g.FS_APRON_MAX)
         _for4_first = True
@@ -408,21 +408,21 @@ def run_pixel(ctx, out):
                 err = rt.construct(3, 0.0)
                 if (bool(rt.binary(">=", c, rt.unary("-", apronX))) and bool((not ((bool(lastRow) and bool(rt.binary(">=", c, lx))))))):
                     src = fsFetchCell__ivec2_float_ivec2(rt.binary("+", blockOrigin, rt.construct(2, c, r, base="int"), 2, "int"), cellSize, texSize)
-                    v = rt.component_wise("clamp", rt.binary("+", rt.binary("+", rt.binary("+", src, errRow[int(rt.binary("+", rt.binary("+", c, g.FS_APRON_MAX, 1, "int"), rt.i(1), 1, "int"))], 3, 'float'), rightErr, 3, 'float'), bias, 3, 'float'), rt.f(0.0), rt.f(1.0), width=3)
+                    v = rt.component_wise("clamp", rt.binary("+", rt.binary("+", rt.binary("+", src, errRow[rt.int32_index(rt.binary("+", rt.binary("+", c, g.FS_APRON_MAX, 1, "int"), rt.i(1), 1, "int"))], 3, 'float'), rightErr, 3, 'float'), bias, 3, 'float'), rt.f(0.0), rt.f(1.0), width=3)
                     err = rt.construct(3, rt.binary("-", v, fsQuantize__vec3(v), 3, 'float'))
                     rightErr[:] = rt.binary("*", err, rt.f(0.4375), 3, 'float')
-                    errRow[int(rt.binary("+", c, g.FS_APRON_MAX, 1, "int"))] = rt.construct(3, rt.binary("+", errRow[int(rt.binary("+", c, g.FS_APRON_MAX, 1, "int"))], rt.binary("*", err, rt.f(0.1875), 3, 'float'), 3, "float"))
-                    errRow[int(rt.binary("+", rt.binary("+", c, g.FS_APRON_MAX, 1, "int"), rt.i(1), 1, "int"))] = rt.construct(3, rt.binary("+", diag, rt.binary("*", err, rt.f(0.3125), 3, 'float'), 3, 'float'))
+                    errRow[rt.int32_index(rt.binary("+", c, g.FS_APRON_MAX, 1, "int"))] = rt.construct(3, rt.binary("+", errRow[rt.int32_index(rt.binary("+", c, g.FS_APRON_MAX, 1, "int"))], rt.binary("*", err, rt.f(0.1875), 3, 'float'), 3, "float"))
+                    errRow[rt.int32_index(rt.binary("+", rt.binary("+", c, g.FS_APRON_MAX, 1, "int"), rt.i(1), 1, "int"))] = rt.construct(3, rt.binary("+", diag, rt.binary("*", err, rt.f(0.3125), 3, 'float'), 3, 'float'))
                     diag[:] = rt.binary("*", err, rt.f(0.0625), 3, 'float')
             incoming = rt.construct(3, 0.0)
             if lastRow:
-                incoming = errRow[int(rt.binary("+", g.FS_APRON_MAX, rt.i(1), 1, "int"))]
+                incoming = errRow[rt.int32_index(rt.binary("+", g.FS_APRON_MAX, rt.i(1), 1, "int"))]
                 if rt.binary("==", lx, rt.i(1)):
-                    incoming[:] = errRow[int(rt.binary("+", g.FS_APRON_MAX, rt.i(2), 1, "int"))]
+                    incoming[:] = errRow[rt.int32_index(rt.binary("+", g.FS_APRON_MAX, rt.i(2), 1, "int"))]
                 if rt.binary("==", lx, rt.i(2)):
-                    incoming[:] = errRow[int(rt.binary("+", g.FS_APRON_MAX, rt.i(3), 1, "int"))]
+                    incoming[:] = errRow[rt.int32_index(rt.binary("+", g.FS_APRON_MAX, rt.i(3), 1, "int"))]
                 if rt.binary("==", lx, rt.i(3)):
-                    incoming[:] = errRow[int(rt.binary("+", g.FS_APRON_MAX, rt.i(4), 1, "int"))]
+                    incoming[:] = errRow[rt.int32_index(rt.binary("+", g.FS_APRON_MAX, rt.i(4), 1, "int"))]
                 carried[:] = rt.binary("+", incoming, rightErr, 3, 'float')
         src = rt.swizzle(rt.texel_fetch(_u_inputTex, rt.construct(2, rt.swizzle(ctx.frag_coord, "xy"), base="int"), rt.i(0)), "rgb")
         v = rt.component_wise("clamp", rt.binary("+", rt.binary("+", src, carried, 3, 'float'), bias, 3, 'float'), rt.f(0.0), rt.f(1.0), width=3)

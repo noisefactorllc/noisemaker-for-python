@@ -58,7 +58,7 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", k, rt.i(5))):
                 break
-            dk = rt.component_wise("max", rt.binary(">>", rt.binary("+", rt.binary("*", grain, M[int(k)], 1, "uint"), rt.i(8192), 1, "uint"), rt.i(14), 1, "uint"), rt.i(1), width=1)
+            dk = rt.component_wise("max", rt.binary(">>", rt.binary("+", rt.binary("*", grain, M[rt.int32_index(k)], 1, "uint"), rt.i(8192), 1, "uint"), rt.i(14), 1, "uint"), rt.i(1), width=1)
             v = rt.binary("+", v, rt.binary(">>", vnoise__uvec2_uvec2_uint(n, rt.construct(2, dk, base="uint"), s), rt.construct(1, rt.binary("+", k, rt.i(1), 1, "int"), base="uint"), 1, "uint"), 1, "uint")
         return v
     def isqrt__uint(x):

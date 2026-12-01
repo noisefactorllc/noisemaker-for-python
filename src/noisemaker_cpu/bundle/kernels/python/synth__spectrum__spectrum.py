@@ -20,8 +20,8 @@ def run_pixel(ctx, out):
         i0 = rt.construct(1, rt.component_wise("floor", fIndex, width=1), base="int")
         i1 = rt.component_wise("min", rt.binary("+", i0, rt.i(1), 1, "int"), rt.i(127), width=1)
         fract_i = rt.component_wise("fract", fIndex, width=1)
-        s0 = _u_audioSpectrum[int(i0)]
-        s1 = _u_audioSpectrum[int(i1)]
+        s0 = _u_audioSpectrum[rt.int32_index(i0)]
+        s1 = _u_audioSpectrum[rt.int32_index(i1)]
         mag = rt.binary("*", rt.component_wise("mix", s0, s1, fract_i, width=1), _u_gain, 1, "float")
         dist = rt.binary("*", rt.component_wise("abs", rt.binary("-", rt.swizzle(uv, "y"), mag, 1, "float"), width=1), rt.swizzle(_u_fullResolution, "y"), 1, "float")
         line = rt.component_wise("smoothstep", rt.binary("+", _u_lineThickness, rt.f(1.0), 1, "float"), _u_lineThickness, dist, width=1)

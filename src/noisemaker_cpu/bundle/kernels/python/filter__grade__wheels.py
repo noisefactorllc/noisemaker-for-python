@@ -25,10 +25,10 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", i, rt.i(3))):
                 break
-            if rt.binary("<=", srgb[int(i)], rt.f(0.04045)):
-                linear[int(i)] = rt.f32(rt.binary("/", srgb[int(i)], rt.f(12.92), 1, "float"))
+            if rt.binary("<=", srgb[rt.int32_index(i)], rt.f(0.04045)):
+                linear[rt.int32_index(i)] = rt.f32(rt.binary("/", srgb[rt.int32_index(i)], rt.f(12.92), 1, "float"))
             else:
-                linear[int(i)] = rt.f32(rt.component_wise("pow", rt.binary("/", rt.binary("+", srgb[int(i)], rt.f(0.055), 1, "float"), rt.f(1.055), 1, "float"), rt.f(2.4), width=1))
+                linear[rt.int32_index(i)] = rt.f32(rt.component_wise("pow", rt.binary("/", rt.binary("+", srgb[rt.int32_index(i)], rt.f(0.055), 1, "float"), rt.f(1.055), 1, "float"), rt.f(2.4), width=1))
         return linear
     def linearToSrgb__vec3(linear):
         linear = rt.copy(linear, "float")
@@ -41,10 +41,10 @@ def run_pixel(ctx, out):
             _for1_first = False
             if not (rt.binary("<", i, rt.i(3))):
                 break
-            if rt.binary("<=", linear[int(i)], rt.f(0.0031308)):
-                srgb[int(i)] = rt.f32(rt.binary("*", linear[int(i)], rt.f(12.92), 1, "float"))
+            if rt.binary("<=", linear[rt.int32_index(i)], rt.f(0.0031308)):
+                srgb[rt.int32_index(i)] = rt.f32(rt.binary("*", linear[rt.int32_index(i)], rt.f(12.92), 1, "float"))
             else:
-                srgb[int(i)] = rt.f32(rt.binary("-", rt.binary("*", rt.f(1.055), rt.component_wise("pow", linear[int(i)], rt.f(0.4166666666666667), width=1), 1, "float"), rt.f(0.055), 1, "float"))
+                srgb[rt.int32_index(i)] = rt.f32(rt.binary("-", rt.binary("*", rt.f(1.055), rt.component_wise("pow", linear[rt.int32_index(i)], rt.f(0.4166666666666667), width=1), 1, "float"), rt.f(0.055), 1, "float"))
         return srgb
     def shadowWeight__float_float(luma, balance):
         boundary = rt.binary("-", rt.f(0.33), rt.binary("*", balance, rt.f(0.15), 1, "float"), 1, "float")

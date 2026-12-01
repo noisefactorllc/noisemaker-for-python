@@ -65,10 +65,10 @@ def run_pixel(ctx, out):
             _for0_first = False
             if not (rt.binary("<", i, rt.i(9))):
                 break
-            texSample = rt.swizzle(rt.texture(mapTex, rt.binary("+", uv, offsets[int(i)], 2, 'float')), "rgb")
+            texSample = rt.swizzle(rt.texture(mapTex, rt.binary("+", uv, offsets[rt.int32_index(i)], 2, 'float')), "rgb")
             height = getLuminosity__vec3(texSample)
-            dx = rt.binary("+", dx, rt.binary("*", height, sobel_x[int(i)], 1, "float"), 1, "float")
-            dy = rt.binary("+", dy, rt.binary("*", height, sobel_y[int(i)], 1, "float"), 1, "float")
+            dx = rt.binary("+", dx, rt.binary("*", height, sobel_x[rt.int32_index(i)], 1, "float"), 1, "float")
+            dy = rt.binary("+", dy, rt.binary("*", height, sobel_y[rt.int32_index(i)], 1, "float"), 1, "float")
         normalStrength = rt.binary("*", _u_intensity, rt.f(0.1), 1, "float")
         dx = rt.binary("*", dx, normalStrength, 1, "float")
         dy = rt.binary("*", dy, normalStrength, 1, "float")

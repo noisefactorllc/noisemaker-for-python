@@ -98,7 +98,7 @@ def run_pixel(ctx, out):
             if not (rt.binary("<", k, rt.i(6))):
                 break
             angle = rt.binary("/", rt.binary("*", rt.construct(1, k), rt.f(3.14159265359), 1, "float"), rt.f(3.0), 1, "float")
-            centers[int(rt.binary("+", rt.i(1), k, 1, "int"))] = rt.construct(2, rt.binary("*", rt.f(2.0), rt.construct_raw(2, rt.component_wise("cos", angle, width=1), rt.component_wise("sin", angle, width=1)), 2, 'float'))
+            centers[rt.int32_index(rt.binary("+", rt.i(1), k, 1, "int"))] = rt.construct(2, rt.binary("*", rt.f(2.0), rt.construct_raw(2, rt.component_wise("cos", angle, width=1), rt.component_wise("sin", angle, width=1)), 2, 'float'))
         k = rt.i(0)
         _for3_first = True
         for _for3 in range(1048576):
@@ -108,7 +108,7 @@ def run_pixel(ctx, out):
             if not (rt.binary("<", k, rt.i(6))):
                 break
             angle = rt.binary("+", rt.binary("/", rt.binary("*", rt.construct(1, k), rt.f(3.14159265359), 1, "float"), rt.f(3.0), 1, "float"), rt.f(0.5235987755983333), 1, "float")
-            centers[int(rt.binary("+", rt.i(7), k, 1, "int"))] = rt.construct(2, rt.binary("*", rt.f(3.4641016151377544), rt.construct_raw(2, rt.component_wise("cos", angle, width=1), rt.component_wise("sin", angle, width=1)), 2, 'float'))
+            centers[rt.int32_index(rt.binary("+", rt.i(7), k, 1, "int"))] = rt.construct(2, rt.binary("*", rt.f(3.4641016151377544), rt.construct_raw(2, rt.component_wise("cos", angle, width=1), rt.component_wise("sin", angle, width=1)), 2, 'float'))
         maxCircleDist = rt.f(3.4641016151377544)
         circleUnfoldRange = (rt.f(0.6) if drawLines else rt.f(1.0))
         m = rt.f(0.0)
@@ -120,11 +120,11 @@ def run_pixel(ctx, out):
             _for4_first = False
             if not (rt.binary("<", i, rt.i(13))):
                 break
-            distFromOrigin = rt.length(centers[int(i)])
+            distFromOrigin = rt.length(centers[rt.int32_index(i)])
             circleR = rt.f(1.0)
             if rt.binary("==", _u_animation, rt.i(4)):
                 circleR = rt.binary("*", circleR, ripplePulse__float(rt.binary("*", distFromOrigin, rt.f(0.8), 1, "float")), 1, "float")
-            d = rt.binary("-", rt.length(rt.binary("-", p, centers[int(i)], 2, 'float')), circleR, 1, "float")
+            d = rt.binary("-", rt.length(rt.binary("-", p, centers[rt.int32_index(i)], 2, 'float')), circleR, 1, "float")
             vis = rt.f(1.0)
             t_e = rt.f(0.0)
             if rt.binary("==", _u_animation, rt.i(5)):
@@ -154,7 +154,7 @@ def run_pixel(ctx, out):
                         break
                     if rt.binary("<=", j, i):
                         continue
-                    dL = lineSegmentSDF__vec2_vec2_vec2(p, centers[int(i)], centers[int(j)])
+                    dL = lineSegmentSDF__vec2_vec2_vec2(p, centers[rt.int32_index(i)], centers[rt.int32_index(j)])
                     m = rt.component_wise("max", m, rt.binary("*", outlineEdge__float_float(dL, rt.binary("*", lineWidth, rt.f(0.5), 1, "float")), lineVis, 1, "float"), width=1)
         return m
     def vesicaMask__vec2(p):
