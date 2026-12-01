@@ -335,7 +335,8 @@ def int32_index(idx):
     value = 0.0 if idx is None else float(idx)
     if not math.isfinite(value):
         return 0
-    return int(value)
+    n = int(value) & 0xFFFFFFFF
+    return n - 0x100000000 if n >= 0x80000000 else n
 
 
 _SWIZZLE = {"x": 0, "y": 1, "z": 2, "w": 3, "r": 0, "g": 1, "b": 2, "a": 3, "s": 0, "t": 1, "p": 2, "q": 3}
