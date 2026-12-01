@@ -257,12 +257,14 @@ def _check_param_range(spec: dict, name: str | None, value) -> None:
         raise ParameterRangeError(f'Parameter "{name}" must be at most {_bound_text(declared_max)}')
 
 
-def _coerce(spec: dict, value, name: str | None = None, *, vector_dtype=F32, explicit_null=False):
+def _coerce(spec: dict, value, name: str | None = None, *, vector_dtype=F32, explicit_null=False,
+            allow_non_finite=False):
     t = spec["type"]
     if value is None and not explicit_null:
         # An absent parameter falls back to its declared default. An explicit
-        # JSON-cloned `let`-bound non-finite Number stays None: upstream binds
-        # the null itself rather than the declared default.
+        # JSON-cloned `let`-bound non-finite Number stays None on the DSL path
+        # only: upstream binds the null itself rather than the declared
+        # default, and only the DSL validator sets that allowance.
         value = spec.get("default")
     if _is_automation_value(value):
         # An `osc(...)` automation value (numeric params only, matching the JS
@@ -298,16 +300,20 @@ def _coerce(spec: dict, value, name: str | None = None, *, vector_dtype=F32, exp
         if value is None or (
             isinstance(value, (int, float)) and not isinstance(value, bool) and not math.isfinite(value)
         ):
-            # Upstream's DSL validator relaxes member/palette validation only:
+            # Upstream's DSL validator alone relaxes member/palette validation:
             # a non-finite Number passes through and a `let`-bound one binds
             # its JSON-cloned None. int still requires an integer (null and
             # non-finite reject) and enum still requires a number (null
-            # rejects; a non-finite Number passes the typeof check).
-            if t == "member" or (t == "enum" and value is not None):
+            # rejects; a non-finite Number passes the typeof check on both
+            # paths). The direct API keeps every rejection.
+            if t == "enum" and value is not None:
+                _check_param_range(spec, name, value)
+                return value
+            if allow_non_finite and t == "member":
                 _check_param_range(spec, name, value)
                 return value
             raise TypeError(
-                f'Parameter "{name}" must be an enum value' if t == "enum" else f'Parameter "{name}" must be an integer'
+                f'Parameter "{name}" must be an enum value' if t in ("enum", "member") else f'Parameter "{name}" must be an integer'
             )
         if isinstance(value, str):
             choices = spec.get("choices") or {}
@@ -331,6 +337,13 @@ def _coerce(spec: dict, value, name: str | None = None, *, vector_dtype=F32, exp
         _check_param_range(spec, name, number)
         return number
     if t in ("bool", "boolean"):
+        if not allow_non_finite and not isinstance(value, bool) and (
+            value is None or isinstance(value, (int, float, np.integer, np.floating))
+        ):
+            # The direct API keeps boolean-only validation (upstream's option
+            # is unset there): a Number argument, finite or not, and a null
+            # reject. Only the DSL path coerces numbers with `value !== 0`.
+            raise TypeError(f'Parameter "{name}" must be boolean')
         if isinstance(value, str):
             return value.strip().lower() in ("1", "true", "yes", "on")
         return bool(value)
@@ -591,7 +604,8 @@ def _uses_self_tex(effect) -> bool:
     )
 
 
-def _initial_self_tex(effect, params, width, height, seed, time, *, validate_implicit_seed=True):
+def _initial_self_tex(effect, params, width, height, seed, time, *, validate_implicit_seed=True,
+                      allow_non_finite=False):
     if not _uses_self_tex(effect):
         return None
     resolved = _resolve_effect_automation(effect, params, time)
@@ -607,6 +621,7 @@ def _initial_self_tex(effect, params, width, height, seed, time, *, validate_imp
                 resolved.get(pname),
                 None if _is_automation_value(params.get(pname)) else pname,
                 explicit_null=pname in params and resolved.get(pname) is None,
+                allow_non_finite=allow_non_finite,
             )
     if "stateSize" in resolved and "stateSize" not in param_values and _declares_inherited_state_size_textures(effect):
         param_values["stateSize"] = resolved["stateSize"]
@@ -697,6 +712,7 @@ def _render_effect_once(
     shared_storage=None,
     particle_targets=None,
     particle_owner_params=None,
+    allow_non_finite=False,
 ):
     params = params or {}
     inputs = inputs or {}
@@ -750,6 +766,7 @@ def _render_effect_once(
                 None if _is_automation_value(raw_params.get(pname)) else pname,
                 vector_dtype=vector_dtype,
                 explicit_null=pname in params and provided_value is None,
+                allow_non_finite=allow_non_finite,
             )
         param_values[pname] = val
         if spec.get("uniform") is not None:
@@ -770,14 +787,28 @@ def _render_effect_once(
             (pn for pn, sp in eff["params"].items() if isinstance(sp, dict) and sp.get("type") == "palette"), None
         )
         if pal is not None:
+            provided_palette = params.get(pal)
+            provided_null = pal in params and provided_palette is None
+            if not allow_non_finite and (
+                provided_null
+                or (
+                    provided_palette is not None
+                    and not isinstance(provided_palette, bool)
+                    and isinstance(provided_palette, (int, float, np.integer, np.floating))
+                    and not math.isfinite(provided_palette)
+                )
+            ):
+                # The direct API keeps the option-unset validation: a null or
+                # non-finite palette argument rejects like a member argument.
+                raise TypeError(f'Parameter "{pal}" must be an enum value')
             idx = _coerce(
                 eff["params"][pal],
-                params.get(pal),
+                provided_palette,
                 pal,
-                # A `let`-bound non-finite palette argument JSON-clones to None;
-                # upstream binds the null itself, so the preset lookup skips
-                # exactly as `Number.isInteger(null)` does there.
-                explicit_null=pal in params and params.get(pal) is None,
+                # A `let`-bound non-finite palette argument JSON-clones to None
+                # on the DSL path only; upstream binds the null itself, so the
+                # preset lookup skips exactly as `Number.isInteger(null)` does.
+                explicit_null=provided_null,
             )
             if isinstance(idx, int) and 0 < idx <= len(PALETTE_DATA):
                 e = PALETTE_DATA[idx - 1]
@@ -823,7 +854,10 @@ def _render_effect_once(
                 resolved = _resolve_effect_automation(owner_effect, owner["params"], time)
                 size_params = {
                     key: _coerce(
-                        spec, resolved.get(key), explicit_null=key in owner["params"] and resolved.get(key) is None
+                        spec,
+                        resolved.get(key),
+                        explicit_null=key in owner["params"] and resolved.get(key) is None,
+                        allow_non_finite=allow_non_finite,
                     )
                     for key, spec in owner_effect["params"].items()
                 }
@@ -871,6 +905,7 @@ def _render_effect_once(
                                 params.get(pn),
                                 None if _is_automation_value(raw_params.get(pn)) else pn,
                                 explicit_null=pn in params and params.get(pn) is None,
+                                allow_non_finite=allow_non_finite,
                             )
                         )
                 attachments[tname] = render_worm_overlay(effect_id, width, height, gen)
@@ -1120,7 +1155,7 @@ def _render_effect_once(
 
 def render_effect(
     effect_id, params=None, inputs=None, width=256, height=256, seed=1, time=0.0, external_inputs=None,
-    *, validate_implicit_seed=True,
+    *, validate_implicit_seed=True, allow_non_finite=False,
 ):
     params = params or {}
     inputs = inputs or {}
@@ -1135,7 +1170,7 @@ def render_effect(
     if not effect.get("iterated"):
         return _render_effect_once(
             effect_id, params, inputs, width, height, seed, time, external_inputs=external_inputs,
-            validate_implicit_seed=validate_implicit_seed,
+            validate_implicit_seed=validate_implicit_seed, allow_non_finite=allow_non_finite,
         )
 
     # Pass-repeat rule (see _run_iterated_group): when any pass of the definition
@@ -1152,6 +1187,7 @@ def render_effect(
         init_params.get("iterationCount"),
         None if _is_automation_value(params.get("iterationCount")) else "iterationCount",
         explicit_null="iterationCount" in params and init_params.get("iterationCount") is None,
+        allow_non_finite=allow_non_finite,
     )
     if _oracle_pass_repeat_clamp() and any(p.get("repeat") for p in effect.get("passes", [])):
         iteration_count = min(iteration_count, 1)
@@ -1173,6 +1209,7 @@ def render_effect(
                     init_params.get(name),
                     None if _is_automation_value(params.get(name)) else name,
                     explicit_null=name in params and init_params.get(name) is None,
+                    allow_non_finite=allow_non_finite,
                 )
                 for name, spec in effect["params"].items()
             }
@@ -1194,7 +1231,8 @@ def render_effect(
         return Surface(width, height)
     attachments = {}
     previous_output = _initial_self_tex(
-        effect, params, width, height, seed, time, validate_implicit_seed=validate_implicit_seed
+        effect, params, width, height, seed, time, validate_implicit_seed=validate_implicit_seed,
+        allow_non_finite=allow_non_finite,
     )
     result = None
     for tick in iteration_schedule(time, iteration_count):
@@ -1211,6 +1249,7 @@ def render_effect(
             frame=tick["frame"],
             delta_time=tick["delta_time"],
             validate_implicit_seed=validate_implicit_seed,
+            allow_non_finite=allow_non_finite,
         )
         previous_output = _chain_bundle(result)["image"]
     return result
@@ -1264,6 +1303,7 @@ def _run_effect_step(
     return _render_effect_once(
         step["effect_id"], params, inputs, width=width, height=height, seed=seed, time=time,
         external_inputs=external_inputs, validate_implicit_seed=False, chain_state=True, shared_storage=shared_storage,
+        allow_non_finite=True,
     )
 
 
@@ -1296,6 +1336,7 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
         first_init_params.get("iterationCount"),
         None if _is_automation_value(first_step["params"].get("iterationCount")) else "iterationCount",
         explicit_null="iterationCount" in first_step["params"] and first_init_params.get("iterationCount") is None,
+        allow_non_finite=True,
     )
     if _oracle_pass_repeat_clamp() and any(p.get("repeat") for p in first_effect.get("passes", [])):
         iteration_count = min(iteration_count, 1)
@@ -1317,6 +1358,7 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
                 seed=seed,
                 time=time,
                 external_inputs=external_inputs,
+                allow_non_finite=True,
             )
         return current.clone() if current is not None else Surface(width, height)
 
@@ -1327,6 +1369,7 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
             first_init_params.get("stateSize"),
             None if _is_automation_value(first_step["params"].get("stateSize")) else "stateSize",
             explicit_null="stateSize" in first_step["params"] and first_init_params.get("stateSize") is None,
+            allow_non_finite=True,
         )
 
     group_input = current
@@ -1362,7 +1405,10 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
         step_params.append(params)
         init_step_params = _inherit_volume_size(definition, params, _chain_bundle(group_input))
         previous_outputs.append(
-            _initial_self_tex(definition, init_step_params, width, height, seed, time, validate_implicit_seed=False)
+            _initial_self_tex(
+                definition, init_step_params, width, height, seed, time, validate_implicit_seed=False,
+                allow_non_finite=True,
+            )
         )
         owned_textures = {
             name: spec for name, spec in (definition.get("textures") or {}).items()
@@ -1373,7 +1419,12 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
             continue
         initial = _resolve_effect_automation(definition, params, time)
         size_params = {
-            name: _coerce(spec, initial.get(name), explicit_null=name in params and initial.get(name) is None)
+            name: _coerce(
+                spec,
+                initial.get(name),
+                explicit_null=name in params and initial.get(name) is None,
+                allow_non_finite=True,
+            )
             for name, spec in definition["params"].items()
         }
         if "stateSize" in params:
@@ -1404,6 +1455,7 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
                 shared_storage=shared_storage,
                 particle_targets=particle_targets,
                 particle_owner_params=particle_owner_params[index],
+                allow_non_finite=True,
             )
             step_attachments[index] = {
                 name: surface

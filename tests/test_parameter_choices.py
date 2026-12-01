@@ -86,6 +86,31 @@ def test_enum_rejects_null_number_and_passes_non_finite_numbers_through():
     assert _coerce(spec, float("inf"), "mode", explicit_null=True) == float("inf")
 
 
+@pytest.mark.parametrize("value", [None, float("inf")])
+def test_direct_api_rejects_null_and_non_finite_member_arguments(value):
+    with pytest.raises(TypeError, match='Parameter "channel" must be an enum value'):
+        render_effect("filter/channel", {"channel": value}, width=2, height=2)
+
+
+@pytest.mark.parametrize("value", [2, float("inf")])
+def test_direct_api_rejects_numeric_boolean_arguments(value):
+    with pytest.raises(TypeError, match='Parameter "ridges" must be boolean'):
+        render_effect("synth/noise", {"ridges": value}, width=2, height=2)
+
+
+@pytest.mark.parametrize("value", [None, float("inf")])
+def test_direct_api_rejects_null_and_non_finite_palette_arguments(value):
+    with pytest.raises(TypeError, match='Parameter "palette" must be an enum value'):
+        render_effect("classicNoisedeck/fractal", {"palette": value}, width=2, height=2)
+
+
+@pytest.mark.parametrize("value", [None, float("inf")])
+def test_direct_api_rejects_null_and_non_finite_int_arguments(value):
+    spec = {"type": "int", "choices": {"first": 0, "second": 2}}
+    with pytest.raises(TypeError, match='Parameter "mode" must be an integer'):
+        _coerce(spec, value, "mode", explicit_null=True)
+
+
 @pytest.mark.parametrize("choices", [None, {}])
 def test_member_without_inline_choices_preserves_bundle_default_fallback(choices):
     spec = {"type": "member", "default": "palette.brushedMetal"}
