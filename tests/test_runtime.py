@@ -390,9 +390,6 @@ def test_a_non_surface_sampler_binding_still_fails():
 
 
 def test_int32_index_wraps_like_js_to_int32():
-    # The source array subscript is `target[index | 0]` (ToInt32): finite
-    # values truncate toward zero and wrap into the signed 32-bit range,
-    # while undefined and non-finite values coerce to 0.
     from noisemaker_cpu.runtime import int32_index
 
     assert int32_index(2**31) == -(2**31)
