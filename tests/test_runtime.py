@@ -387,3 +387,16 @@ def test_a_non_surface_sampler_binding_still_fails():
         runtime.texture({"width": 2}, [0.25, 0.75])
     with pytest.raises(TypeError, match="GLSL texelFetch sampler must be a Surface"):
         runtime.texel_fetch({"width": 2}, [0, 0])
+
+
+def test_int32_index_wraps_like_js_to_int32():
+    # The source array subscript is `target[index | 0]` (ToInt32): finite
+    # values truncate toward zero and wrap into the signed 32-bit range,
+    # while undefined and non-finite values coerce to 0.
+    from noisemaker_cpu.runtime import int32_index
+
+    assert int32_index(2**31) == -(2**31)
+    assert int32_index(2**32) == 0
+    assert int32_index(-1) == -1
+    assert int32_index(float("nan")) == 0
+    assert int32_index(float("inf")) == 0
