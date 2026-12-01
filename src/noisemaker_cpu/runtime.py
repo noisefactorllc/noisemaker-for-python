@@ -334,9 +334,13 @@ def array_read(arr, idx):
 def int32_index(idx):
     """JS `expr[index | 0]` subscript coercion (codegen IndexExpression):
     ToInt32 — ToNumber first, so a None (undefined) or non-finite value
-    coerces to 0; a finite value truncates toward zero."""
+    coerces to 0; a finite value truncates toward zero and wraps into the
+    signed 32-bit range."""
     value = 0.0 if idx is None else float(idx)
-    return int(value) if math.isfinite(value) else 0
+    if not math.isfinite(value):
+        return 0
+    n = math.trunc(value) & 0xFFFFFFFF
+    return n - 0x100000000 if n >= 0x80000000 else n
 
 
 _SWIZZLE = {"x": 0, "y": 1, "z": 2, "w": 3, "r": 0, "g": 1, "b": 2, "a": 3, "s": 0, "t": 1, "p": 2, "q": 3}
