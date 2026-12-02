@@ -1,11 +1,3 @@
-"""Unit tests for declaration-time let-cycle rejection (no oracle).
-
-Mirrors noisemaker-cpu test/dsl-let-cycles.test.js: partial and call lets
-refuse direct and indirect cycles at declaration time with S001, while
-non-cyclic partial lets, shadowed rebindings, overridden kwargs, and array
-literals stay accepted.
-"""
-
 import pytest
 
 from noisemaker_cpu.dsl import DslError, compile_dsl
