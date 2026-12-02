@@ -71,6 +71,75 @@ def test_excess_arguments_warn_once_and_are_never_evaluated(source, capsys):
     assert capsys.readouterr().err.splitlines() == ["Too many positional arguments for solid(): 'solid' takes 2"]
 
 
+def test_ordinary_calls_accept_mixed_positional_and_named_arguments_and_bind_positionals_to_unclaimed_slots():
+    # Positional before named and named before positional on an ordinary generator.
+    for body in ["noise(10, scaleY: 20).write(o0)", "noise(scaleY: 20, 10).write(o0)"]:
+        step = compile_body(body)["chains"][0]["steps"][0]
+        assert step["params"]["type"] == 10, body
+        assert step["params"]["scaleY"] == 20, body
+
+    # Mixer calls with an inline chain positional before or after a named argument.
+    for body in [
+        "solid().blendMode(noise(), mix: 0.5).write(o0)",
+        "solid().blendMode(mix: 0.5, noise()).write(o0)",
+    ]:
+        step = compile_body(body)["chains"][0]["steps"][1]
+        assert step["effect_id"] == "mixer/blendMode", body
+        assert step["params"]["mix"] == 0.5, body
+        assert step["surfaces"]["tex"][0] == "surface", body
+        assert step["inlineChains"][0]["chain"]["steps"][0]["effect_id"] == "synth/noise", body
+
+    # Keywords claim their own slots; positionals shift left-to-right into unclaimed slots.
+    shifted = compile_body("noise(type: 10, 4).write(o0)")["chains"][0]["steps"][0]
+    assert shifted["params"]["type"] == 10
+    assert shifted["params"]["octaves"] == 4
+
+    interleaved = compile_body("noise(10, octaves: 4, 25).write(o0)")["chains"][0]["steps"][0]
+    assert interleaved["params"]["type"] == 10
+    assert interleaved["params"]["octaves"] == 4
+    assert interleaved["params"]["scaleX"] == 25
+
+    # Duplicate keywords in a mixed call let the last keyword win without consuming extra positional slots.
+    dup_kw = compile_body("noise(type: 1, type: 2, 4).write(o0)")["chains"][0]["steps"][0]
+    assert dup_kw["params"]["type"] == 2
+    assert dup_kw["params"]["octaves"] == 4
+
+    # Mixed osc() fills unclaimed slots left to right.
+    osc_mixed = compile_body("noise(scaleX: osc(oscKind.tri, speed: 3, 0.2)).write(o0)")["chains"][0]["steps"][0]
+    assert osc_mixed["params"]["scaleX"]["oscType"] == 1
+    assert osc_mixed["params"]["scaleX"]["min"] == 0.2
+    assert osc_mixed["params"]["scaleX"]["max"] == 1
+    assert osc_mixed["params"]["scaleX"]["speed"] == 3
+
+    # Partials written mixed at the call or definition site shift positionals;
+    # non-mixed merges keep index binding.
+    partial_call_mixed = compile_body("let p = noise(type: 10)\np(4, seed: 7).write(o0)")["chains"][0]["steps"][0]
+    assert partial_call_mixed["params"]["type"] == 10
+    assert partial_call_mixed["params"]["octaves"] == 4
+    assert partial_call_mixed["params"]["seed"] == 7
+
+    partial_def_mixed = compile_body("let p = noise(type: 10, 4)\np(seed: 7).write(o0)")["chains"][0]["steps"][0]
+    assert partial_def_mixed["params"]["type"] == 10
+    assert partial_def_mixed["params"]["octaves"] == 4
+    assert partial_def_mixed["params"]["seed"] == 7
+
+
+def test_excess_mixed_positionals_warn_and_are_discarded_before_evaluation(capsys):
+    for body in [
+        "solid(#ff0000, alpha: 0.5, 0.7).write(o0)",
+        "solid(#ff0000, alpha: 0.5, bogus()).write(o0)",
+    ]:
+        step = compile_body(body)["chains"][0]["steps"][0]
+        assert step["params"] == {"color": [1, 0, 0], "alpha": 0.5}, body
+        assert "inlineChains" not in step, body
+    assert capsys.readouterr().err.splitlines() == [
+        "Too many positional arguments for solid(): 'solid' takes 2",
+        "Too many positional arguments for solid(): 'solid' takes 2",
+    ]
+    with pytest.raises(DslError, match='Unknown parameter "bogus"'):
+        compile_body("noise(10, bogus: 1).write(o0)")
+
+
 def test_single_quoted_strings_keep_escapes_and_source_locations():
     tokens = tokenize_dsl(r"""'a\'b"c\n' next""")
     assert tokens[0]["value"] == "a'b\"c\n"
@@ -118,7 +187,7 @@ def test_invalid_id_overrides_prior_id_without_evaluating_or_warning(value, caps
 
 
 @pytest.mark.parametrize("source", [
-    'solid(1, _id: "s").write(o0)', 'solid(_id: "s", 1).write(o0)', "noise({seed: 1}).write(o0)",
+    "noise({seed: 1}).write(o0)",
     "solid().write(o0,)", 'solid().write(surface: o0, _id: "w")', 'solid().write(o0, _id: "w",)',
     'solid().write(o0, other: "w")', 'read(o0, other: "r").write(o1)',
     'noise3d().write3d(vol0, geo0, other: "w")', 'read3d(vol0, geo0, other: "r").render3d().write(o0)',
@@ -126,6 +195,13 @@ def test_invalid_id_overrides_prior_id_without_evaluating_or_warning(value, caps
 def test_io_metadata_exception_keeps_stable_call_syntax(source):
     with pytest.raises(DslError):
         compile_body(source)
+
+
+@pytest.mark.parametrize("body", ['noise(1, _id: "n").write(o0)', 'noise(_id: "n", 1).write(o0)'])
+def test_only_the_trailing_id_metadata_mixes_with_positional_io_targets(body):
+    step = compile_body(body)["chains"][0]["steps"][0]
+    assert step["params"]["type"] == 1
+    assert step["_id"] == "n"
 
 
 @pytest.fixture

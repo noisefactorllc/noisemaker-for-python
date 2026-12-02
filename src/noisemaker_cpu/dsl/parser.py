@@ -296,9 +296,9 @@ class _Parser:
                 if name["lexeme"] == "write" and is_named and self.check("_id"):
                     raise DslError("write() requires a positional surface before _id", _location(self.peek()))
                 next_mode = "named" if is_named else "positional"
-                if mode and mode != next_mode and name["lexeme"] not in ("midi", "audio"):
-                    raise DslError("Cannot mix positional and named arguments", _location(self.peek()))
-                mode = next_mode
+                # Upstream's parseCall sets allowMixed = true for every call: keywords claim
+                # their own slots and positionals fill remaining unclaimed slots left to right.
+                mode = "mixed" if mode and mode != next_mode else next_mode
                 arg_name = None
                 if is_named:
                     arg_name = self.identifier()["lexeme"]

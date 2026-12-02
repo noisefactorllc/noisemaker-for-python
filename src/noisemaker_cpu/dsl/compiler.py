@@ -34,10 +34,169 @@ _OSC_KINDS = {"sine": 0, "tri": 1, "saw": 2, "sawInv": 3, "square": 4, "noise": 
 _OSC_PARAM_ORDER = ["type", "min", "max", "speed", "offset", "seed"]
 _UNSUPPORTED_INPUT = object()
 _VALUE_CALLS = {"osc", "midi", "audio"}
+_OSC_EFFECT_CALL = {"kind": "oscEffectCall"}
 
 
 def _clamp01(value):
     return max(0.0, min(1.0, value))
+
+
+# Mirrors upstream shaders/src/lang/std_enums.js (palette entries come from the
+# registry's filter/palette definition so they stay in lockstep with the catalog).
+_STATIC_STD_ENUMS = {
+    "channel": {"r": 0, "g": 1, "b": 2, "a": 3},
+    "color": {"mono": 0, "rgb": 1, "hsv": 2},
+    "oscType": {
+        "sine": 0, "linear": 1, "sawtooth": 2, "sawtoothInv": 3, "square": 4, "noise1d": 5, "noise2d": 6
+    },
+    "oscKind": _OSC_KINDS,
+    "midiMode": {
+        "noteChange": 0, "gateNote": 1, "gateVelocity": 2, "triggerNote": 3, "velocity": 4,
+        "cc": 5, "cc14": 6, "nrpn": 7, "pitchBend": 8, "pressure": 9, "polyPressure": 10,
+    },
+    "midiZone": {"lower": 0, "upper": 1},
+    "audioBand": {"low": 0, "mid": 1, "high": 2, "vol": 3, "raw": 4},
+}
+
+_ENUM_TABLES_CACHE = {}
+
+
+# Mirrors upstream shaders/src/renderer/canvas.js sanitizeEnumName.
+def _sanitize_enum_name(name):
+    result = re.sub(r"\s+(.)", lambda match: match.group(1).upper(), name)
+    result = re.sub(r"\s+", "", result)
+    result = re.sub(r"[^a-zA-Z0-9_]", "", result)
+    return result if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", result) else None
+
+
+def _enums_for(effects):
+    cached = _ENUM_TABLES_CACHE.get(id(effects))
+    if cached is not None and cached[0] is effects and cached[1] == len(effects):
+        return cached[2]
+    registered = {}
+    palette = {}
+    palette_choices = (effects.get("filter/palette") or {}).get("params", {}).get("index", {}).get("choices")
+    if isinstance(palette_choices, dict):
+        for name, value in palette_choices.items():
+            if not name.endswith(":") and value is not None:
+                palette[name] = value
+    for effect_id, effect in effects.items():
+        namespace, _, func = effect_id.partition("/")
+        for param_name, spec in (effect.get("params") or {}).items():
+            if not isinstance(spec, dict):
+                continue
+            choices = spec.get("choices")
+            if not isinstance(choices, dict) or spec.get("enum") or spec.get("enumPath"):
+                continue
+            table = registered.setdefault(namespace, {}).setdefault(func, {}).setdefault(param_name, {})
+            for choice_name, value in choices.items():
+                if choice_name.endswith(":") or value is None:
+                    continue
+                table[choice_name] = value
+                sanitized = _sanitize_enum_name(choice_name)
+                if sanitized and sanitized != choice_name:
+                    table[sanitized] = value
+    tables = (registered, {**_STATIC_STD_ENUMS, "palette": palette})
+    _ENUM_TABLES_CACHE[id(effects)] = (effects, len(effects), tables)
+    return tables
+
+
+def _resolve_enum_path(segments, bindings):
+    if not isinstance(segments, list) or len(segments) == 0:
+        return None
+    head, rest = segments[0], segments[1:]
+    registered, standard = _enums_for(bindings.effects)
+    if head in registered:
+        current = registered[head]
+    elif head in standard:
+        current = standard[head]
+    else:
+        return None
+    for part in rest:
+        if isinstance(current, dict) and part in current:
+            current = current[part]
+        else:
+            return None
+    return current
+
+
+def _osc_type_of(raw_type, bindings):
+    kind = None
+    if _is_number(raw_type):
+        kind = raw_type
+    elif isinstance(raw_type, str):
+        kind = (
+            _resolve_enum_path(raw_type.split("."), bindings)
+            if "." in raw_type
+            else _OSC_KINDS.get(raw_type)
+        )
+    if isinstance(kind, bool):
+        return None
+    if isinstance(kind, int) and 0 <= kind <= 6:
+        return kind
+    if isinstance(kind, float) and math.isfinite(kind) and kind.is_integer() and 0 <= kind <= 6:
+        return int(kind)
+    return None
+
+
+def _js_number_str(value):
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, float) and math.isnan(value):
+        return "NaN"
+    if isinstance(value, float) and math.isinf(value):
+        return "Infinity" if value > 0 else "-Infinity"
+    return str(value)
+
+
+# The name upstream's pushDiag appends to the S002 message (extractIdentifierName):
+# an identifier or member path, or the literal's value, with `[Type]` when the
+# value is falsy or the node has none.
+def _osc_type_label(raw_type, node):
+    if raw_type is _OSC_EFFECT_CALL:
+        return "osc"
+    if isinstance(raw_type, str):
+        return raw_type
+    if _is_number(raw_type):
+        truthy = bool(raw_type) and not (isinstance(raw_type, float) and math.isnan(raw_type))
+        return _js_number_str(raw_type) if truthy else "[Number]"
+    if raw_type is True:
+        return "true"
+    if raw_type is False:
+        return "[Boolean]"
+    if isinstance(node, _HexColor):
+        values = [*node, 1] if len(node) == 3 else node
+        return ",".join(_js_number_str(value) for value in values)
+    if isinstance(raw_type, list):
+        return f"vec{node['width']}" if isinstance(node, dict) and node.get("kind") == "vector" else "[ArrayLiteral]"
+    if is_automation_value(raw_type):
+        return "[Oscillator]"
+    node_type = None
+    if isinstance(node, dict) and node.get("kind") == "Call":
+        node_type = {"osc": "Oscillator", "midi": "Midi", "audio": "Audio"}.get(node.get("name"))
+    return f"[{node_type if node_type else 'unknown'}]"
+
+
+# Upstream's parser makes osc() an oscillator only when it has a `type:` keyword,
+# an oscKind member as its first positional, no arguments at all, or keywords
+# that are all oscillator fields. Any other osc() stays a call to an effect named
+# `osc`, which a parameter gives its default with S002, without evaluating the
+# call's arguments.
+def _is_oscillator_call(call):
+    args = call["args"]
+    positional = [arg for arg in args if arg["name"] is None]
+    named = [arg for arg in args if arg["name"] is not None]
+    first = positional[0]["value"] if positional else None
+    return (
+        any(arg["name"] == "type" for arg in named)
+        or (
+            isinstance(first, dict)
+            and first.get("kind") == "identifier"
+            and first.get("name", "").startswith("oscKind.")
+        )
+        or (not positional and not named)
+        or (bool(named) and all(arg["name"] in _OSC_PARAM_ORDER for arg in named))
+    )
 
 
 def _compile_oscillator(call, bindings, depth, resolving=None):
@@ -47,41 +206,49 @@ def _compile_oscillator(call, bindings, depth, resolving=None):
     validator's compileAutomationDescriptor: positional args fill
     type/min/max/speed/offset/seed in order, kwargs select by name, every field
     defaults as upstream defaults, min/max clamp into [0,1], nested osc() fields
-    are allowed, and the oscType resolves from an integer 0..6 or an oscKind name
-    (bare or oscKind-qualified). Invalid programs throw DslError, as everywhere
-    else in this compiler."""
+    are allowed, positionals past the sixth slot are dropped, and the oscType
+    resolves as upstream resolveAutomationEnum does (see _osc_type_of). Invalid
+    programs throw DslError, as everywhere else in this compiler."""
     loc = call.get("loc")
     if depth > MAX_AUTOMATION_DEPTH:
         raise DslError(f"Automation nesting exceeds the maximum depth of {MAX_AUTOMATION_DEPTH}", loc)
     fields = {}
-    if call["argMode"] == "named":
-        for arg in call["args"]:
+    positional = []
+    for arg in call["args"]:
+        if arg["name"] is not None:
             if arg["name"] not in _OSC_PARAM_ORDER:
                 raise DslError(
                     f"osc() unknown parameter '{arg['name']}'; valid: {', '.join(_OSC_PARAM_ORDER)}", loc
                 )
             fields[arg["name"]] = arg["value"]
-    else:
-        for index, arg in enumerate(call["args"]):
-            if index < len(_OSC_PARAM_ORDER):
-                fields[_OSC_PARAM_ORDER[index]] = arg["value"]
+        else:
+            positional.append(arg["value"])
+    # Positionals left after the six slots are filled bind to nothing and are
+    # never evaluated, with no diagnostic (upstream transformOscInvocation).
+    pos_cursor = 0
+    for param_name in _OSC_PARAM_ORDER:
+        if fields.get(param_name) is None and pos_cursor < len(positional):
+            fields[param_name] = positional[pos_cursor]
+            pos_cursor += 1
 
+    raw_type_meta = {"from_string": False}
     raw_type = (
         0
         if fields.get("type") is None
-        else _evaluate_value(fields["type"], bindings, depth + 1, resolving)
+        else _evaluate_value(fields["type"], bindings, depth + 1, resolving, raw_type_meta)
     )
-    if isinstance(raw_type, (int, float)) and not isinstance(raw_type, bool):
-        if not (isinstance(raw_type, int) or (isinstance(raw_type, float) and raw_type.is_integer())) or not 0 <= raw_type <= 6:
-            raise DslError("osc() type must resolve to a supported oscKind value (0-6)", loc)
-        osc_type = int(raw_type)
-    elif isinstance(raw_type, str):
-        kind_name = raw_type[len("oscKind."):] if raw_type.startswith("oscKind.") else raw_type
-        if kind_name not in _OSC_KINDS:
-            raise DslError(f'osc() type must resolve to a supported oscKind value; got "{raw_type}"', loc)
-        osc_type = _OSC_KINDS[kind_name]
-    else:
-        raise DslError("osc() type must resolve to a supported oscKind value", loc)
+    if isinstance(raw_type, str) and raw_type_meta["from_string"]:
+        base_message = "String literal not allowed for osc() type"
+        message = f"{base_message}: '{raw_type}'" if raw_type and base_message.find(raw_type) < 0 else base_message
+        type_loc = fields["type"].get("loc") if isinstance(fields["type"], dict) else None
+        raise DslError(message, type_loc or loc, "S001")
+    osc_type = _osc_type_of(raw_type, bindings)
+    if osc_type is None:
+        base_message = "osc() type must resolve to a supported enum value"
+        label = _osc_type_label(raw_type, _bound_expression(fields.get("type"), bindings))
+        message = f"{base_message}: '{label}'" if label and base_message.find(label) < 0 else base_message
+        bindings.diagnostics.append({"code": "S002", "severity": "warning", "message": message})
+        osc_type = 0
 
     def number_field(node, name, fallback, clamp):
         if node is None:
@@ -117,6 +284,7 @@ class _CompileScope(dict):
         self.search = search
         self.pending = None
         self.inline_count = 0
+        self.diagnostics = []
         # Names of the program's lets that a later statement declares. Reading one
         # before its let reports S003, as upstream's validator does.
         self.pending_names = None
@@ -129,17 +297,23 @@ class _CompileScope(dict):
         return {"kind": "surface", "name": surface, "loc": chain["loc"]}
 
 
-def _evaluate_value(value, bindings, osc_depth=0, resolving=None):
+def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None):
     if resolving is None:
         resolving = []
     if isinstance(value, list):
         return [_evaluate_value(item, bindings, osc_depth, resolving) for item in value]
+    if isinstance(value, str):
+        if meta is not None:
+            meta["from_string"] = True
+        return value
     if not isinstance(value, dict):
         return value
     kind = value.get("kind")
     if kind == "surface":
         return value
     if kind == "Call":
+        if value["name"] == "osc" and not _is_oscillator_call(value):
+            return _OSC_EFFECT_CALL
         if value["name"] in {"midi", "audio"}:
             print(f"Warning: {value['name']}() is unsupported in CPU ports; real-time input is unavailable. Ignoring this unsupported input value.", file=sys.stderr)
             return _UNSUPPORTED_INPUT
@@ -159,11 +333,17 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None):
             # its own index, so a name declared by a later let is pending here and
             # reading it reports S003, as upstream does.
             if binding["resolved"]:
+                if meta is not None and binding.get("from_string"):
+                    meta["from_string"] = True
                 return binding["value"]
             if name in resolving:
                 raise DslError(f"Automation cycle detected: {' -> '.join([*resolving, name])}", value.get("loc"))
-            binding["value"] = _evaluate_value(binding["expr"], bindings, osc_depth, [*resolving, name])
+            binding_meta = {"from_string": False}
+            binding["value"] = _evaluate_value(binding["expr"], bindings, osc_depth, [*resolving, name], binding_meta)
+            binding["from_string"] = binding_meta["from_string"]
             binding["resolved"] = True
+            if meta is not None and binding["from_string"]:
+                meta["from_string"] = True
             return binding["value"]
         if bindings.pending_names is not None and name in bindings.pending_names:
             raise DslError(f"Variable used before assignment: '{name}'", value.get("loc"))
@@ -237,23 +417,73 @@ def _resolve_arg_value(node, bindings, value):
 
 
 def _resolve_args(args, bindings, call, spec):
-    resolved = []
-    for index, arg in enumerate(args):
-        value = _bound_expression(arg["value"], bindings)
+    param_names = list(spec["params"]) if spec else []
+    aliases = (spec.get("paramAliases") if spec else None) or {}
+    positional = 0
+    diagnostic_groups = []
+    resolved_args = []
+    for arg in args:
+        diagnostic_start = len(bindings.diagnostics)
+        if arg["name"] is not None:
+            written = arg["name"]
+        elif spec is not None:
+            written = param_names[positional] if positional < len(param_names) else None
+            positional += 1
+        else:
+            written = None
+        name = aliases.get(written, written) if spec is not None else written
+        chain = _bound_expression(arg["value"], bindings)
         if (
-            spec and isinstance(value, dict) and value.get("kind") == "Chain"
-            and any(entry["kind"] != "Call" or entry["name"] in {"read", "read3d"} for entry in value["calls"])
+            spec and isinstance(chain, dict) and chain.get("kind") == "Chain"
+            and any(entry["kind"] != "Call" or entry["name"] in {"read", "read3d"} for entry in chain["calls"])
         ):
-            name = arg["name"] or list(spec["params"])[index]
-            name = (spec.get("paramAliases") or {}).get(name, name)
+            display = name if name is not None else "undefined"
             raise DslError(
-                f"Chain for argument '{name}' in {call['name']}() may contain only effect calls",
-                value["loc"], "S001",
+                f"Chain for argument '{display}' in {call['name']}() may contain only effect calls",
+                chain["loc"], "S001",
             )
-        resolved.append(
-            {**arg, "value": _resolve_arg_value(arg["value"], bindings, _evaluate_value(arg["value"], bindings))}
-        )
-    return resolved
+        resolved = _resolve_arg_value(arg["value"], bindings, _evaluate_value(arg["value"], bindings))
+        param = spec["params"].get(name) if spec is not None and name is not None else None
+        if resolved is _OSC_EFFECT_CALL and param:
+            param_type = param.get("type")
+            if param_type == "string":
+                display = name if name is not None else "undefined"
+                value_loc = arg["value"].get("loc") if isinstance(arg["value"], dict) else None
+                raise DslError(
+                    f"String parameter '{display}' requires a quoted string literal, got Call",
+                    value_loc or arg.get("loc") or call.get("loc"),
+                    "S001",
+                )
+            if param_type in ("bool", "boolean"):
+                bindings.diagnostics.append({
+                    "code": "S002",
+                    "severity": "warning",
+                    "message": f"Argument out of range for '{name}' in {call['name']}()",
+                })
+                resolved = bool(param["default"]) if param.get("default") is not None else False
+            elif param_type in ("member", "enum"):
+                if param.get("default") is not None:
+                    resolved = param["default"]
+            elif param.get("default") is not None and param_type in (
+                "float", "int", "palette", "color", "vec4", "vec3", "vec2", "mat3"
+            ):
+                bindings.diagnostics.append({
+                    "code": "S002",
+                    "severity": "warning",
+                    "message": f"Argument out of range for '{name}' in {call['name']}()",
+                })
+                resolved = param["default"]
+        if spec is not None:
+            group_index = param_names.index(name) if name in param_names else -1
+        else:
+            group_index = 0
+        diagnostic_groups.append((group_index, bindings.diagnostics[diagnostic_start:]))
+        del bindings.diagnostics[diagnostic_start:]
+        resolved_args.append({**arg, "value": resolved})
+    diagnostic_groups.sort(key=lambda group: group[0])
+    for _, entries in diagnostic_groups:
+        bindings.diagnostics.extend(entries)
+    return resolved_args
 
 
 def _merge_args(stored, call):
@@ -266,11 +496,12 @@ def _merge_args(stored, call):
         return {**call, "name": stored["name"], "args": args}
     positional = [arg for arg in args if arg["name"] is None]
     named = {arg["name"]: arg for arg in args if arg["name"] is not None}
+    written_mixed = stored["argMode"] == "mixed" or call["argMode"] == "mixed"
     merged = {**call, "name": stored["name"], "args": [*positional, *named.values()],
-              "argMode": "merged" if positional else "named"}
+              "argMode": ("mixed" if written_mixed else "merged") if positional else "named"}
     # A keyword in the partial limits hex expansion to its earlier positional
     # slots. Metadata has no parameter slot and imposes no such limit.
-    if positional and any(arg["name"] not in {None, "_id", "_skip"} for arg in stored["args"]):
+    if not written_mixed and positional and any(arg["name"] not in {None, "_id", "_skip"} for arg in stored["args"]):
         merged["colorSplatLimit"] = stored.get("colorSplatLimit", sum(arg["name"] is None for arg in stored["args"]))
     return merged
 
@@ -338,6 +569,51 @@ def _call_metadata(call):
 
 def _effect_arguments(call, spec, bindings):
     """Assign positional slots before resolving expressions or compiling chains."""
+    args = call["args"]
+    if call["argMode"] == "mixed":
+        names = list(spec["params"])
+        positional = [arg for arg in args if arg["name"] is None]
+        named = [arg for arg in args if arg["name"] is not None]
+        aliases = spec.get("paramAliases") or {}
+        param_set = set(names)
+        named_by_canonical = {}
+        extra_named = []
+        for arg in named:
+            canonical = aliases.get(arg["name"], arg["name"])
+            if canonical not in param_set:
+                extra_named.append(arg)
+                continue
+            named_by_canonical.setdefault(canonical, []).append(arg)
+        bound = []
+        pos_cursor = 0
+        splat_values = None
+        splat_arg = None
+        for index, param_name in enumerate(names):
+            from_keyword = param_name in named_by_canonical
+            if (
+                pos_cursor < len(positional)
+                and param_name == "r"
+                and spec["params"]["r"]["type"] != "color"
+                and names[index + 1 : index + 3] == ["g", "b"]
+            ):
+                color = _bound_expression(positional[pos_cursor]["value"], bindings)
+                if isinstance(color, _HexColor):
+                    splat_arg = positional[pos_cursor]
+                    pos_cursor += 1
+                    splat_values = {"r": color[0], "g": color[1], "b": color[2]}
+            if from_keyword:
+                bound.extend(named_by_canonical[param_name])
+            elif splat_values is not None and param_name in splat_values:
+                bound.append({**splat_arg, "name": param_name, "value": splat_values[param_name]})
+            elif pos_cursor < len(positional):
+                arg = positional[pos_cursor]
+                pos_cursor += 1
+                bound.append({**arg, "name": param_name})
+        if pos_cursor < len(positional):
+            func = call["name"]
+            print(f"Too many positional arguments for {func}(): '{func}' takes {len(names)}", file=sys.stderr)
+        bound.extend(extra_named)
+        return bound
     names = list(spec["params"])
     positional = [arg for arg in call["args"] if arg["name"] is None]
     named = [arg for arg in call["args"] if arg["name"] is not None]
@@ -785,4 +1061,7 @@ def compile_dsl(source, effects, options=None):
     if not render_surface:
         raise DslError("No render surface specified and no write() found - add render(oN) or write(oN)", ast["loc"])
 
-    return {"search": list(ast["search"]), "chains": chains, "render_surface": render_surface}
+    return {
+        "search": list(ast["search"]), "chains": chains, "render_surface": render_surface,
+        "diagnostics": list(bindings.diagnostics),
+    }
