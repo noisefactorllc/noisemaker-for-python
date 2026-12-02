@@ -595,23 +595,144 @@ def _capture_hex_colors(value, bindings):
     return resolved if isinstance(resolved, _HexColor) else value
 
 
+def _call_args_by_slot(args):
+    positional = []
+    named = {}
+    for arg in args:
+        if arg["name"] is None:
+            positional.append(arg)
+        else:
+            named[arg["name"]] = arg
+    return positional, named
+
+
+def _add_unique_ref(refs, ref):
+    if not any(item["name"] == ref["name"] for item in refs):
+        refs.append(ref)
+
+
+# Tracks the unbound identifiers that survive declaration-time substitution,
+# mirroring upstream validator.js substitute(clone(v.expr), [v.name]) so
+# partial and call lets refuse direct and indirect cycles at declaration time.
+def _collect_unbound_refs(node, bindings, resolving, throw_on_cycle, out):
+    if not isinstance(node, dict):
+        return out
+    kind = node.get("kind")
+    if kind == "identifier":
+        name = node["name"]
+        if name in resolving:
+            if throw_on_cycle:
+                start = resolving.index(name)
+                cycle = [*resolving[start:], name]
+                raise DslError(f"Automation cycle detected: {' -> '.join(cycle)}", node.get("loc"), "S001")
+            return out
+        bound = bindings.get(name)
+        if bound is not None:
+            next_resolving = [*resolving, name]
+            for ref in bound.get("unboundRefs") or []:
+                _collect_unbound_refs(
+                    {"kind": "identifier", "name": ref["name"], "loc": ref["loc"]},
+                    bindings, next_resolving, throw_on_cycle, out,
+                )
+        else:
+            _add_unique_ref(out, {"name": name, "loc": node.get("loc")})
+        return out
+    if kind == "Call":
+        positional, named = _call_args_by_slot(node["args"])
+        for arg in positional:
+            _collect_unbound_refs(arg["value"], bindings, resolving, throw_on_cycle, out)
+        for arg in named.values():
+            _collect_unbound_refs(arg["value"], bindings, resolving, throw_on_cycle, out)
+        return out
+    if kind == "Chain":
+        for entry in node["calls"]:
+            _collect_unbound_refs(entry, bindings, resolving, throw_on_cycle, out)
+        return out
+    if kind == "vector":
+        for item in node["values"]:
+            _collect_unbound_refs(item, bindings, resolving, throw_on_cycle, out)
+        return out
+    if kind == "unary":
+        _collect_unbound_refs(node["argument"], bindings, resolving, throw_on_cycle, out)
+        return out
+    if kind == "binary":
+        _collect_unbound_refs(node["left"], bindings, resolving, throw_on_cycle, out)
+        _collect_unbound_refs(node["right"], bindings, resolving, throw_on_cycle, out)
+    return out
+
+
+def _resolve_ref_group(group, bindings, resolving, throw_on_cycle):
+    out = []
+    for ref in group:
+        _collect_unbound_refs(
+            {"kind": "identifier", "name": ref["name"], "loc": ref["loc"]},
+            bindings, resolving, throw_on_cycle, out,
+        )
+    return out
+
+
+def _flatten_partial_refs(partial_args):
+    refs = []
+    for group in partial_args["positional"]:
+        for ref in group:
+            _add_unique_ref(refs, ref)
+    for group in partial_args["named"].values():
+        for ref in group:
+            _add_unique_ref(refs, ref)
+    return refs
+
+
 def _declare_binding(binding, bindings):
     """Declares one let. Statement order (upstream 9cc041d0): a chain sees only the
     lets declared at or before its own statement index; a later `let` of the same
     name reassigns it for later statements; reading a pending name reports S003.
     A bare identifier value must name something resolvable now (an earlier
     binding, an alias, or an effect), as upstream's declareVar requires."""
-    value = _capture_hex_colors(binding["value"], bindings)
+    value = binding["value"]
     if isinstance(value, dict) and value.get("kind") == "Call" and value.get("name") not in _VALUE_CALLS:
-        previous = bindings.get(value["name"])
-        if previous and previous["kind"] == "partial":
-            value = _merge_partial(previous["call"], value)
-        elif previous and previous["kind"] == "alias":
-            value = {**value, "name": previous["name"]}
-        bindings[binding["name"]] = {"kind": "partial", "call": value}
+        positional, named = _call_args_by_slot(value["args"])
+        resolving = [binding["name"]]
+        own_positional = [_collect_unbound_refs(arg["value"], bindings, resolving, True, []) for arg in positional]
+        own_named = {
+            name: _collect_unbound_refs(arg["value"], bindings, resolving, True, [])
+            for name, arg in named.items()
+        }
+        # Other partial arguments keep their existing use-site resolution.
+        call = _capture_hex_colors(value, bindings)
+        previous = bindings.get(call["name"])
+        partial_args = {"positional": own_positional, "named": own_named}
+        if previous is not None and previous["kind"] == "partial":
+            call = _merge_partial(previous["call"], call)
+            partial_args = {
+                "positional": [*previous["partialArgs"]["positional"], *own_positional],
+                "named": {**previous["partialArgs"]["named"], **own_named},
+            }
+        elif previous is not None and previous["kind"] == "alias":
+            call = {**call, "name": previous["name"]}
+        bindings[binding["name"]] = {
+            "kind": "partial", "call": call, "partialArgs": partial_args,
+            "unboundRefs": _flatten_partial_refs(partial_args),
+        }
         return
     alias = _alias_binding(value, bindings)
     if alias is not None:
+        if alias["kind"] == "partial":
+            resolving = [binding["name"], value["name"]]
+            partial_args = {
+                "positional": [
+                    _resolve_ref_group(group, bindings, resolving, True)
+                    for group in alias["partialArgs"]["positional"]
+                ],
+                "named": {
+                    name: _resolve_ref_group(group, bindings, resolving, True)
+                    for name, group in alias["partialArgs"]["named"].items()
+                },
+            }
+            bindings[binding["name"]] = {
+                **alias, "partialArgs": partial_args,
+                "unboundRefs": _flatten_partial_refs(partial_args),
+            }
+            return
         bindings[binding["name"]] = alias
         return
     if (
@@ -622,7 +743,11 @@ def _declare_binding(binding, bindings):
         and not _resolve_effect(value["name"], bindings.search, bindings.effects)
     ):
         raise DslError(f"Variable used before assignment: '{value['name']}'", value.get("loc"))
-    bindings[binding["name"]] = {"kind": "value", "expr": value, "resolved": False, "value": None}
+    unbound_refs = _collect_unbound_refs(value, bindings, [binding["name"]], False, [])
+    bindings[binding["name"]] = {
+        "kind": "value", "expr": _capture_hex_colors(value, bindings),
+        "resolved": False, "value": None, "unboundRefs": unbound_refs,
+    }
 
 
 def compile_dsl(source, effects, options=None):
