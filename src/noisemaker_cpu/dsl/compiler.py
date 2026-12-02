@@ -496,12 +496,11 @@ def _merge_args(stored, call):
         return {**call, "name": stored["name"], "args": args}
     positional = [arg for arg in args if arg["name"] is None]
     named = {arg["name"]: arg for arg in args if arg["name"] is not None}
-    written_mixed = stored["argMode"] == "mixed" or call["argMode"] == "mixed"
     merged = {**call, "name": stored["name"], "args": [*positional, *named.values()],
-              "argMode": ("mixed" if written_mixed else "merged") if positional else "named"}
+              "argMode": "merged" if positional else "named"}
     # A keyword in the partial limits hex expansion to its earlier positional
     # slots. Metadata has no parameter slot and imposes no such limit.
-    if not written_mixed and positional and any(arg["name"] not in {None, "_id", "_skip"} for arg in stored["args"]):
+    if positional and any(arg["name"] not in {None, "_id", "_skip"} for arg in stored["args"]):
         merged["colorSplatLimit"] = stored.get("colorSplatLimit", sum(arg["name"] is None for arg in stored["args"]))
     return merged
 
@@ -569,51 +568,6 @@ def _call_metadata(call):
 
 def _effect_arguments(call, spec, bindings):
     """Assign positional slots before resolving expressions or compiling chains."""
-    args = call["args"]
-    if call["argMode"] == "mixed":
-        names = list(spec["params"])
-        positional = [arg for arg in args if arg["name"] is None]
-        named = [arg for arg in args if arg["name"] is not None]
-        aliases = spec.get("paramAliases") or {}
-        param_set = set(names)
-        named_by_canonical = {}
-        extra_named = []
-        for arg in named:
-            canonical = aliases.get(arg["name"], arg["name"])
-            if canonical not in param_set:
-                extra_named.append(arg)
-                continue
-            named_by_canonical.setdefault(canonical, []).append(arg)
-        bound = []
-        pos_cursor = 0
-        splat_values = None
-        splat_arg = None
-        for index, param_name in enumerate(names):
-            from_keyword = param_name in named_by_canonical
-            if (
-                pos_cursor < len(positional)
-                and param_name == "r"
-                and spec["params"]["r"]["type"] != "color"
-                and names[index + 1 : index + 3] == ["g", "b"]
-            ):
-                color = _bound_expression(positional[pos_cursor]["value"], bindings)
-                if isinstance(color, _HexColor):
-                    splat_arg = positional[pos_cursor]
-                    pos_cursor += 1
-                    splat_values = {"r": color[0], "g": color[1], "b": color[2]}
-            if from_keyword:
-                bound.extend(named_by_canonical[param_name])
-            elif splat_values is not None and param_name in splat_values:
-                bound.append({**splat_arg, "name": param_name, "value": splat_values[param_name]})
-            elif pos_cursor < len(positional):
-                arg = positional[pos_cursor]
-                pos_cursor += 1
-                bound.append({**arg, "name": param_name})
-        if pos_cursor < len(positional):
-            func = call["name"]
-            print(f"Too many positional arguments for {func}(): '{func}' takes {len(names)}", file=sys.stderr)
-        bound.extend(extra_named)
-        return bound
     names = list(spec["params"])
     positional = [arg for arg in call["args"] if arg["name"] is None]
     named = [arg for arg in call["args"] if arg["name"] is not None]

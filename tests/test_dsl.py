@@ -132,9 +132,9 @@ def test_generator_chain_must_end_with_write():
         compile_dsl("search synth\nnoise()\nrender(o0)", _effects())
 
 
-def test_dsl_accepts_mixed_arguments():
-    mixed = compile_dsl("search synth\nnoise(4, seed: 2).write(o0)\nrender(o0)", _effects())
-    assert mixed["chains"][0]["steps"][0]["params"] == {"type": 4, "seed": 2}
+def test_cannot_mix_positional_and_named_arguments():
+    with pytest.raises(DslError, match="Cannot mix positional and named arguments"):
+        parse_dsl("search synth\nnoise(4, seed: 2).write(o0)")
 
 
 def test_surface_reference_out_of_range():

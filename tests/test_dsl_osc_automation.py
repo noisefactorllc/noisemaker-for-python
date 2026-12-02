@@ -251,13 +251,13 @@ def test_osc_resolves_osc_type_enum_paths_directly_and_via_let_and_drops_excess_
     assert _param(fallback, "noise", "scaleX") == _default_value("synth/noise", "scaleX")
     assert fallback["diagnostics"] == [_out_of_range("scaleX", "noise")]
 
-    dropped = _compile("noise(scaleX: osc(oscKind.sine, 0, 1, 1, 0, 1, speed: 2)).write(o0)")
-    assert _oscillator(_param(dropped, "noise", "scaleX")) == _osc(speed=2, offset=1, seed=0)
-    assert dropped["diagnostics"] == []
+    named = _compile("noise(scaleX: osc(min: 0, max: 1, speed: 2, offset: 1, seed: 0)).write(o0)")
+    assert _oscillator(_param(named, "noise", "scaleX")) == _osc(speed=2, offset=1, seed=0)
+    assert named["diagnostics"] == []
 
-    exact_mixed = _compile("noise(scaleX: osc(type: oscType.linear, 0.2, 0.8, 2, 0.1, 7)).write(o0)")
-    assert _oscillator(_param(exact_mixed, "noise", "scaleX")) == _osc(oscType=1, min=0.2, max=0.8, speed=2, offset=0.1, seed=7)
-    assert exact_mixed["diagnostics"] == []
+    exact_named = _compile("noise(scaleX: osc(type: oscType.linear, min: 0.2, max: 0.8, speed: 2, offset: 0.1, seed: 7)).write(o0)")
+    assert _oscillator(_param(exact_named, "noise", "scaleX")) == _osc(oscType=1, min=0.2, max=0.8, speed=2, offset=0.1, seed=7)
+    assert exact_named["diagnostics"] == []
 
 
 def test_osc_follows_the_authority_for_excess_positionals_non_oscillators_and_unresolved_types():
@@ -266,10 +266,10 @@ def test_osc_follows_the_authority_for_excess_positionals_non_oscillators_and_un
         ("osc(oscKind.sine, 0, 1, 1, 0, 1, 999)", {}),
         ("osc(oscKind.sine, 0, 1, 1, 0, 1, 999, 5)", {}),
         ("osc(oscKind.sine, 0, 1, 1, 0, 1, unknownVar)", {}),
-        ("osc(type: oscKind.sine, 0, 1, 1, 0, 1, 999)", {}),
-        ("osc(type: oscType.linear, 0, 1, 1, 0, 1, 7)", {"oscType": 1}),
+        ("osc(type: oscKind.sine, min: 0, max: 1, speed: 1, offset: 0, seed: 1)", {}),
+        ("osc(type: oscType.linear, min: 0, max: 1, speed: 1, offset: 0, seed: 1)", {"oscType": 1}),
         ("osc(oscKind.tri, 0.2, 0.8, 2, 0.1, 3, 99)", {"oscType": 1, "min": 0.2, "max": 0.8, "speed": 2, "offset": 0.1, "seed": 3}),
-        ("osc(oscKind.sine, 0, 1, 1, 0, 1, speed: 2)", {"speed": 2, "offset": 1, "seed": 0}),
+        ("osc(min: 0, max: 1, speed: 2, offset: 1, seed: 0)", {"speed": 2, "offset": 1, "seed": 0}),
     ]:
         program = _compile(f"noise(scaleX: {call}).write(o0)")
         assert _oscillator(_param(program, "noise", "scaleX")) == _osc(**fields), call
@@ -282,7 +282,7 @@ def test_osc_follows_the_authority_for_excess_positionals_non_oscillators_and_un
         "noise(scaleX: osc(oscType.linear, 2, 8)).write(o0)",
         "noise(scaleX: osc(tri)).write(o0)",
         "noise(scaleX: osc(1, 0, 1)).write(o0)",
-        "noise(scaleX: osc(sine, foo: 1)).write(o0)",
+        "noise(scaleX: osc(foo: 1)).write(o0)",
         "noise(scaleX: osc(sine, unknownVar)).write(o0)",
         "let k = oscKind.sine\nnoise(scaleX: osc(k, 0, 1)).write(o0)",
         "let o = osc(sine, 0, 1)\nnoise(scaleX: o).write(o0)",
@@ -320,7 +320,7 @@ def test_osc_follows_the_authority_for_excess_positionals_non_oscillators_and_un
     assert ordered_b["diagnostics"] == [_out_of_range("octaves", "noise"), _out_of_range("scaleX", "noise")]
 
     for call, fields in [
-        ("osc(oscKind.sine, min: 0.2)", {"min": 0.2}),
+        ("osc(oscKind.sine, 0.2)", {"min": 0.2}),
         ("osc(min: 0.2)", {"min": 0.2}),
         ("osc()", {}),
     ]:
@@ -380,5 +380,6 @@ def test_osc_follows_the_authority_for_excess_positionals_non_oscillators_and_un
         _compile('let s = "sine"\nnoise(scaleX: osc(type: s)).write(o0)')
     assert let_string_error.value.code == "S001"
     assert str(let_string_error.value).endswith(": String literal not allowed for osc() type: 'sine'")
-    with pytest.raises(DslError, match="unknown parameter 'foo'"):
-        _compile("noise(scaleX: osc(oscKind.sine, foo: 1)).write(o0)")
+    unknown_keyword = _compile("noise(scaleX: osc(min: 0.2, foo: 1)).write(o0)")
+    assert _param(unknown_keyword, "noise", "scaleX") == _default_value("synth/noise", "scaleX")
+    assert unknown_keyword["diagnostics"] == [_out_of_range("scaleX", "noise")]
