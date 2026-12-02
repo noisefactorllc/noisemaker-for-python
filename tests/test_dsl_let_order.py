@@ -4,7 +4,9 @@ Mirrors noisemaker-cpu test/dsl-let-order.test.js against the real catalog
 bundle. Upstream commit 9cc041d0 (statement-order lets): a chain sees only the
 lets declared at or before its own statement index, a later let of the same
 name reassigns it for later chains, and reading a pending name reports S003.
-Lets may still refer to each other in any order.
+Lets may still refer to each other in any order. The upstream range's
+pinned-reference-compiler leg needs a JS runtime and stays in
+noisemaker-for-cpu's own suite.
 """
 
 import pytest
@@ -33,10 +35,12 @@ def test_a_chain_reading_a_let_declared_by_a_later_statement_reports_s003():
 
 def test_a_let_may_reference_a_later_let_inside_its_value_expression():
     program = compile_dsl(
-        "search synth\nlet a = b + 1\nlet b = 5\nnoise(scaleX: a).write(o0)\n",
+        "search synth\nlet a = osc(type: oscKind.sine, speed: b)\nlet b = 5\nnoise(scaleX: a).write(o0)\n",
         _effects(),
     )
-    assert program["chains"][0]["steps"][0]["params"]["scaleX"] == 6
+    descriptor = program["chains"][0]["steps"][0]["params"]["scaleX"]
+    assert descriptor["type"] == "Oscillator"
+    assert descriptor["speed"] == 5
 
 
 def test_a_bare_identifier_naming_a_later_let_reports_s003_at_declaration():
@@ -66,9 +70,40 @@ def test_a_value_call_may_reference_a_later_let_in_its_arguments():
 def test_a_cyclic_let_set_fails_with_a_cycle_report():
     with pytest.raises(DslError, match="Automation cycle detected: a -> b -> a"):
         compile_dsl(
-            "search synth\nlet a = b + 1\nlet b = a + 1\nnoise(scaleX: a).write(o0)\n",
+            "search synth\n"
+            "let a = osc(type: oscKind.sine, speed: b)\n"
+            "let b = osc(type: oscKind.tri, speed: a)\n"
+            "noise(scaleX: a).write(o0)\n",
             _effects(),
         )
+
+
+def test_arithmetic_refuses_let_names_and_non_numeric_operands_while_literal_arithmetic_compiles():
+    for body in [
+        "let n = 2\nnoise(scaleX: n + 1).write(o0)",
+        "let n = 2\nlet m = n + 1\nnoise(scaleX: m).write(o0)",
+        "let n = 2\nnoise(scaleX: 1 + n).write(o0)",
+        "let n = 2\nnoise(scaleX: -n).write(o0)",
+        "noise(scaleX: true + 1).write(o0)",
+    ]:
+        with pytest.raises(DslError, match="Expected number"):
+            compile_dsl(f"search synth, filter\n{body}\nrender(o0)", _effects())
+
+    assert (
+        compile_dsl("search synth\nnoise(scaleX: 2 + 1).write(o0)\nrender(o0)", _effects())
+        ["chains"][0]["steps"][0]["params"]["scaleX"]
+        == 3
+    )
+    assert (
+        compile_dsl("search synth\nlet m = 2 * 3 - 1\nnoise(scaleX: m).write(o0)\nrender(o0)", _effects())
+        ["chains"][0]["steps"][0]["params"]["scaleX"]
+        == 5
+    )
+    assert (
+        compile_dsl("search synth\nlet n = 2\nnoise(scaleX: +n).write(o0)\nrender(o0)", _effects())
+        ["chains"][0]["steps"][0]["params"]["scaleX"]
+        == 2
+    )
 
 
 def test_a_let_whose_bare_identifier_names_nothing_resolvable_reports_s003_at_declaration():

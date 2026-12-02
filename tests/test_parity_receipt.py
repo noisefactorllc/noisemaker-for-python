@@ -47,8 +47,8 @@ def test_receipt_binds_the_pinned_cpu_revision():
     assert doc["cpu"]["revision"] == "fbfd91bafd522b2c0abd9de4baff8b091a97afd7"
     assert doc["cpu"]["snapshotRevision"] == "fbfd91bafd522b2c0abd9de4baff8b091a97afd7"
     assert doc["cpu"]["sourceDigest"] == "1f1a94b55a2b819b1062bdf682cb13bb20478985ede73bd00ba9208541896b6e"
-    assert doc["cpu"]["cpuHead"] == "e5027c5559fda417bd99d8195c28024de97f018d"
-    assert doc["cpu"]["cpuTree"] == "cbcc8f8d4ee1c325fceac4a891c18ee09f49fe9e"
+    assert doc["cpu"]["cpuHead"] == "b65b6dbe115f0b82fde7ea320c6c132b6498805e"
+    assert doc["cpu"]["cpuTree"] == "272f17db3dff96619edb640c33bd688cfdfe1854"
     assert doc["settings"] == {"size": 8, "seed": 1, "time": 0.25, "tolerance": 0}
     assert doc["counts"]["diffs"] == 0
     assert doc["counts"]["runtimeErrors"] == 0

@@ -33,6 +33,24 @@ def _location(token):
     }
 
 
+# Upstream's parser evaluates arithmetic at parse time and requires numeric
+# operands (toNumber in shaders/src/lang/parser.js).
+def _to_number(node, loc):
+    if not isinstance(node, (int, float)) or isinstance(node, bool):
+        raise DslError("Expected number", node.get("loc", loc) if isinstance(node, dict) else loc)
+    return node
+
+
+def _divide(left, right):
+    # Upstream numbers are IEEE doubles: x/0 is +/-Infinity and 0/0 is
+    # NaN, with -0 keeping the divisor's sign. Python raises instead.
+    if right == 0:
+        if left == 0 or (isinstance(left, float) and math.isnan(left)):
+            return math.nan
+        return math.copysign(math.inf, math.copysign(1.0, left) * math.copysign(1.0, right))
+    return left / right
+
+
 class _HexColor(list):
     """Hex literal with the public list representation of an RGB(A) value."""
 
@@ -304,25 +322,29 @@ class _Parser:
         while self.peek()["type"] == "operator" and _PRECEDENCE.get(self.peek()["lexeme"], -1) >= min_precedence:
             operator = self.tokens[self.current]
             self.current += 1
+            op_loc = _location(operator)
             right = self.parse_value_expression(_PRECEDENCE[operator["lexeme"]] + 1)
-            left = {
-                "kind": "binary",
-                "operator": operator["lexeme"],
-                "left": left,
-                "right": right,
-                "loc": _location(operator),
-            }
+            l = _to_number(left, op_loc)
+            r = _to_number(right, op_loc)
+            lexeme = operator["lexeme"]
+            left = (
+                l + r
+                if lexeme == "+"
+                else l - r
+                if lexeme == "-"
+                else l * r
+                if lexeme == "*"
+                else _divide(l, r)
+            )
         return left
 
     def parse_value_unary(self):
-        if self.match("-", "+"):
+        if self.match("+"):
+            return self.parse_value_unary()
+        if self.match("-"):
             operator = self.previous()
-            return {
-                "kind": "unary",
-                "operator": operator["lexeme"],
-                "argument": self.parse_value_unary(),
-                "loc": _location(operator),
-            }
+            op_loc = _location(operator)
+            return -_to_number(self.parse_value_unary(), op_loc)
         return self.parse_value_primary()
 
     def parse_value_list(self, closing):
