@@ -4,9 +4,7 @@ Mirrors noisemaker-cpu test/dsl-let-order.test.js against the real catalog
 bundle. Upstream commit 9cc041d0 (statement-order lets): a chain sees only the
 lets declared at or before its own statement index, a later let of the same
 name reassigns it for later chains, and reading a pending name reports S003.
-Lets may still refer to each other in any order. The upstream range's
-pinned-reference-compiler leg needs a JS runtime and stays in
-noisemaker-for-cpu's own suite.
+Lets may still refer to each other in any order.
 """
 
 import pytest
