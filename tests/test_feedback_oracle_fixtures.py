@@ -2,8 +2,8 @@
 committed oracle fixtures.
 
 tests/data/feedback-oracle/ holds fixtures rendered by the pinned CPU oracle
-(noisemaker-for-cpu checkout at HEAD c02a756f7b80b7f236327f138fb0fb1ad31ce8f1,
-pinned upstream cebe8f7fdfb8163141fa4f7d0d1676c71f3c47b3): for every recorded
+(noisemaker-for-cpu checkout at HEAD 973827bfcabe4acd0aa7526edeb371a720a3181e,
+pinned upstream 4478591dde9b44953235f66ec5c72c70ff071923): for every recorded
 case the oracle CLI's PNG artifact
 (provenance), its decoded RGBA8 bytes, and the raw output-surface float32 bytes
 (rgba16f leg, which catches sub-8-bit divergences), plus manifest.json binding
