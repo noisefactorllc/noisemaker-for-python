@@ -13,8 +13,8 @@ def run_pixel(ctx, out):
     g.fragColor = rt.construct(4, 0.0)
     g.TAU = rt.f(6.283185307179586)
     def rotate2D__float(angle):
-        c = rt.component_wise("cos", angle, width=1)
-        s = rt.component_wise("sin", angle, width=1)
+        c = rt.metal_cos(angle, width=1)
+        s = rt.metal_sin(angle, width=1)
         return rt.construct(4, c, rt.unary("-", s), s, c)
     def main__void():
         texSize = rt.texture_size(_u_inputTex)
@@ -26,7 +26,7 @@ def run_pixel(ctx, out):
         center = rt.construct(2, rt.f(0.5))
         uv[:] = rt.binary("-", uv, center, 2, "float")
         uv = rt.assign_swizzle(uv, "x", rt.binary("*", rt.swizzle(uv, "x"), aspect, 1, "float"))
-        ((_vector_write_0_0 := rt.swizzle(rt.matrix_mult(rotate2D__float(rt.binary("/", rt.binary("*", rt.unary("-", angle), g.TAU, 1, "float"), rt.f(360.0), 1, "float")), uv, 2), "x")), (_vector_write_0_1 := rt.swizzle(rt.matrix_mult(rotate2D__float(rt.binary("/", rt.binary("*", rt.unary("-", angle), g.TAU, 1, "float"), rt.f(360.0), 1, "float")), uv, 2), "y")), uv.__setitem__(0, _vector_write_0_0), uv.__setitem__(1, _vector_write_0_1), uv)[-1]
+        rt.metal_rotate_mat2vec2(rotate2D__float(rt.construct(1, rt.binary("*", rt.unary("-", angle), rt.construct(1, rt.binary("*", g.TAU, rt.construct(1, rt.f(0.002777777777777778)), 1, "float")), 1, "float"))), uv)
         uv = rt.assign_swizzle(uv, "x", rt.binary("/", rt.swizzle(uv, "x"), aspect, 1, "float"))
         uv[:] = rt.binary("+", uv, center, 2, "float")
         if rt.binary("==", _u_wrap, rt.i(0)):

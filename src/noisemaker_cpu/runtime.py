@@ -649,6 +649,23 @@ class Runtime:
             :width
         ]
 
+    # ---- Apple M4 Metal quarter-turn trig lowering (filter/rotate's rotate2D;
+    # see metal_quarter_turn) ----
+    def metal_sin(self, x, width=None):
+        from .metal_quarter_turn import metal_quarter_turn_sin
+
+        return metal_quarter_turn_sin(x)
+
+    def metal_cos(self, x, width=None):
+        from .metal_quarter_turn import metal_quarter_turn_cos
+
+        return metal_quarter_turn_cos(x)
+
+    def metal_rotate_mat2vec2(self, matrix, uv):
+        from .metal_quarter_turn import metal_rotate_mat2vec2
+
+        return metal_rotate_mat2vec2(matrix, uv)
+
     def binary(self, op, a, b, width=None, base="float"):
         if op in ("==", "!=", "<", ">", "<=", ">=", "&&", "||"):
             return self._logical(op, a, b)

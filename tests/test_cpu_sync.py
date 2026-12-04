@@ -1,4 +1,5 @@
 import json
+import math
 import struct
 from pathlib import Path
 
@@ -128,6 +129,67 @@ def test_murmur_finalizer_routes_by_body_for_arbitrary_names():
         parse(normalized["source"]), normalized["outputs"], normalized["varyings"], effect_id="filter/spookyTicker"
     )
     assert "rt.hash_uint(" not in generated
+
+
+def test_metal_quarter_turn_trig_matches_retained_m4_bits():
+    from noisemaker_cpu.metal_quarter_turn import (
+        metal_quarter_turn_cos,
+        metal_quarter_turn_sin,
+        metal_rotate_mat2vec2,
+    )
+
+    k = float(np.float32(np.float32(np.pi * 2) * np.float32(1 / 360)))
+    # Deg, rad bits, sin bits, cos bits — Apple M4 Metal quarter-turn lowering,
+    # pinned by the sibling's metal-parity-regressions suite.
+    expected_bits = [
+        [30, 0xBF060A93, 0xBF000001, 0x3F5DB3D7],
+        [45, 0xBF490FDC, 0xBF3504F4, 0x3F3504F3],
+        [-45, 0x3F490FDC, 0x3F3504F4, 0x3F3504F3],
+        [60, 0xBF860A93, 0xBF5DB3D8, 0x3EFFFFFC],
+        [90, 0xBFC90FDC, 0xBF800000, 0xB42EEF4C],
+        [135, 0xC016CBE5, 0xBF3504F0, 0xBF3504F5],
+        [-135, 0x4016CBE5, 0x3F3504F0, 0xBF3504F5],
+        [150, 0xC0278D37, 0xBEFFFFFC, 0xBF5DB3D8],
+    ]
+    for deg, rad_bits, sin_bits, cos_bits in expected_bits:
+        rad = float(np.float32(-float(deg) * k))
+        assert _from_bits(rad_bits) == rad, deg
+        assert np.float32(metal_quarter_turn_sin(rad)).tobytes() == np.float32(_from_bits(sin_bits)).tobytes(), deg
+        assert np.float32(metal_quarter_turn_cos(rad)).tobytes() == np.float32(_from_bits(cos_bits)).tobytes(), deg
+    for deg in [0, 15, 30, 45, 60, 90, 135, 180, 225, 270, 315, 360, -45, -90, -135, -180, -360]:
+        rad = float(np.float32(-float(deg) * k))
+        assert abs(metal_quarter_turn_sin(rad) - math.sin(rad)) < 1e-6, deg
+        assert abs(metal_quarter_turn_cos(rad) - math.cos(rad)) < 1e-6, deg
+    assert metal_quarter_turn_sin(0.0) == 0.0 and math.copysign(1, metal_quarter_turn_sin(0.0)) == 1
+    assert metal_quarter_turn_sin(-0.0) == 0.0 and math.copysign(1, metal_quarter_turn_sin(-0.0)) == -1
+    assert metal_quarter_turn_cos(0.0) == 1.0 and metal_quarter_turn_cos(-0.0) == 1.0
+    assert math.isnan(metal_quarter_turn_sin(math.nan))
+    assert math.isnan(metal_quarter_turn_cos(math.inf))
+    assert math.isnan(metal_quarter_turn_cos(-math.inf))
+    uv = np.array([1.5, -0.75], dtype=np.float32)
+    matrix = np.array([0.5, -0.25, 0.75, 2.0], dtype=np.float32)
+    metal_rotate_mat2vec2(matrix, uv)
+    # Metal FMA schedule: uv[0] = fma(m0, vx, f32(m2 * vy)),
+    # uv[1] = fma(m3, vy, f32(m1 * vx)) — the product rounds before the add.
+    vx, vy = 1.5, -0.75
+    wanted = [
+        np.float32(np.float32(matrix[0]) * np.float32(vx) + np.float32(np.float32(matrix[2]) * np.float32(vy))),
+        np.float32(np.float32(matrix[3]) * np.float32(vy) + np.float32(np.float32(matrix[1]) * np.float32(vx))),
+    ]
+    assert np.array_equal(uv, np.array(wanted, dtype=np.float32))
+
+
+def test_rotate_kernel_lowers_trig_and_matrix_multiply_to_the_metal_paths():
+    rot = (Path("src/noisemaker_cpu/bundle") / "kernels" / "python" / "filter__rotate__rot.py").read_text()
+    assert 'rt.metal_cos(angle, width=1)' in rot
+    assert 'rt.metal_sin(angle, width=1)' in rot
+    assert 'rt.metal_rotate_mat2vec2(' in rot
+    assert 'rt.matrix_mult(' not in rot
+    assert 'rt.f(0.002777777777777778)' in rot  # f32(1/360) folded constant factor
+    for name in ("filter__chrome__chBlurH", "filter__chrome__chBlurV"):
+        source = (Path("src/noisemaker_cpu/bundle") / "kernels" / "python" / f"{name}.py").read_text()
+        assert 'rt.construct(1, rt.f(0.01))' in source  # f32(1/100) reciprocal multiply
+        assert 'rt.binary("/", _u_smoothness, rt.f(100.0)' not in source
 
 
 def test_compound_float_division_uses_runtime_reciprocal():

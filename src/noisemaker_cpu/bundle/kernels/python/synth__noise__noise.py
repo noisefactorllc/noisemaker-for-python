@@ -43,7 +43,7 @@ def run_pixel(ctx, out):
     def map__float_float_float_float_float(value, inMin, inMax, outMin, outMax):
         return rt.binary("+", outMin, rt.binary("/", rt.binary("*", rt.binary("-", outMax, outMin, 1, "float"), rt.binary("-", value, inMin, 1, "float"), 1, "float"), rt.binary("-", inMax, inMin, 1, "float"), 1, "float"), 1, "float")
     def periodicFunction__float(p):
-        return map__float_float_float_float_float(rt.component_wise("cos", rt.binary("*", p, rt.f(6.28318530718), 1, "float"), width=1), rt.unary("-", rt.f(1.0)), rt.f(1.0), rt.f(0.0), rt.f(1.0))
+        return map__float_float_float_float_float(rt.component_wise("cos", rt.construct(1, rt.binary("*", p, rt.f(6.28318530718), 1, "float")), width=1), rt.unary("-", rt.f(1.0)), rt.f(1.0), rt.f(0.0), rt.f(1.0))
     def positiveModulo__int_int(value, modulus):
         if rt.binary("==", modulus, rt.i(0)):
             return rt.i(0)
@@ -217,14 +217,13 @@ def run_pixel(ctx, out):
     def permute__vec3(x):
         x = rt.copy(x, "float")
         return mod289__vec3(rt.construct(3, rt.binary("*", rt.binary("+", rt.binary("*", x, rt.f(34.0), 3, 'float'), rt.f(1.0), 3, 'float'), x, 3, 'float')))
-    def simplexValue__vec2_vec2_float_float(st, freq, s, blend):
+    def simplexValueWithUvX__vec2_vec2_float_float(st, freq, uvX, blend):
         st = rt.copy(st, "float")
         freq = rt.copy(freq, "float")
         C = rt.construct(4, rt.f(0.211324865405187), rt.f(0.366025403784439), rt.unary("-", rt.f(0.577350269189626)), rt.f(0.024390243902439))
-        uv = rt.construct(2, rt.binary("*", st, freq, 2, 'float'))
-        uv = rt.assign_swizzle(uv, "x", rt.binary("+", rt.swizzle(uv, "x"), s, 1, "float"))
+        uv = rt.construct(2, uvX, rt.construct(1, rt.binary("*", rt.swizzle(st, "y"), rt.swizzle(freq, "y"), 1, "float")))
         i = rt.component_wise("floor", rt.binary("+", uv, rt.dot(uv, rt.swizzle(C, "yy")), 2, 'float'), width=2)
-        x0 = rt.construct(2, rt.binary("+", rt.binary("-", uv, i, 2, 'float'), rt.dot(i, rt.swizzle(C, "xx")), 2, 'float'))
+        x0 = rt.construct(2, rt.binary("+", rt.construct_raw(2, rt.construct(1, rt.binary("-", rt.swizzle(uv, "x"), rt.swizzle(i, "x"), 1, "float")), rt.construct(1, rt.binary("-", rt.swizzle(uv, "y"), rt.swizzle(i, "y"), 1, "float"))), rt.dot(i, rt.swizzle(C, "xx")), 2, 'float'))
         i1 = rt.construct(2, (rt.construct(2, rt.f(1.0), rt.f(0.0)) if rt.binary(">", rt.swizzle(x0, "x"), rt.swizzle(x0, "y")) else rt.construct(2, rt.f(0.0), rt.f(1.0))))
         x12 = rt.construct(4, rt.binary("+", rt.swizzle(x0, "xyxy"), rt.swizzle(C, "xxzz"), 4, 'float'))
         x12 = rt.assign_swizzle(x12, "xy", rt.binary("-", rt.swizzle(x12, "xy"), i1, 2, "float"))
@@ -243,6 +242,10 @@ def run_pixel(ctx, out):
         _g = rt.assign_swizzle(_g, "yz", rt.binary("+", rt.binary("*", rt.swizzle(a0, "yz"), rt.swizzle(x12, "xz"), 2, 'float'), rt.binary("*", rt.swizzle(h, "yz"), rt.swizzle(x12, "yw"), 2, 'float'), 2, 'float'))
         v = rt.binary("*", rt.f(130.0), rt.dot(m, _g), 1, "float")
         return periodicFunction__float(rt.binary("-", map__float_float_float_float_float(v, rt.unary("-", rt.f(1.0)), rt.f(1.0), rt.f(0.0), rt.f(1.0)), blend, 1, "float"))
+    def simplexValue__vec2_vec2_float_float(st, freq, s, blend):
+        st = rt.copy(st, "float")
+        freq = rt.copy(freq, "float")
+        return simplexValueWithUvX__vec2_vec2_float_float(st, freq, rt.construct(1, rt.binary("+", rt.construct(1, rt.binary("*", rt.swizzle(st, "x"), rt.swizzle(freq, "x"), 1, "float")), s, 1, "float")), blend)
     def sineNoise__vec2_vec2_float_float(st, freq, s, blend):
         st = rt.copy(st, "float")
         freq = rt.copy(freq, "float")
@@ -377,6 +380,13 @@ def run_pixel(ctx, out):
         st = rt.copy(st, "float")
         freq = rt.copy(freq, "float")
         color = rt.construct(3, rt.f(0.0))
+        baseX = rt.f(0.0)
+        if rt.binary("==", _u_NOISE_TYPE, rt.i(10)):
+            baseX = rt.construct(1, rt.binary("+", rt.construct(1, rt.binary("*", rt.swizzle(st, "x"), rt.swizzle(freq, "x"), 1, "float")), s, 1, "float"))
+            color = rt.assign_swizzle(color, "r", simplexValueWithUvX__vec2_vec2_float_float(st, freq, baseX, blend))
+            color = rt.assign_swizzle(color, "g", simplexValueWithUvX__vec2_vec2_float_float(st, freq, rt.construct(1, rt.binary("+", baseX, rt.f(10.0), 1, "float")), blend))
+            color = rt.assign_swizzle(color, "b", simplexValueWithUvX__vec2_vec2_float_float(st, freq, rt.construct(1, rt.binary("+", baseX, rt.f(20.0), 1, "float")), blend))
+            return color
         color = rt.assign_swizzle(color, "r", value__vec2_vec2_float_float(st, freq, s, blend))
         color = rt.assign_swizzle(color, "g", value__vec2_vec2_float_float(st, freq, rt.binary("+", s, rt.f(10.0), 1, "float"), blend))
         color = rt.assign_swizzle(color, "b", value__vec2_vec2_float_float(st, freq, rt.binary("+", s, rt.f(20.0), 1, "float"), blend))

@@ -781,6 +781,80 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
             if source.count(old) != 1:
                 raise ValueError("heightmap3d terrain aspect source changed")
             source = source.replace(old, new)
+    if effect_id == "filter/chrome" and "vec2 dirPx = " in source:
+        # Mirror the sibling's GAP-050 chrome lowering: Metal lowers
+        # `smoothness / 100.0` to float32 reciprocal multiplication so
+        # smoothness=40 lands just below 7.0 (six taps).
+        ratio = "mix(1.0, 16.0, smoothness / 100.0)"
+        if source.count(ratio) != 1:
+            raise ValueError("filter/chrome blur radius source changed")
+        source = source.replace(ratio, "mix(1.0, 16.0, float(float(smoothness) * float(1.0 / 100.0)))")
+    if effect_id == "filter/rotate":
+        # Metal lowers `-angle * TAU / 360.0` by folding the constant factor
+        # `TAU * float(1.0 / 360.0)` before multiplying `-angle`.
+        rad_expr = "rotate2D(-angle * TAU / 360.0)"
+        if source.count(rad_expr) != 1:
+            raise ValueError("filter/rotate angle expression changed")
+        source = source.replace(rad_expr, "rotate2D(float(-angle * float(TAU * float(1.0 / 360.0))))")
+    if effect_id == "synth/noise":
+        # Match Apple Metal float32 lowering in simplex noise: round `uv - i`
+        # and `p * TAU` to float32, and hoist the octave base x coordinate
+        # `float(float(st.x * freq.x) + s)` across the inlined RGB simplex
+        # calls while keeping a single simplex body (sibling GAP-050).
+        periodic = "return map(cos(p * TAU), -1.0, 1.0, 0.0, 1.0);"
+        octave = (
+            "vec3 generate_octave(vec2 st, vec2 freq, float s, float blend, float layer) {\n"
+            "    vec3 color = vec3(0.0);\n"
+            "    color.r = value(st, freq, s, blend);\n"
+            "    color.g = value(st, freq, s + 10.0, blend);\n"
+            "    color.b = value(st, freq, s + 20.0, blend);\n"
+            "    return color;\n"
+            "}"
+        )
+        simplex_match = re.search(
+            r"float simplexValue\(vec2 st, vec2 freq, float s, float blend\) \{[\s\S]*?\n\}", source
+        )
+        simplex_uv = "    vec2 uv = st * freq;\n    uv.x += s;"
+        simplex_x0 = "vec2 x0 = uv - i + dot(i, C.xx);"
+        if (
+            not simplex_match
+            or simplex_x0 not in simplex_match.group(0)
+            or simplex_uv not in simplex_match.group(0)
+            or source.count(periodic) != 1
+            or source.count(octave) != 1
+        ):
+            raise ValueError("synth/noise simplex/octave source changed")
+        simplex_body = simplex_match.group(0)
+        simplex_with_uv_x = simplex_body.replace(
+            "float simplexValue(vec2 st, vec2 freq, float s, float blend) {",
+            "float simplexValueWithUvX(vec2 st, vec2 freq, float uvX, float blend) {",
+        ).replace(simplex_uv, "    vec2 uv = vec2(uvX, float(st.y * freq.y));").replace(
+            simplex_x0, "vec2 x0 = vec2(float(uv.x - i.x), float(uv.y - i.y)) + dot(i, C.xx);"
+        )
+        simplex_wrapper = (
+            "float simplexValue(vec2 st, vec2 freq, float s, float blend) {\n"
+            "    return simplexValueWithUvX(st, freq, float(float(st.x * freq.x) + s), blend);\n"
+            "}"
+        )
+        source = source.replace(simplex_body, f"{simplex_with_uv_x}\n{simplex_wrapper}")
+        source = source.replace(periodic, "return map(cos(float(p * TAU)), -1.0, 1.0, 0.0, 1.0);")
+        source = source.replace(
+            octave,
+            "vec3 generate_octave(vec2 st, vec2 freq, float s, float blend, float layer) {\n"
+            "    vec3 color = vec3(0.0);\n"
+            "    if (NOISE_TYPE == 10) {\n"
+            "        float baseX = float(float(st.x * freq.x) + s);\n"
+            "        color.r = simplexValueWithUvX(st, freq, baseX, blend);\n"
+            "        color.g = simplexValueWithUvX(st, freq, float(baseX + 10.0), blend);\n"
+            "        color.b = simplexValueWithUvX(st, freq, float(baseX + 20.0), blend);\n"
+            "        return color;\n"
+            "    }\n"
+            "    color.r = value(st, freq, s, blend);\n"
+            "    color.g = value(st, freq, s + 10.0, blend);\n"
+            "    color.b = value(st, freq, s + 20.0, blend);\n"
+            "    return color;\n"
+            "}",
+        )
     # The sibling's adaptCanonicalSource also temps matrix self-assignments
     # (`v = matN(...) * v;`) before the transpiler sees them, so the multiply
     # reads the pre-assignment vector.
@@ -804,6 +878,31 @@ _MATRIX_SELF_ASSIGNMENT = re.compile(
     r"^(\s*)([A-Za-z_]\w*)\s*=\s*(mat([234])\s*\([^;\n]*\)\s*\*\s*\2)\s*;$",
     re.M,
 )
+
+
+def _post_codegen_lowering(effect_id: str, program: str, source: str) -> str:
+    """Post-codegen lowering mirrored from the sibling's `factorySource`:
+    filter/rotate's rotate2D evaluates its trig through the quarter-turn
+    Metal lowering and multiplies the mat2 through the FMA-scheduled
+    metalRotateMat2Vec2 (in-place, both uv components read before writing)."""
+    if (effect_id, program) != ("filter/rotate", "rot"):
+        return source
+    cos_call = 'rt.component_wise("cos", angle, width=1)'
+    sin_call = 'rt.component_wise("sin", angle, width=1)'
+    if source.count(cos_call) != 1 or source.count(sin_call) != 1:
+        raise ValueError("filter/rotate rotate2D trig call changed")
+    source = source.replace(cos_call, "rt.metal_cos(angle, width=1)").replace(
+        sin_call, "rt.metal_sin(angle, width=1)"
+    )
+    pattern = re.compile(
+        r"\(\(_vector_write_(\d+)_(\d+) := rt\.swizzle\(rt\.matrix_mult\((.*?), uv, 2\), \"x\"\)\), "
+        r"\(_vector_write_(\d+)_(\d+) := rt\.swizzle\(rt\.matrix_mult\((.*?), uv, 2\), \"y\"\)\), "
+        r"uv\.__setitem__\(0, _vector_write_\1_\2\), uv\.__setitem__\(1, _vector_write_\4_\5\), uv\)\[-1\]"
+    )
+    match = pattern.search(source)
+    if not match or match.group(3) != match.group(6):
+        raise ValueError("filter/rotate rotate2D lowering target changed")
+    return source.replace(match.group(0), f"rt.metal_rotate_mat2vec2({match.group(3)}, uv)")
 
 
 def preserve_matrix_self_assignments(source: str) -> str:
@@ -1046,6 +1145,7 @@ def build(ids, out_dir=BUNDLE, update_lock=False):
                         effect_id=eid,
                         constant_divisors=defines,
                     )
+                    py = _post_codegen_lowering(eid, p["program"], py)
                 except Exception as e:
                     failures.append(f"{key}: {type(e).__name__}: {str(e)[:80]}")
                     continue
