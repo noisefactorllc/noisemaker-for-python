@@ -2,8 +2,8 @@
 committed oracle fixtures.
 
 tests/data/feedback-oracle/ holds fixtures rendered by the pinned CPU oracle
-(noisemaker-for-cpu checkout at HEAD c02a756f7b80b7f236327f138fb0fb1ad31ce8f1,
-pinned upstream cebe8f7fdfb8163141fa4f7d0d1676c71f3c47b3): for every recorded
+(noisemaker-for-cpu checkout at HEAD 973827bfcabe4acd0aa7526edeb371a720a3181e,
+pinned upstream 4478591dde9b44953235f66ec5c72c70ff071923): for every recorded
 case the oracle CLI's PNG artifact
 (provenance), its decoded RGBA8 bytes, and the raw output-surface float32 bytes
 (rgba16f leg, which catches sub-8-bit divergences), plus manifest.json binding
@@ -32,7 +32,7 @@ from noisemaker_cpu.renderer import render_dsl
 
 FIXTURES = Path(__file__).parent / "data" / "feedback-oracle"
 MANIFEST = FIXTURES / "manifest.json"
-ORACLE_HEAD = "c02a756f7b80b7f236327f138fb0fb1ad31ce8f1"
+ORACLE_HEAD = "973827bfcabe4acd0aa7526edeb371a720a3181e"
 
 
 def _sha256(data: bytes) -> str:
@@ -58,7 +58,7 @@ def _py_render(case: dict):
 def test_manifest_binds_the_pinned_oracle_revision_and_is_internally_consistent():
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     assert manifest["oracle"]["cpuHead"] == ORACLE_HEAD
-    assert manifest["oracle"]["pinnedUpstreamRevision"] == "cebe8f7fdfb8163141fa4f7d0d1676c71f3c47b3"
+    assert manifest["oracle"]["pinnedUpstreamRevision"] == "4478591dde9b44953235f66ec5c72c70ff071923"
     cases = manifest["cases"]
     assert len(cases) == 46
     assert sum(key.startswith("solid-") for key in cases) == 32
