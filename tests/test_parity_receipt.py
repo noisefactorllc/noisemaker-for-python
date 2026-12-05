@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-RECEIPT = Path(__file__).parent / "data" / "parity-receipt-7d566439.json"
+RECEIPT = Path(__file__).parent / "data" / "parity-receipt-0c96a71a.json"
 
 spec = importlib.util.spec_from_file_location("parity_harness", Path(__file__).parents[1] / "scripts" / "parity.py")
 parity_harness = importlib.util.module_from_spec(spec)
@@ -44,11 +44,11 @@ def _python_render(effect_id, effects):
 
 def test_receipt_binds_the_pinned_cpu_revision():
     doc = json.loads(RECEIPT.read_text(encoding="utf-8"))
-    assert doc["cpu"]["revision"] == "7d5664393782ccfe51037ad90bf8a34230db9678"
-    assert doc["cpu"]["snapshotRevision"] == "7d5664393782ccfe51037ad90bf8a34230db9678"
-    assert doc["cpu"]["sourceDigest"] == "e036b8215c0d34aff3fdc8d0181354c7252509af3a21db29ee23f84594133711"
-    assert doc["cpu"]["cpuHead"] == "34699875b1dc8a543cbf62367f1c568c4d907422"
-    assert doc["cpu"]["cpuTree"] == "6fc134a5bd9348b68ca2c6ca86883c9f818995fb"
+    assert doc["cpu"]["revision"] == "0c96a71abdf2808309865741390d8dec71b87ba4"
+    assert doc["cpu"]["snapshotRevision"] == "0c96a71abdf2808309865741390d8dec71b87ba4"
+    assert doc["cpu"]["sourceDigest"] == "498eed221eadeeeb8712af2027f90f0c793062d1caa7bd9c8b77eb26572b2a8f"
+    assert doc["cpu"]["cpuHead"] == "26743342a92e08ae31bddd84da4a61f5036ebd11"
+    assert doc["cpu"]["cpuTree"] == "d56985d826fa79c2ce42d154a37915f8110857ad"
     assert doc["settings"] == {"size": 8, "seed": 1, "time": 0.25, "tolerance": 0}
     assert doc["counts"]["diffs"] == 0
     assert doc["counts"]["runtimeErrors"] == 0
