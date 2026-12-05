@@ -338,6 +338,21 @@ def _coerce(spec: dict, value, name: str | None = None, *, vector_dtype=F32, exp
         if isinstance(value, str):
             return value.strip().lower() in ("1", "true", "yes", "on")
         return bool(value)
+    if t == "string":
+        label = f'Parameter "{name}"' if name is not None else "String parameter"
+        if not isinstance(value, str):
+            raise TypeError(f"{label} must be a string")
+        choices = spec.get("choices")
+        if isinstance(choices, dict) and choices:
+            key = value.rsplit(".", 1)[-1] if "." in value else value
+            if key in choices and isinstance(choices[key], str):
+                return choices[key]
+            valid_values = [item for item in choices.values() if isinstance(item, str)]
+            if value in valid_values:
+                return value
+            valid_keys = [k for k, item in choices.items() if isinstance(item, str)]
+            raise TypeError(f"{label} must be one of {', '.join(valid_keys)}")
+        return value
     return value
 
 
