@@ -1,6 +1,6 @@
 """The DSL passes non-finite numeric arguments through bool/member/palette
-validation — port of noisemaker-for-cpu test/dsl-nonfinite-params.test.js
-(GAP-097).
+validation and rejects them for float — port of noisemaker-for-cpu
+test/dsl-nonfinite-params.test.js (GAP-097).
 
 Upstream numbers are IEEE doubles, so `x / 0` evaluates to +/-Infinity and
 `0 / 0` to NaN rather than raising. The upstream range's pinned-reference-
@@ -8,6 +8,8 @@ compiler leg needs a JS runtime and stays in noisemaker-for-cpu's own suite.
 """
 
 import math
+
+import pytest
 
 from noisemaker_cpu.dsl.compiler import compile_dsl
 from noisemaker_cpu.renderer import _meta, render_dsl
@@ -179,3 +181,20 @@ def test_runtime_rendering_handles_non_finite_and_null_member_and_palette_values
         assert surface.width == 8, source3d
         data = surface.data.ravel().tolist()
         assert all(value == value and -math.inf < value < math.inf for value in data), source3d
+
+
+def test_float_parameters_reject_non_finite_arguments():
+    """The oracle's normalizeValue float case has no non-finite allowance (its
+    allowNonFiniteNumber option covers only bool/member/palette), so a direct
+    argument and a `let`-bound one — which JSON-clones to None — both reject.
+    """
+    for value in NON_FINITE:
+        sources = [
+            f"search synth\nnoise(scaleX: {value}).write(o0)\nrender(o0)",
+            f"search synth\nlet x = {value}\nnoise(scaleX: x).write(o0)\nrender(o0)",
+        ]
+        for source in sources:
+            with pytest.raises(TypeError, match='Parameter "scaleX" must be a finite number'):
+                render_dsl(source, width=4, height=4)
+    finite = render_dsl("search synth\nnoise(scaleX: 4, scaleY: 4).write(o0)\nrender(o0)", width=4, height=4)
+    assert finite.width == 4

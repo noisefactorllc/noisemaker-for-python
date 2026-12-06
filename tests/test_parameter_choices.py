@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from noisemaker_cpu.renderer import _coerce, _meta, render_dsl, render_effect
+from noisemaker_cpu.renderer import ParameterRangeError, _coerce, _meta, render_dsl, render_effect
 
 
 @pytest.mark.parametrize("value", ["not_a_noise_type", "noise.not_a_noise_type"])
@@ -109,6 +109,29 @@ def test_direct_api_rejects_null_and_non_finite_int_arguments(value):
     spec = {"type": "int", "choices": {"first": 0, "second": 2}}
     with pytest.raises(TypeError, match='Parameter "mode" must be an integer'):
         _coerce(spec, value, "mode", explicit_null=True)
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+def test_float_parameters_reject_non_finite_values(value):
+    spec = {"type": "float", "min": 0, "max": 10}
+    with pytest.raises(TypeError, match='Parameter "level" must be a finite number'):
+        _coerce(spec, value, "level")
+    with pytest.raises(TypeError, match='Parameter "brightness" must be a finite number'):
+        render_effect("filter/adjust", {"brightness": value}, width=2, height=2)
+    assert render_effect("filter/adjust", {"brightness": 2}, width=2, height=2).width == 2
+
+
+def test_float_parameters_keep_finite_coercion_and_range_validation():
+    spec = {"type": "float", "min": 0, "max": 10}
+    assert _coerce(spec, 2, "level") == 2
+    assert _coerce({"type": "float", "default": 1.5}, None, "level") == 1.5
+    with pytest.raises(ParameterRangeError, match='Parameter "level" must be at most 10'):
+        _coerce(spec, 12, "level")
+
+
+def test_int_parameters_keep_rejecting_non_finite_number_arguments():
+    with pytest.raises(TypeError, match='Parameter "speed" must be an integer'):
+        render_effect("synth/noise", {"speed": float("inf")})
 
 
 @pytest.mark.parametrize("choices", [None, {}])

@@ -286,6 +286,22 @@ def _coerce(spec: dict, value, name: str | None = None, *, vector_dtype=F32, exp
         if isinstance(value, str):
             choices = spec.get("choices") or {}
             value = choices.get(value, choices.get(value.split(".")[-1], value))
+        # The JS oracle's normalizeValue rejects a float value that is not a
+        # finite number before it range-checks it, so +Infinity reports the
+        # finiteness message rather than the declared maximum. A `let`-bound
+        # non-finite DSL argument JSON-clones to None and takes the same
+        # message. `name=None` skips the check on the same unvalidated paths as
+        # _check_param_range: implicit seed threading and per-render resolved
+        # osc() automation numbers.
+        if name is not None and (
+            value is None
+            or (
+                isinstance(value, (int, float, np.integer, np.floating))
+                and not isinstance(value, bool)
+                and not math.isfinite(value)
+            )
+        ):
+            raise TypeError(f'Parameter "{name}" must be a finite number')
         number = float(value)
         _check_param_range(spec, name, number)
         # Keep the full double like the JS oracle: canonical kernels bind
