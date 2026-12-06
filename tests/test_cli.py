@@ -174,6 +174,26 @@ def test_error_paths():
     assert run("generate", "synth/curl", "--width", "0").exit_code != 0  # POSITIVE IntRange
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1e999"])
+def test_cli_param_strings_reject_non_finite_floats(value):
+    # --param values stay strings through _parse_params, so the numeric-string
+    # conversion path must reject a non-finite result, not render it.
+    with CliRunner().isolated_filesystem():
+        result = run(
+            "generate", "synth/noise", "--param", f"scaleX={value}",
+            "--width", "4", "--height", "4", "--seed", "1", "--filename", "x.png",
+        )
+        assert result.exit_code != 0
+        assert 'Parameter "scaleX" must be a finite number' in str(result.exception)
+        assert not os.path.exists("x.png")
+        finite = run(
+            "generate", "synth/noise", "--param", "scaleX=50",
+            "--width", "4", "--height", "4", "--seed", "1", "--filename", "f.png",
+        )
+        assert finite.exit_code == 0, finite.output
+        assert os.path.exists("f.png")
+
+
 def test_run_reads_dsl_from_stdin():
     program = "search synth\nsolid(color: #336699).write(o0)\nrender(o0)\n"
     with CliRunner().isolated_filesystem():

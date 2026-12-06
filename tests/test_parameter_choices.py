@@ -121,9 +121,19 @@ def test_float_parameters_reject_non_finite_values(value):
     assert render_effect("filter/adjust", {"brightness": 2}, width=2, height=2).width == 2
 
 
+@pytest.mark.parametrize("value", ["inf", "-inf", "nan", "1e999"])
+def test_float_parameters_reject_non_finite_numeric_strings(value):
+    spec = {"type": "float", "min": 1, "max": 100}
+    with pytest.raises(TypeError, match='Parameter "scaleX" must be a finite number'):
+        _coerce(spec, value, "scaleX")
+    with pytest.raises(TypeError, match='Parameter "brightness" must be a finite number'):
+        render_effect("filter/adjust", {"brightness": value}, width=2, height=2)
+
+
 def test_float_parameters_keep_finite_coercion_and_range_validation():
     spec = {"type": "float", "min": 0, "max": 10}
     assert _coerce(spec, 2, "level") == 2
+    assert _coerce(spec, "2.5", "level") == 2.5
     assert _coerce({"type": "float", "default": 1.5}, None, "level") == 1.5
     with pytest.raises(ParameterRangeError, match='Parameter "level" must be at most 10'):
         _coerce(spec, 12, "level")
