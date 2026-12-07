@@ -302,9 +302,6 @@ def test_indexed_vector_conditional_assignment_writes_the_slot_from_both_branche
 
     surface = run_pass(kernel, Ctx(Runtime()), 1, 1)
 
-    # The true branch stores too: the oracle parenthesizes the ternary before
-    # the `.reduce` accumulator write, so an empty history slot falls back to
-    # the live frame (temporalAberration's ramp-in) instead of staying zero.
     assert np.array_equal(surface.data, np.array([1.0, 0.5, 0.25, 1.0], dtype=np.float32))
 
 

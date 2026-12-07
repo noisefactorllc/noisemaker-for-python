@@ -90,14 +90,6 @@ def _ternary_surface(body, c):
     ],
 )
 def test_ternary_vector_assignment_writes_target_from_both_branches(body, expected_true, expected_false):
-    # glsl-transpiler lowers a whole-vector assignment with a ternary right-hand
-    # side as `cond ? a : b.reduce((res,el,i)=>(res[i] = el, res), target)`;
-    # unparenthesized, member-access precedence binds `.reduce` to the false
-    # branch only, so the true branch evaluates without writing `target`. The
-    # oracle parenthesizes the ternary (`scripts/upstream/compile-glsl.js`
-    # transforms.assign) so both branches copy into `target`; every branch of
-    # these shapes must store through, including the indexed slot
-    # (temporalAberration's history slots).
     assert _ternary_surface(body, 1.0).tolist() == [np.float32(v) for v in expected_true]
     assert _ternary_surface(body, 0.0).tolist() == [np.float32(v) for v in expected_false]
 
