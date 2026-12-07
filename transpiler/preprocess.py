@@ -16,10 +16,15 @@ codegen handles unsigned types natively via the bit-exact uintmath runtime.
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 
 _IDENT = re.compile(r"\b[A-Za-z_]\w*\b")
 _DEFINE = re.compile(r"define\s+(\w+)(?:\(|\s|$)")
+_SHARED_SHADERS_ROOT = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "src", "noisemaker_cpu", "shaders")
+)
 
 
 def _strip_comments(source: str) -> str:
@@ -33,125 +38,154 @@ def _strip_comments(source: str) -> str:
     return source
 
 
-_BUILTIN_HASH_GLSL = """// Bit-exact 32-bit unsigned integer hash, random, and lattice helpers (GLSL ES 3.00).
-// Shared module shared/hash.glsl. Contains no version directive.
-
-uint nm_hash_u32(uint u) {
-    uint state = u * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
-uint nm_hash_uvec2(uvec2 v) {
-    return nm_hash_u32(v.x ^ nm_hash_u32(v.y));
-}
-
-uint nm_hash_uvec3(uvec3 v) {
-    return nm_hash_u32(v.x ^ nm_hash_u32(v.y ^ nm_hash_u32(v.z)));
-}
-
-uint nm_hash_uvec4(uvec4 v) {
-    return nm_hash_u32(v.x ^ nm_hash_u32(v.y ^ nm_hash_u32(v.z ^ nm_hash_u32(v.w))));
-}
-
-uvec3 nm_pcg3d(uvec3 v) {
-    v = v * 1664525u + 1013904223u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v ^= v >> 16u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    return v;
-}
-
-float nm_hash_to_unorm(uint h) {
-    return float(h >> 8u) * (1.0 / 16777216.0);
-}
-
-uint nm_seed_u32(int seed) {
-    return uint(seed);
-}
-
-uint nm_rand_u32(uint seed, uint index) {
-    return nm_hash_uvec2(uvec2(seed, index));
-}
-
-float nm_rand_f32(uint seed, uint index) {
-    return nm_hash_to_unorm(nm_rand_u32(seed, index));
-}
-
-int nm_lattice_i32(float x) {
-    return int(floor(x));
-}
-
-ivec2 nm_lattice_ivec2(vec2 p) {
-    return ivec2(floor(p));
-}
-
-ivec3 nm_lattice_ivec3(vec3 p) {
-    return ivec3(floor(p));
-}
-
-uint nm_cell_hash2(ivec2 cell, uint seed) {
-    return nm_hash_uvec3(uvec3(uint(cell.x), uint(cell.y), seed));
-}
-
-uint nm_cell_hash3(ivec3 cell, uint seed) {
-    return nm_hash_uvec4(uvec4(uint(cell.x), uint(cell.y), uint(cell.z), seed));
-}
-"""
-
-BUILTIN_INCLUDES = {"shared/hash.glsl": _BUILTIN_HASH_GLSL}
-_INCLUDE_DIRECTIVE = re.compile(r'^#\s*include\b')
-_VALID_INCLUDE = re.compile(r'^#\s*include\s+"(shared/[A-Za-z0-9_.-]+)"\s*$')
+_INCLUDE_DIRECTIVE = re.compile(r"^[ \t]*#\s*include(?:\Z|[\s<\"])")
+_VALID_INCLUDE = re.compile(r'^[ \t]*#\s*include[ \t]+"([^"]+)"[ \t]*\Z')
 
 
-def _expand_includes(
+def _normalize_include_path(raw_path: str) -> str:
+    if not raw_path or raw_path.startswith("/") or "\\" in raw_path:
+        raise ValueError(f"Invalid #include path: {raw_path!r}")
+    parts = raw_path.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        raise ValueError(f"Invalid #include path: {raw_path!r}")
+    if parts[0] != "shared" or len(parts) < 2 or not raw_path.endswith(".glsl"):
+        raise ValueError(f"Invalid #include directive target: {raw_path!r}")
+    return "/".join(parts)
+
+
+def _read_shared_file(inc_name: str, roots=None) -> str | None:
+    candidates = []
+    if roots:
+        for root in roots:
+            if not root:
+                continue
+            candidates.append(os.path.join(root, "shaders", *inc_name.split("/")))
+            candidates.append(os.path.join(root, *inc_name.split("/")))
+    candidates.append(os.path.join(_SHARED_SHADERS_ROOT, *inc_name.split("/")))
+    for path in candidates:
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+    return None
+
+
+def _assert_no_version_in_header(source: str, inc_name: str) -> None:
+    in_block = False
+    for line in source.split("\n"):
+        active = []
+        i = 0
+        n = len(line)
+        while i < n:
+            two = line[i : i + 2]
+            if in_block:
+                if two == "*/":
+                    in_block = False
+                    i += 2
+                else:
+                    i += 1
+            elif two == "//":
+                break
+            elif two == "/*":
+                in_block = True
+                i += 2
+            else:
+                active.append(line[i])
+                i += 1
+        if re.match(r"^[ \t]*#\s*version\b", "".join(active)):
+            raise ValueError(f"Included shader {inc_name!r} must not contain #version")
+
+
+def compute_include_digest(key: str, entry_source: str, deps: dict[str, str]) -> str:
+    h = hashlib.sha256()
+    h.update(b"nm-include-v1\0")
+    h.update(f"{key}\0".encode("utf-8"))
+    entry_bytes = entry_source.encode("utf-8")
+    h.update(f"{len(entry_bytes)}\0".encode("utf-8"))
+    h.update(entry_bytes)
+    h.update(b"\0")
+    for dep_path in sorted(deps):
+        dep_bytes = deps[dep_path].encode("utf-8")
+        h.update(f"{dep_path}\0{len(dep_bytes)}\0".encode("utf-8"))
+        h.update(dep_bytes)
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def expand_includes_with_deps(
     source: str,
     includes=None,
+    *,
+    roots=None,
     stack: tuple[str, ...] = (),
     seen: set[str] | None = None,
-) -> str:
+    deps: dict[str, str] | None = None,
+) -> tuple[str, dict[str, str]]:
     if seen is None:
         seen = set()
+    if deps is None:
+        deps = {}
     out = []
+    in_block = False
     for raw in source.split("\n"):
-        s = raw.strip()
-        if not _INCLUDE_DIRECTIVE.match(s):
-            out.append(raw)
-            continue
-        m = _VALID_INCLUDE.match(s)
-        if not m or ".." in m.group(1):
-            raise ValueError(f"Invalid #include directive: {s}")
-        inc_name = m.group(1)
-        if inc_name in stack:
-            cycle = " -> ".join([*stack, inc_name])
-            raise ValueError(f"Cyclic #include detected: {cycle}")
-        if inc_name in seen:
-            continue
-        if callable(includes):
-            resolved = includes(inc_name)
-        elif isinstance(includes, dict):
-            resolved = includes.get(inc_name, BUILTIN_INCLUDES.get(inc_name))
-        elif includes is None:
-            resolved = BUILTIN_INCLUDES.get(inc_name)
-        else:
+        line = raw[:-1] if raw.endswith("\r") else raw
+        if not in_block and _INCLUDE_DIRECTIVE.match(line):
+            m = _VALID_INCLUDE.match(line)
+            if not m:
+                raise ValueError(f"Invalid #include directive: {line.strip()}")
+            inc_name = _normalize_include_path(m.group(1))
+            if inc_name in stack:
+                cycle = " -> ".join([*stack, inc_name])
+                raise ValueError(f"Cyclic #include detected: {cycle}")
+            if inc_name in seen:
+                raise ValueError(f"duplicate-include: '#include \"{inc_name}\"' included more than once")
             resolved = None
-        if resolved is None:
-            raise FileNotFoundError(f"Missing #include target: {inc_name}")
-        cleaned = _strip_comments(resolved)
-        expanded = _expand_includes(cleaned, includes, (*stack, inc_name), seen)
-        seen.add(inc_name)
-        out.append(expanded)
-    return "\n".join(out)
+            if callable(includes):
+                resolved = includes(inc_name)
+            elif isinstance(includes, dict) and inc_name in includes:
+                resolved = includes[inc_name]
+            if resolved is None:
+                resolved = _read_shared_file(inc_name, roots=roots)
+            if resolved is None:
+                raise FileNotFoundError(f"Missing #include target: {inc_name}")
+            _assert_no_version_in_header(resolved, inc_name)
+            seen.add(inc_name)
+            deps[inc_name] = resolved
+            expanded, _ = expand_includes_with_deps(
+                resolved, includes, roots=roots, stack=(*stack, inc_name), seen=seen, deps=deps
+            )
+            out.append(expanded)
+            continue
+
+        i = 0
+        n = len(line)
+        while i < n:
+            two = line[i : i + 2]
+            if in_block:
+                if two == "*/":
+                    in_block = False
+                    i += 2
+                else:
+                    i += 1
+            elif two == "//":
+                break
+            elif two == "/*":
+                in_block = True
+                i += 2
+            else:
+                i += 1
+        out.append(raw)
+    return "\n".join(out), deps
 
 
-def normalize(source: str, runtime_defines: dict | None = None, includes=None) -> dict:
+def _expand_includes(source: str, includes=None, *, roots=None) -> str:
+    expanded, _ = expand_includes_with_deps(source, includes, roots=roots)
+    return expanded
+
+
+def normalize(source: str, runtime_defines: dict | None = None, includes=None, *, roots=None) -> dict:
     runtime_defines = runtime_defines or {}
-    stripped = _strip_comments(source)
-    stripped = _expand_includes(stripped, includes)
+    expanded = _expand_includes(source, includes, roots=roots)
+    stripped = _strip_comments(expanded)
     body = _preprocess(stripped, runtime_defines)
 
     out_lines = []

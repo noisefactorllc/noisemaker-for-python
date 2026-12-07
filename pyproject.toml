@@ -31,7 +31,13 @@ where = ["src"]
 # built wheels and sdists omit bundle/metadata.json + bundle-lock.json and the
 # transpiled kernel sources, so the first render raises FileNotFoundError.
 [tool.setuptools.package-data]
-noisemaker_cpu = ["bundle/*.json", "bundle/kernels/python/*.py"]
+noisemaker_cpu = [
+    "bundle/*.json",
+    "bundle/kernels/python/*.py",
+    "legacy_1x/*.json",
+    "legacy_1x/kernels/*.py",
+    "shaders/shared/*.glsl",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -45,7 +51,7 @@ line-length = 120
 target-version = "py311"
 # Generated/vendored data — never lint or format: the transpiler-emitted bundle
 # and the vendored cosine-palette coefficient table.
-extend-exclude = ["src/noisemaker_cpu/bundle", "src/noisemaker_cpu/adapters/_palette_data.py"]
+extend-exclude = ["src/noisemaker_cpu/bundle", "src/noisemaker_cpu/legacy_1x", "src/noisemaker_cpu/adapters/_palette_data.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM", "RUF"]

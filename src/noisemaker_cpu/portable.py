@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 SUPPORTED_PORTABLE_FORMAT = "noisemaker-portable-effect"
-SUPPORTED_PORTABLE_VERSIONS = (1, 2)
+SUPPORTED_PORTABLE_VERSIONS = (2,)
 
 
 def assert_supported_portable_definition(definition, effect_id: str = "<effect>"):
@@ -30,5 +30,11 @@ def normalize_passes(passes) -> list[dict]:
     if isinstance(passes, list):
         return list(passes)
     if isinstance(passes, dict):
-        return list(passes.values())
+        out = []
+        for name, spec in passes.items():
+            if isinstance(spec, dict) and "name" not in spec:
+                out.append({"name": name, **spec})
+            else:
+                out.append(spec)
+        return out
     return []

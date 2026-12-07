@@ -6,6 +6,7 @@ import math
 
 import pytest
 
+from noisemaker_cpu import legacy_1x
 from noisemaker_cpu.dsl.compiler import compile_dsl
 from noisemaker_cpu.dsl.error import DslError
 from noisemaker_cpu.dsl.parser import parse_dsl
@@ -20,9 +21,12 @@ from noisemaker_cpu.renderer import (
     CpuRenderer,
     ParameterRangeError,
     _coerce,
+    _inherit_volume_size,
+    _meta,
     coerce_discrete_int,
+    render_dsl,
 )
-from transpiler.preprocess import normalize
+from transpiler.preprocess import compute_include_digest, expand_includes_with_deps, normalize
 
 
 def _mini_effects():
@@ -76,22 +80,45 @@ def _mini_effects():
 
 
 def test_preprocess_expands_hash_includes_and_fails_closed_on_missing_or_cyclic():
-    # Default built-in shared/hash.glsl expands without explicit includes and deduplicates.
+    import os
+
+    # Real tracked shared/hash.glsl file expands cleanly and produces nm-include-v1 digest.
+    hash_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "src", "noisemaker_cpu", "shaders", "shared", "hash.glsl")
+    )
+    assert os.path.isfile(hash_path)
+
     builtin_src = (
-        '#version 300 es\n'
+        "#version 300 es\n"
+        "// #include \"shared/commented_line.glsl\"\n"
+        "/*\n#include \"shared/commented_block.glsl\"\n*/\n"
         '#include "shared/hash.glsl"\n'
-        '#include "shared/hash.glsl"\n'
-        'void main() { uint x = nm_hash_u32(42u); }\n'
+        "void main() { uint x = nm_hash_u32(42u); }\n"
     )
     builtin_res = normalize(builtin_src)
     assert builtin_res["source"].count("uint nm_hash_u32(uint u)") == 1
     assert "uvec3 nm_pcg3d(uvec3 v)" in builtin_res["source"]
     assert "#include" not in builtin_res["source"]
 
+    _exp1, deps1 = expand_includes_with_deps(builtin_src)
+    assert "shared/hash.glsl" in deps1
+    dig1 = compute_include_digest("test/eff:main", builtin_src, deps1)
+    _exp2, deps2 = expand_includes_with_deps(
+        builtin_src, includes={"shared/hash.glsl": "// changed\nfloat f() { return 1.0; }\n"}
+    )
+    dig2 = compute_include_digest("test/eff:main", builtin_src, deps2)
+    assert dig1 != dig2
+
+    # Duplicate #include fails closed with duplicate-include.
+    dup_src = '#include "shared/hash.glsl"\n#include "shared/hash.glsl"\nvoid main() {}\n'
+    with pytest.raises(ValueError, match="duplicate-include"):
+        normalize(dup_src)
+
     includes = {
         "shared/hash.glsl": "uint nm_pcg(uint v) { return v * 747796405u + 2891336453u; }\n",
         "shared/a.glsl": '#include "shared/b.glsl"\n',
         "shared/b.glsl": '#include "shared/a.glsl"\n',
+        "shared/ver.glsl": "#version 300 es\nfloat x;\n",
     }
     src = '#version 300 es\n#include "shared/hash.glsl"\nvoid main() { uint x = nm_pcg(1u); }\n'
     result = normalize(src, includes=includes)
@@ -104,11 +131,16 @@ def test_preprocess_expands_hash_includes_and_fails_closed_on_missing_or_cyclic(
     with pytest.raises(ValueError, match=r"[Cc]yclic"):
         normalize('#include "shared/a.glsl"\nvoid main() {}\n', includes=includes)
 
+    with pytest.raises(ValueError, match=r"#version"):
+        normalize('#include "shared/ver.glsl"\nvoid main() {}\n', includes=includes)
+
     for bad in (
         '#include "../shared/hash.glsl"\nvoid main() {}\n',
         '#include "other/hash.glsl"\nvoid main() {}\n',
-        '#include <shared/hash.glsl>\nvoid main() {}\n',
+        "#include <shared/hash.glsl>\nvoid main() {}\n",
         '#include "shared/hash.glsl" extra\nvoid main() {}\n',
+        '#include "shared/hash.glsl" // trailing\nvoid main() {}\n',
+        '#include "shared/hash.glsl" /* trailing */\nvoid main() {}\n',
     ):
         with pytest.raises(ValueError):
             normalize(bad)
@@ -141,25 +173,91 @@ def test_discrete_int_rounding_clamping_and_2_24_refusal():
 
 
 @pytest.mark.parametrize(
-    ("pragma", "expected_version", "expected_precision"),
+    ("pragma", "expected_version", "expected_precision", "resolved_version", "revision"),
     [
-        ("shaders 1", "1", "major"),
-        ("shaders 1.0", "1.0", "minor"),
-        ("shaders 1.0.353", "1.0.353", "patch"),
+        ("shaders 1", "1", "major", "1.5.48", "8fe30fe6729f520fbb06951d0df7c2b86c2583c2"),
+        ("shaders 1.0", "1.0", "minor", "1.0.359", "bd38cd7f91caab0914711022da72b24526640a16"),
+        ("shaders 1.0.353", "1.0.353", "patch", "1.0.353", "7c1ec2270057f89981b336aebad505fad351bc63"),
     ],
 )
 def test_shaders_pragma_parses_all_precisions_and_reaches_compiled_plan(
-    pragma, expected_version, expected_precision
+    pragma, expected_version, expected_precision, resolved_version, revision
 ):
-    src = f"search synth, filter\n{pragma}\nnoise().blur().write(o0)\nrender(o0)\n"
+    src = f"search synth, filter\n{pragma}\nnoise(seed: 7).blur().write(o0)\nrender(o0)\n"
     ast = parse_dsl(src)
     assert ast["shaders"] is not None
     assert ast["shaders"]["version"] == expected_version
     assert ast["shaders"]["precision"] == expected_precision
 
-    plan = compile_dsl(src, _mini_effects())
+    plan = compile_dsl(src, _meta()["effects"])
     assert plan["shaders"]["version"] == expected_version
     assert plan["shaders"]["precision"] == expected_precision
+    assert plan["legacy_1x"] is True
+    assert plan["shaders_edition"]["resolved_version"] == resolved_version
+    assert plan["shaders_edition"]["revision"] == revision
+
+    rendered = render_dsl(src, width=6, height=6)
+    rgba = rendered.to_rgba8()
+    assert len(rgba) == 6 * 6 * 4
+    assert len(set(rgba)) > 4
+
+
+def test_immutable_legacy_1x_editions_are_independent_and_differentiate_pixels():
+    import os
+    import re
+
+    legacy_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "src", "noisemaker_cpu", "legacy_1x.py")
+    )
+    with open(legacy_path, encoding="utf-8") as f:
+        legacy_src = f.read()
+    assert not re.search(r"""['"/]bundle['"/]""", legacy_src)
+
+    eds = {ver: legacy_1x.resolve(ver) for ver in ("1", "1.0", "1.0.353")}
+    assert len({e["revision"] for e in eds.values()}) == 3
+    assert len({e["source_manifest_digest"] for e in eds.values()}) == 3
+    assert len({e["kernel_files"]["render/renderLandscape3d:landscape"] for e in eds.values()}) == 3
+    assert (
+        eds["1.0"]["kernel_files"]["synth3d/heightmap3d:precompute"]
+        != eds["1.0.353"]["kernel_files"]["synth3d/heightmap3d:precompute"]
+    )
+    assert eds["1.0"]["effects"]["render/render3d"]["passes"][0]["inputs"].get("analyticalGeo") == "inputGeo"
+    assert "analyticalGeo" not in eds["1"]["effects"]["render/render3d"]["passes"][0]["inputs"]
+
+    terrain_10 = render_dsl(
+        "search synth, synth3d, render\nshaders 1.0\nnoise(seed: 3).write(o0)\n"
+        "heightmap3d(heightTex: read(o0), tex: read(o0), volumeSize: x16).renderLandscape3d(zoom: 1.4).write(o1)\n"
+        "render(o1)\n",
+        width=16,
+        height=8,
+    ).to_rgba8()
+    terrain_10353 = render_dsl(
+        "search synth, synth3d, render\nshaders 1.0.353\nnoise(seed: 3).write(o0)\n"
+        "heightmap3d(heightTex: read(o0), tex: read(o0), volumeSize: x16).renderLandscape3d(zoom: 1.4).write(o1)\n"
+        "render(o1)\n",
+        width=16,
+        height=8,
+    ).to_rgba8()
+    assert len(terrain_10) == 16 * 8 * 4
+    assert len(terrain_10353) == 16 * 8 * 4
+    assert terrain_10 != terrain_10353
+
+    # Fail closed on missing/disabled provider or unknown 1.x version.
+    with pytest.raises(DslError):
+        compile_dsl(
+            "search synth\nshaders 1\nsolid().write(o0)\nrender(o0)\n",
+            _meta()["effects"],
+            {"legacy_shaders_provider": None},
+        )
+    with pytest.raises(DslError):
+        compile_dsl("search synth\nshaders 1.99.999\nsolid().write(o0)\nrender(o0)\n", _meta()["effects"])
+    with pytest.raises(ValueError):
+        render_dsl(
+            "search synth\nshaders 1\nsolid().write(o0)\nrender(o0)\n",
+            width=4,
+            height=4,
+            legacy_shaders_provider=None,
+        )
 
 
 def test_shaders_pragma_enforces_1x_version_and_placement():
@@ -226,7 +324,23 @@ def test_inline_starters_compile_on_2x_and_reject_under_shaders_1x_precisions():
             )
 
 
-def test_element_id_parameter_keys_step_state_and_supports_move_state():
+def test_inline_3d_generator_isolates_volume_size_on_2x():
+    from noisemaker_cpu.surface import Surface
+
+    vol_gen = {
+        "domain": "volume-generator",
+        "params": {"volumeSize": {"type": "int", "default": 16}},
+    }
+    vol_flt = {
+        "domain": "volume-filter",
+        "params": {"volumeSize": {"type": "int", "default": 16}},
+    }
+    upstream = {"volume": Surface(32, 32 * 32)}
+    assert _inherit_volume_size(vol_gen, {"volumeSize": 16}, upstream)["volumeSize"] == 16
+    assert _inherit_volume_size(vol_flt, {"volumeSize": 16}, upstream)["volumeSize"] == 32
+
+
+def test_element_id_grammar_s010_dot_keys_and_invocation_local_renderer():
     effects = _mini_effects()
     plan = compile_dsl(
         'search synth\ncellularAutomata(_id: "ca_2d").write(o0)\nrender(o0)\n',
@@ -234,13 +348,15 @@ def test_element_id_parameter_keys_step_state_and_supports_move_state():
     )
     step = plan["chains"][0]["steps"][0]
     assert step["element_id"] == "ca_2d"
-    assert step["state_key"] == "id_ca_2d"
+    assert step["state_key"] == "id_ca_2d@synth.cellularAutomata"
 
     renderer = CpuRenderer()
-    assert renderer.key_of(step, 0) == "id_ca_2d"
+    assert renderer.key_of(step, 0) == "id_ca_2d@synth.cellularAutomata"
     assert renderer.state_keys_of(step, 0, effects["synth/cellularAutomata"]) == {
-        "global_ca_state": "id_ca_2d_global_ca_state"
+        "global_ca_state": "id_ca_2d@synth.cellularAutomata_global_ca_state"
     }
+    assert not hasattr(renderer, "state_buffers")
+    assert not hasattr(renderer, "move_state")
 
     unkeyed = {"kind": "effect", "effect_id": "synth/cellularAutomata", "params": {}, "surfaces": {}}
     assert renderer.key_of(unkeyed, 2) == "node_2"
@@ -248,31 +364,38 @@ def test_element_id_parameter_keys_step_state_and_supports_move_state():
         "global_ca_state": "node_2_global_ca_state"
     }
 
-    # move_state transfers persistent buffers from positional keys to _id_ keys.
-    sentinel = object()
-    renderer.state_buffers["node_2_global_ca_state"] = sentinel
-    assert renderer.move_state(
-        {"global_ca_state": "node_2_global_ca_state"},
-        {"global_ca_state": "id_ca_2d_global_ca_state"},
+    # Duplicate _id emits S010 warning, falls back to positional key, and compiles.
+    dup_plan = compile_dsl(
+        'search synth, filter\nnoise(_id: "dup").blur(_id: "dup").write(o0)\nrender(o0)\n',
+        effects,
     )
-    assert "node_2_global_ca_state" not in renderer.state_buffers
-    assert renderer.state_buffers["id_ca_2d_global_ca_state"] is sentinel
+    assert dup_plan["chains"][0]["steps"][0]["element_id"] == "dup"
+    assert "element_id" not in dup_plan["chains"][0]["steps"][1]
+    s010 = [d for d in dup_plan["diagnostics"] if d["code"] == "S010" and d["severity"] == "warning"]
+    assert len(s010) == 1
+
+    # Grammar ^[A-Za-z][A-Za-z0-9_]*$: invalid _id fails with S001.
+    for bad_id in ('""', "42", '"_leading"', '"9digit"', '"bad-dash"'):
+        with pytest.raises(DslError, match="S001"):
+            compile_dsl(f"search synth\nnoise(_id: {bad_id}).write(o0)\nrender(o0)\n", effects)
 
 
 def test_portable_v2_format_admission_and_object_keyed_passes():
     assert SUPPORTED_PORTABLE_FORMAT == "noisemaker-portable-effect"
-    assert SUPPORTED_PORTABLE_VERSIONS == (1, 2)
-    assert_supported_portable_definition({"format": "noisemaker-portable-effect", "version": 1}, "synth/a")
+    assert SUPPORTED_PORTABLE_VERSIONS == (2,)
     assert_supported_portable_definition({"format": "noisemaker-portable-effect", "version": 2}, "synth/b")
     assert_supported_portable_definition({"name": "Legacy", "passes": []}, "synth/legacy")
 
-    with pytest.raises(ValueError, match="unsupported portable format version"):
-        assert_supported_portable_definition({"format": "noisemaker-portable-effect", "version": 3}, "synth/v3")
+    for bad_ver in (1, 3):
+        with pytest.raises(ValueError, match="unsupported portable format version"):
+            assert_supported_portable_definition(
+                {"format": "noisemaker-portable-effect", "version": bad_ver}, f"synth/v{bad_ver}"
+            )
     with pytest.raises(ValueError, match="unsupported portable format"):
         assert_supported_portable_definition({"format": "other-format", "version": 2}, "synth/other")
 
     passes = normalize_passes({"main": {"program": "main", "inputs": {}}, "post": {"program": "post", "inputs": {}}})
-    assert [p["program"] for p in passes] == ["main", "post"]
+    assert [(p["name"], p["program"]) for p in passes] == [("main", "main"), ("post", "post")]
 
 
 def test_particle_surface_forwarding_and_explicit_overrides():
@@ -302,12 +425,12 @@ def test_particle_surface_forwarding_and_explicit_overrides():
         "passes": [],
     }
     effects = {
-        "synth/solid": {
+        "synth/noise": {
             "namespace": "synth",
-            "func": "solid",
+            "func": "noise",
             "kind": "generator",
             "textures": {},
-            "params": {},
+            "params": {"seed": {"type": "int", "default": 1}},
             "passes": [],
         },
         "render/pointsEmit": emit_def,
@@ -315,10 +438,10 @@ def test_particle_surface_forwarding_and_explicit_overrides():
     }
     plan = compile_dsl(
         "search synth, render, points\n"
-        "solid().write(o1)\n"
-        "solid().write(o2)\n"
-        "solid().write(o3)\n"
-        "solid().pointsEmit(heightTex: o1, diffuseTex: o2)"
+        "noise(seed: 1).write(o1)\n"
+        "noise(seed: 2).write(o2)\n"
+        "noise(seed: 3).write(o3)\n"
+        "noise(seed: 4).pointsEmit(heightTex: o1, diffuseTex: o2)"
         ".flow()"
         ".flow(heightTex: o3)"
         ".flow(heightTex: none)"

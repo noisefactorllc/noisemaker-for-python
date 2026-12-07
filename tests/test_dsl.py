@@ -261,8 +261,10 @@ def test_compile_typed_volume_chain_and_iterated_volume_generator():
     ],
 )
 def test_compile_rejects_invalid_typed_volume_chains(source, message):
+    typed = _typed_effects()
+    opts = {"legacy_shaders_provider": {"1": {"resolved_version": "1.5.48", "effects": typed}}} if "shaders 1" in source else None
     with pytest.raises(DslError, match=message.replace("(", r"\(").replace(")", r"\)")):
-        compile_dsl(source, _typed_effects())
+        compile_dsl(source, typed, opts)
 
 
 def test_compile_balanced_loop_and_rejects_malformed_markers():

@@ -27,6 +27,7 @@ from .external_textures import external_data_surface
 from .frame_export import CpuFrameExportAdapter, FrameExportQueue
 from .iteration import compute_iteration_groups, is_particle_state_name, iteration_schedule
 from .kernel_loader import KernelCache
+from . import legacy_1x as _legacy_1x
 from .mesh_render import get_mesh_op
 from .overlay_gen import OVERLAY_EFFECTS, render_worm_overlay
 from .pass_runner import Ctx, run_pass, run_pass_deriv, run_pass_mrt
@@ -66,7 +67,16 @@ def _inherit_volume_size(effect, params, bundle):
     volume = bundle["volume"]
     if volume is None or "volumeSize" not in effect.get("params", {}):
         return params
-    if effect.get("domain") not in {"volume-generator", "volume-filter", "volume-renderer"}:
+    # On 2.x, inline 3D volume generators own their own volumeSize rather than
+    # inheriting the upstream volume's atlas width; shaders 1* preserves legacy
+    # inheritance.
+    domain = effect.get("domain")
+    allowed = (
+        {"volume-generator", "volume-filter", "volume-renderer"}
+        if _legacy_1x.current_edition() is not None
+        else {"volume-filter", "volume-renderer"}
+    )
+    if domain not in allowed:
         return params
     expected_height = volume.width**2
     if volume.height != expected_height:
@@ -132,6 +142,9 @@ def bundle_dir() -> str:
 
 
 def _meta() -> dict:
+    edition = _legacy_1x.current_edition()
+    if edition is not None:
+        return edition["meta"]
     global _META
     if _META is None:
         with open(os.path.join(bundle_dir(), "metadata.json"), encoding="utf-8") as f:
@@ -140,6 +153,22 @@ def _meta() -> dict:
 
 
 def _kernel_for(key: str):
+    edition = _legacy_1x.current_edition()
+    if edition is not None:
+        kernels = edition.get("kernels")
+        if isinstance(kernels, dict) and key in kernels:
+            return kernels[key]
+        kernel_files = edition.get("kernel_files")
+        if not isinstance(kernel_files, dict) or key not in kernel_files:
+            raise KeyError(f"legacy 1.x edition {edition['resolved_version']} has no bundled kernel for {key}")
+        path = kernel_files[key]
+
+        def legacy_factory():
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+
+        return edition["kernel_cache"].get(key, legacy_factory)
+
     def factory():
         fname = key.replace("/", "__").replace(":", "__") + ".py"
         with open(os.path.join(bundle_dir(), "kernels", "python", fname), encoding="utf-8") as f:
@@ -1172,14 +1201,76 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
     return current
 
 
-def render_dsl(source, width=512, height=512, seed=1, time=0.0, external_textures=None, seed_surfaces=None, external_inputs=None) -> Surface:
+def render_dsl(
+    source,
+    width=512,
+    height=512,
+    seed=1,
+    time=0.0,
+    external_textures=None,
+    seed_surfaces=None,
+    external_inputs=None,
+    *,
+    legacy_shaders_provider=_legacy_1x._DEFAULT,
+) -> Surface:
     """Render a Polymorphic DSL program on the CPU — the Python counterpart of
     noisemaker-cpu's CpuRenderer.render(). Compiles the program to a plan, then
     threads each chain's `current` surface through read/write/effect steps over a
     named-surface map (o0..o7). Stateful and particle chains execute as iteration
     groups so their attachments persist across frames and joining effects."""
-    effects = _meta()["effects"]
-    plan = compile_dsl(source, effects)
+    from .dsl.parser import parse_dsl
+
+    if isinstance(source, str) and "shaders" in source:
+        try:
+            ast = parse_dsl(source)
+        except Exception:
+            ast = None
+        shaders = ast.get("shaders") if isinstance(ast, dict) else None
+        if shaders is not None:
+            ver = shaders["version"] if isinstance(shaders, dict) else shaders
+            edition = _legacy_1x.resolve(ver, provider=legacy_shaders_provider)
+            if edition is None:
+                raise ValueError(f"Legacy 1.x shader edition '{ver}' is unavailable")
+            with _legacy_1x.with_edition(edition):
+                return _render_dsl_with_effects(
+                    source,
+                    edition["effects"],
+                    width=width,
+                    height=height,
+                    seed=seed,
+                    time=time,
+                    external_textures=external_textures,
+                    seed_surfaces=seed_surfaces,
+                    external_inputs=external_inputs,
+                    compile_options={"legacy_shaders_provider": lambda _v, _p: edition},
+                )
+    return _render_dsl_with_effects(
+        source,
+        _meta()["effects"],
+        width=width,
+        height=height,
+        seed=seed,
+        time=time,
+        external_textures=external_textures,
+        seed_surfaces=seed_surfaces,
+        external_inputs=external_inputs,
+    )
+
+
+def _render_dsl_with_effects(
+    source,
+    effects,
+    *,
+    width=512,
+    height=512,
+    seed=1,
+    time=0.0,
+    external_textures=None,
+    seed_surfaces=None,
+    external_inputs=None,
+    compile_options=None,
+) -> Surface:
+    plan = compile_dsl(source, effects) if compile_options is None else compile_dsl(source, effects, compile_options)
     surfaces = dict(seed_surfaces or {})
 
     def run_chain(chain):
@@ -1261,7 +1352,6 @@ class CpuRenderer:
 
     def __init__(self, *, on_sink_error=None):
         self.sink_manager = SinkManager(on_error=_report_sink_error if on_sink_error is None else on_sink_error)
-        self.state_buffers = {}
         self._sink_descriptor = {
             "width": 0,
             "height": 0,
@@ -1278,6 +1368,9 @@ class CpuRenderer:
             return None
         element_id = step.get("element_id")
         if isinstance(element_id, str) and element_id:
+            op = step.get("effect_id")
+            if isinstance(op, str) and op:
+                return f"id_{element_id}@{op.replace('/', '.')}"
             return f"id_{element_id}"
         return f"node_{step_index}"
 
@@ -1292,19 +1385,6 @@ class CpuRenderer:
             return {}
         textures = spec.get("textures") or {}
         return {tex_name: f"{prefix}_{tex_name}" for tex_name in textures}
-
-    def move_state(self, from_keys: dict[str, str], to_keys: dict[str, str]) -> bool:
-        if not isinstance(from_keys, dict) or not isinstance(to_keys, dict):
-            return False
-        moved = False
-        for tex_name, old_key in from_keys.items():
-            new_key = to_keys.get(tex_name)
-            if not new_key or old_key == new_key:
-                continue
-            if old_key in self.state_buffers:
-                self.state_buffers[new_key] = self.state_buffers.pop(old_key)
-                moved = True
-        return moved
 
     def add_sink(self, sink):
         return self.sink_manager.add(sink)

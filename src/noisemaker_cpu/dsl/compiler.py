@@ -12,11 +12,15 @@ param's own default ("inputTex"/"none") exactly as the JS engine does.
 from __future__ import annotations
 
 import math
+import re
 import sys
 
+from .. import legacy_1x as _legacy_1x
 from ..automation import MAX_AUTOMATION_DEPTH, is_automation_value
 from .error import DslError
 from .parser import parse_dsl
+
+_ELEMENT_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
 
 def _is_number(value):
@@ -128,6 +132,8 @@ class _CompileScope(dict):
         self.legacy_1x = legacy_1x
         self.pending = None
         self.inline_count = 0
+        self.seen_ids = set()
+        self.diagnostics = []
         # Names of the program's lets that a later statement declares. Reading one
         # before its let reports S003, as upstream's validator does.
         self.pending_names = None
@@ -337,8 +343,23 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
         supplied = arg["name"] if named else (param_names[index] if index < len(param_names) else None)
         if named and supplied == "_id":
             value = arg["value"]
-            if not isinstance(value, str) or not value:
-                raise DslError('Parameter "_id" must be a non-empty string', arg["loc"])
+            if not isinstance(value, str) or not _ELEMENT_ID_RE.match(value):
+                raise DslError('S001: Parameter "_id" must match ^[A-Za-z][A-Za-z0-9_]*$', arg["loc"])
+            seen_ids = getattr(bindings, "seen_ids", None)
+            if seen_ids is not None and value in seen_ids:
+                diagnostics = getattr(bindings, "diagnostics", None)
+                if isinstance(diagnostics, list):
+                    diagnostics.append(
+                        {
+                            "code": "S010",
+                            "severity": "warning",
+                            "message": f'Duplicate _id "{value}" in program; using positional state key',
+                            "loc": arg["loc"],
+                        }
+                    )
+                continue
+            if seen_ids is not None:
+                seen_ids.add(value)
             element_id = value
             continue
         name = aliases.get(supplied, supplied) if named else supplied
@@ -528,7 +549,7 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
             step["inline_starter"] = True
         if element_id is not None:
             step["element_id"] = element_id
-            step["state_key"] = f"id_{element_id}"
+            step["state_key"] = f"id_{element_id}@{effect_id.replace('/', '.')}"
         if inline_chains:
             step["inlineChains"] = inline_chains
         steps.append(step)
@@ -578,13 +599,34 @@ def _declare_binding(binding, bindings):
 
 
 def compile_dsl(source, effects, options=None):
-    ast = parse_dsl(source, options or {})
+    opts = options or {}
+    ast = parse_dsl(source, opts)
     if len(ast["search"]) == 0:
         raise DslError("Missing required search directive", ast["loc"])
 
     shaders = ast.get("shaders")
     legacy_1x = bool(shaders and shaders["version"].split(".")[0] == "1")
-    bindings = _CompileScope(effects, ast["search"], legacy_1x=legacy_1x)
+    active_effects = effects
+    shaders_edition = None
+    if shaders is not None:
+        ver = shaders["version"] if isinstance(shaders, dict) else shaders
+        provider = opts["legacy_shaders_provider"] if "legacy_shaders_provider" in opts else _legacy_1x._DEFAULT
+        edition = _legacy_1x.resolve(ver, provider=provider)
+        if edition is None:
+            raise DslError(
+                f"Legacy 1.x shader edition '{ver}' is unavailable; supply a bundled or custom 1.x provider",
+                ast["loc"],
+            )
+        active_effects = edition["effects"]
+        shaders_edition = {
+            "requested_version": edition["requested_version"],
+            "resolved_version": edition["resolved_version"],
+            "revision": edition["revision"],
+            "source_manifest_digest": edition["source_manifest_digest"],
+            "precision": edition["precision"],
+        }
+
+    bindings = _CompileScope(active_effects, ast["search"], legacy_1x=legacy_1x)
     next_binding = 0
 
     def declare_through(chain_index):
@@ -600,7 +642,7 @@ def compile_dsl(source, effects, options=None):
         # every argument position reports a pending read, as upstream does.
         bindings.pending_names = {binding["name"] for binding in ast["bindings"][next_binding:]}
         try:
-            chains.append(_compile_chain(chain, bindings, ast["search"], effects, legacy_1x=legacy_1x))
+            chains.append(_compile_chain(chain, bindings, ast["search"], active_effects, legacy_1x=legacy_1x))
         finally:
             bindings.pending_names = None
     declare_through(float("inf"))
@@ -614,4 +656,14 @@ def compile_dsl(source, effects, options=None):
     if not render_surface:
         raise DslError("No render surface specified and no write() found - add render(oN) or write(oN)", ast["loc"])
 
-    return {"search": list(ast["search"]), "shaders": shaders, "chains": chains, "render_surface": render_surface}
+    plan = {
+        "search": list(ast["search"]),
+        "shaders": shaders,
+        "legacy_1x": legacy_1x,
+        "chains": chains,
+        "render_surface": render_surface,
+        "diagnostics": list(bindings.diagnostics),
+    }
+    if shaders_edition is not None:
+        plan["shaders_edition"] = shaders_edition
+    return plan
