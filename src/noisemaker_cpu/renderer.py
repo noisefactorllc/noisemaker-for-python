@@ -277,13 +277,24 @@ def _coerce(spec: dict, value, name: str | None = None):
             choices = spec.get("choices") or {}
             key = value.split(".")[-1]  # "oscType.sine" -> "sine"
             if value in choices:
-                number = int(choices[value])
+                raw_choice = choices[value]
+                if raw_choice is None:
+                    valid = ", ".join(choice for choice, item in choices.items() if item is not None)
+                    raise ValueError(f'Parameter "{name}" must be one of {valid}')
+                number = int(raw_choice)
             elif key in choices:
-                number = int(choices[key])
+                raw_choice = choices[key]
+                if raw_choice is None:
+                    valid = ", ".join(choice for choice, item in choices.items() if item is not None)
+                    raise ValueError(f'Parameter "{name}" must be one of {valid}')
+                number = int(raw_choice)
             else:
                 try:
                     parsed = float(value)
                 except ValueError:
+                    if choices:
+                        valid = ", ".join(choice for choice, item in choices.items() if item is not None)
+                        raise ValueError(f'Parameter "{name}" must be one of {valid}') from None
                     return 0  # CDN member with no inline choices: defaults are the 0th member
                 if not math.isfinite(parsed):
                     raise TypeError(f"{label} must be {expected}")
