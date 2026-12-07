@@ -444,7 +444,7 @@ def test_dsl_alias_deprecation_warns_once_per_alias(capsys):
     err = capsys.readouterr().err
     assert (
         "param 'fieldTex' is deprecated, use 'heightTex' instead. "
-        "Aliases will be removed on 2027-06-01." in err
+        "Aliases will be removed on 2028-06-01." in err
     )
     compiler._normalize_effect(
         "points/flow",

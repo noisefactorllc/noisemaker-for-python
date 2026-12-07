@@ -354,7 +354,7 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
             if arg["value"] is _UNSUPPORTED_INPUT or supplied in alias_migrated:
                 continue
             alias_migrated.add(supplied)
-            print(f"param '{supplied}' is deprecated, use '{name}' instead. Aliases will be removed on 2027-06-01.", file=sys.stderr)
+            print(f"param '{supplied}' is deprecated, use '{name}' instead. Aliases will be removed on 2028-06-01.", file=sys.stderr)
             if name in canonical_supplied:
                 continue
         if arg["value"] is _UNSUPPORTED_INPUT:
