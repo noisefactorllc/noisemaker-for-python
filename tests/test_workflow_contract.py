@@ -19,6 +19,12 @@ WORKFLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
 TEST_WORKFLOWS = ["tests.yml"]
 # Workflows whose jobs release, notify or dispatch, and must run only for main.
 RELEASE_WORKFLOWS = ["export-kit.yml"]
+# Manual-only 2.x export-kit dispatch jobs: never triggered by push, schedule,
+# or workflow_run, gated on refs/heads/2.x + workflow_dispatch + tests.yml full
+# run, and pinned to series=2.0.
+MANUAL_2X_DISPATCH_JOBS = {
+    "export-kit.yml": ["dispatch-2x"],
+}
 
 MAIN_ONLY_CONDITIONS = (
     re.compile(r"github\.ref\s*==\s*'refs/heads/main'"),
@@ -139,8 +145,25 @@ def test_the_test_jobs_run_on_every_2x_push(name):
 def test_every_release_notice_or_dispatch_job_runs_only_for_main(name):
     found = jobs(name)
     assert found, f"{name} has no jobs"
-    for job, condition in found.items():
+    manual_2x = set(MANUAL_2X_DISPATCH_JOBS.get(name, []))
+    main_jobs = {job: cond for job, cond in found.items() if job not in manual_2x}
+    assert main_jobs, f"{name} has no main-only release jobs"
+    for job, condition in main_jobs.items():
         assert runs_only_for_main(name, condition), f"{name} job {job} can run outside main"
+
+
+def test_manual_2x_dispatch_jobs_run_only_on_2x_workflow_dispatch():
+    for name, job_names in MANUAL_2X_DISPATCH_JOBS.items():
+        found = jobs(name)
+        text = (WORKFLOWS / name).read_text(encoding="utf-8")
+        for job in job_names:
+            assert job in found, f"{name} has no job {job}"
+            cond = found[job]
+            assert "||" not in cond, f"{name} job {job} condition has alternative: {cond}"
+            assert re.search(r"github\.event_name\s*==\s*'workflow_dispatch'", cond)
+            assert re.search(r"github\.ref\s*==\s*'refs/heads/2\.x'", cond)
+            assert "tests.yml/runs" in text
+            assert "-f series=2.0" in text
 
 
 def test_the_contract_reader_finds_every_workflow_trigger_and_job():
@@ -148,4 +171,5 @@ def test_the_contract_reader_finds_every_workflow_trigger_and_job():
         assert triggers(name), f"no triggers read from {name}"
         assert jobs(name), f"no jobs read from {name}"
     assert "dispatch" in jobs("export-kit.yml")
+    assert "dispatch-2x" in jobs("export-kit.yml")
     assert "push" in triggers("tests.yml")
