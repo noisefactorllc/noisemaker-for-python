@@ -973,7 +973,7 @@ def _resolve_surface_marker(marker, current, surfaces):
     return surf
 
 
-def _effect_step_inputs(step, current, surfaces, external_textures):
+def _effect_step_inputs(step, current, surfaces, external_textures, particle_surfaces=None, effect=None):
     # Mirror the JS renderer's per-step binding: the chain's current image is the
     # effect's inputTex; each surface param is bound by param name (the path
     # render_effect resolves), and external textures (imageTex/textTex/named) pass
@@ -990,6 +990,15 @@ def _effect_step_inputs(step, current, surfaces, external_textures):
         surf = _resolve_surface_marker(marker, current, surfaces)
         if surf is not None:
             inputs[pname] = surf
+    if particle_surfaces and effect is not None:
+        explicit = set(step.get("explicit_params") or ())
+        params_def = effect.get("params") or {}
+        for pname in ("heightTex", "diffuseTex"):
+            if pname in explicit:
+                continue
+            pspec = params_def.get(pname)
+            if isinstance(pspec, dict) and pspec.get("type") == "surface" and pname in particle_surfaces:
+                inputs[pname] = particle_surfaces[pname]
     return inputs
 
 
@@ -1083,6 +1092,7 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
     previous_outputs = [None] * len(group["steps"])
     for tick in iteration_schedule(time, iteration_count):
         iteration_current = group_input
+        particle_surfaces = {}
         for index, step in enumerate(group["steps"]):
             effect = effects[step["effect_id"]]
             params = _inherit_volume_size(effect, dict(step["params"]), _chain_bundle(iteration_current))
@@ -1097,7 +1107,22 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
                 params["stateSize"] = state_size
             elif state_size is None and declares_inherited and "stateSize" not in effect["params"]:
                 params["stateSize"] = _PARTICLE_STATE_FALLBACK_SIZE
-            inputs = _effect_step_inputs(step, iteration_current, surfaces, external_textures)
+            is_particle_emitter = "global_xyz" in (effect.get("textures") or {})
+            inputs = _effect_step_inputs(
+                step,
+                iteration_current,
+                surfaces,
+                external_textures,
+                particle_surfaces=None if is_particle_emitter else particle_surfaces,
+                effect=effect,
+            )
+            if is_particle_emitter:
+                particle_surfaces = {}
+                params_def = effect.get("params") or {}
+                for pname in ("heightTex", "diffuseTex"):
+                    pspec = params_def.get(pname)
+                    if isinstance(pspec, dict) and pspec.get("type") == "surface" and inputs.get(pname) is not None:
+                        particle_surfaces[pname] = inputs[pname]
             attachments = {**step_attachments[index], **group_attachments}
             iteration_current = _render_effect_once(
                 step["effect_id"],

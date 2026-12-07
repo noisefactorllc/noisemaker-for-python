@@ -252,3 +252,75 @@ def test_portable_v2_format_admission_and_object_keyed_passes():
 
     passes = normalize_passes({"main": {"program": "main", "inputs": {}}, "post": {"program": "post", "inputs": {}}})
     assert [p["program"] for p in passes] == ["main", "post"]
+
+
+def test_particle_surface_forwarding_and_explicit_overrides():
+    from noisemaker_cpu.renderer import _effect_step_inputs
+    from noisemaker_cpu.surface import Surface
+
+    emit_def = {
+        "namespace": "render",
+        "func": "pointsEmit",
+        "kind": "filter",
+        "textures": {"global_xyz": {"width": 4, "height": 4}},
+        "params": {
+            "heightTex": {"type": "surface", "default": "none"},
+            "diffuseTex": {"type": "surface", "default": "none"},
+        },
+        "passes": [],
+    }
+    behave_def = {
+        "namespace": "points",
+        "func": "flow",
+        "kind": "filter",
+        "textures": {},
+        "params": {
+            "heightTex": {"type": "surface", "default": "inputTex"},
+            "diffuseTex": {"type": "surface", "default": "none"},
+        },
+        "passes": [],
+    }
+    effects = {
+        "synth/solid": {
+            "namespace": "synth",
+            "func": "solid",
+            "kind": "generator",
+            "textures": {},
+            "params": {},
+            "passes": [],
+        },
+        "render/pointsEmit": emit_def,
+        "points/flow": behave_def,
+    }
+    plan = compile_dsl(
+        "search synth, render, points\n"
+        "solid().write(o1)\n"
+        "solid().write(o2)\n"
+        "solid().write(o3)\n"
+        "solid().pointsEmit(heightTex: o1, diffuseTex: o2)"
+        ".flow()"
+        ".flow(heightTex: o3)"
+        ".flow(heightTex: none)"
+        ".flow()"
+        ".write(o0)\nrender(o0)\n",
+        effects,
+    )
+    steps = plan["chains"][3]["steps"]
+    s_o1, s_o2, s_o3, s_cur = Surface(2, 2), Surface(2, 2), Surface(2, 2), Surface(2, 2)
+    surfaces = {"o1": s_o1, "o2": s_o2, "o3": s_o3}
+    emit_inputs = _effect_step_inputs(steps[1], s_cur, surfaces, None, effect=emit_def)
+    forwarded = {k: emit_inputs[k] for k in ("heightTex", "diffuseTex") if emit_inputs.get(k) is not None}
+    assert forwarded == {"heightTex": s_o1, "diffuseTex": s_o2}
+
+    # Unspecified behavior inherits emitter heightTex/diffuseTex even over default inputTex.
+    beh0 = _effect_step_inputs(steps[2], s_cur, surfaces, None, particle_surfaces=forwarded, effect=behave_def)
+    assert beh0["heightTex"] is s_o1 and beh0["diffuseTex"] is s_o2
+    # Explicit override replaces heightTex without mutating forwarded surfaces.
+    beh1 = _effect_step_inputs(steps[3], s_cur, surfaces, None, particle_surfaces=forwarded, effect=behave_def)
+    assert beh1["heightTex"] is s_o3 and beh1["diffuseTex"] is s_o2
+    # Explicit none suppresses inheritance for heightTex while keeping diffuseTex.
+    beh2 = _effect_step_inputs(steps[4], s_cur, surfaces, None, particle_surfaces=forwarded, effect=behave_def)
+    assert "heightTex" not in beh2 and beh2["diffuseTex"] is s_o2
+    # Sibling after override still inherits emitter's original heightTex.
+    beh3 = _effect_step_inputs(steps[5], s_cur, surfaces, None, particle_surfaces=forwarded, effect=behave_def)
+    assert beh3["heightTex"] is s_o1 and beh3["diffuseTex"] is s_o2

@@ -522,6 +522,8 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
                 if target_input is not None:
                     surfaces[target_input] = "@current"
         step = {"kind": "effect", "effect_id": effect_id, "params": params, "surfaces": surfaces, "loc": call["loc"]}
+        if provided:
+            step["explicit_params"] = sorted(provided)
         if inline_starter:
             step["inline_starter"] = True
         if element_id is not None:
