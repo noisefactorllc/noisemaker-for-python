@@ -109,6 +109,14 @@ def test_preprocess_expands_hash_includes_and_fails_closed_on_missing_or_cyclic(
     dig2 = compute_include_digest("test/eff:main", builtin_src, deps2)
     assert dig1 != dig2
 
+    # Fixed cross-engine nm-include-v1 digest vector (u64be length framing).
+    vec_entry = '#include "shared/hash.glsl"\nvoid main(){}\n'
+    vec_dep = "uint h(){return 1u;}\n"
+    _vexp, vdeps = expand_includes_with_deps(vec_entry, includes={"shared/hash.glsl": vec_dep})
+    assert compute_include_digest("glsl/main.glsl", vec_entry, vdeps) == (
+        "d70f5102b3651409f6b64e5d6c92c6db88333a75576b16ececebbe3824efb5f0"
+    )
+
     # Duplicate #include fails closed with duplicate-include.
     dup_src = '#include "shared/hash.glsl"\n#include "shared/hash.glsl"\nvoid main() {}\n'
     with pytest.raises(ValueError, match="duplicate-include"):

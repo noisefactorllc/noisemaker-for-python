@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import struct
 
 _IDENT = re.compile(r"\b[A-Za-z_]\w*\b")
 _DEFINE = re.compile(r"define\s+(\w+)(?:\(|\s|$)")
@@ -95,19 +96,18 @@ def _assert_no_version_in_header(source: str, inc_name: str) -> None:
             raise ValueError(f"Included shader {inc_name!r} must not contain #version")
 
 
+def _u64be_frame(data: bytes) -> bytes:
+    return struct.pack(">Q", len(data)) + data
+
+
 def compute_include_digest(key: str, entry_source: str, deps: dict[str, str]) -> str:
     h = hashlib.sha256()
     h.update(b"nm-include-v1\0")
-    h.update(f"{key}\0".encode("utf-8"))
-    entry_bytes = entry_source.encode("utf-8")
-    h.update(f"{len(entry_bytes)}\0".encode("utf-8"))
-    h.update(entry_bytes)
-    h.update(b"\0")
-    for dep_path in sorted(deps):
-        dep_bytes = deps[dep_path].encode("utf-8")
-        h.update(f"{dep_path}\0{len(dep_bytes)}\0".encode("utf-8"))
-        h.update(dep_bytes)
-        h.update(b"\0")
+    h.update(_u64be_frame(key.encode("utf-8")))
+    h.update(_u64be_frame(entry_source.encode("utf-8")))
+    for dep_path_bytes, dep_path in sorted((p.encode("utf-8"), p) for p in deps):
+        h.update(_u64be_frame(dep_path_bytes))
+        h.update(_u64be_frame(deps[dep_path].encode("utf-8")))
     return h.hexdigest()
 
 
