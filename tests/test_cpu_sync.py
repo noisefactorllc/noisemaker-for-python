@@ -44,6 +44,64 @@ def test_vector_assignment_evaluates_components_before_writes(assignment, expect
     assert np.array_equal(surface.data, np.array([*expected, 0, 1], dtype=np.float32))
 
 
+def _ternary_surface(body, c):
+    normalized = normalize(f"uniform float c; out vec4 fragColor; void main() {{ {body} }}", {})
+    kernel = load_kernel(emit_python(parse(normalized["source"]), normalized["outputs"], normalized["varyings"]))
+    return run_pass(kernel, Ctx(Runtime(), uniforms={"c": c}), 1, 1).data
+
+
+@pytest.mark.parametrize(
+    "body,expected_true,expected_false",
+    [
+        (
+            "vec2 a = vec2(1.0, 2.0); vec2 b = vec2(3.0, 4.0);"
+            "vec2 p = vec2(9.0); p = c > 0.5 ? a : b;"
+            "fragColor = vec4(p, 0.0, 1.0);",
+            [1, 2, 0, 1],
+            [3, 4, 0, 1],
+        ),
+        (
+            "vec2 a = vec2(1.0, 2.0); vec2 b = vec2(3.0, 4.0); vec2 d = vec2(5.0, 6.0);"
+            "vec2 p = vec2(9.0); p = c > 0.5 ? a : (c < -0.5 ? b : d);"
+            "fragColor = vec4(p, 0.0, 1.0);",
+            [1, 2, 0, 1],
+            [5, 6, 0, 1],
+        ),
+        (
+            "vec2 p = vec2(1.0, 2.0); p += c > 0.5 ? vec2(10.0, 20.0) : vec2(1.0, 1.0);"
+            "fragColor = vec4(p, 0.0, 1.0);",
+            [11, 22, 0, 1],
+            [2, 3, 0, 1],
+        ),
+        (
+            "vec4 a = vec4(1.0, 2.0, 3.0, 4.0); vec4 b = vec4(5.0, 6.0, 7.0, 8.0);"
+            "vec4 slots[2]; slots[1] = vec4(9.0); slots[1] = c > 0.5 ? a : b;"
+            "fragColor = slots[1];",
+            [1, 2, 3, 4],
+            [5, 6, 7, 8],
+        ),
+        (
+            "vec2 a = vec2(1.0, 2.0); vec2 b = vec2(3.0, 4.0);"
+            "vec2 p = vec2(9.0); p = (c > 0.5 ? a : b);"
+            "fragColor = vec4(p, 0.0, 1.0);",
+            [1, 2, 0, 1],
+            [3, 4, 0, 1],
+        ),
+    ],
+)
+def test_ternary_vector_assignment_writes_target_from_both_branches(body, expected_true, expected_false):
+    # glsl-transpiler lowers a whole-vector assignment with a ternary right-hand
+    # side as `cond ? a : b.reduce((res,el,i)=>(res[i] = el, res), target)`;
+    # unparenthesized, member-access precedence binds `.reduce` to the false
+    # branch only, so the true branch evaluates without writing `target`. The
+    # oracle parenthesizes the ternary (`scripts/upstream/compile-glsl.js`
+    # transforms.assign) so both branches copy into `target`; every branch of
+    # these shapes must store through, including the indexed slot
+    # (temporalAberration's history slots).
+    assert _ternary_surface(body, 1.0).tolist() == [np.float32(v) for v in expected_true]
+    assert _ternary_surface(body, 0.0).tolist() == [np.float32(v) for v in expected_false]
+
+
 def test_metal_division_matches_retained_m4_operands():
     from noisemaker_cpu.metal_division import metal_divide
 

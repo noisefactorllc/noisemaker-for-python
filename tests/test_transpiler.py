@@ -279,7 +279,7 @@ def test_local_vector_constructor_multiline_member_reads_are_evaluated_atomicall
     assert np.array_equal(surface.data, np.array([2.0, -1.0, 0.0, 1.0], dtype=np.float32))
 
 
-def test_indexed_vector_conditional_assignment_matches_js_true_branch_noop():
+def test_indexed_vector_conditional_assignment_writes_the_slot_from_both_branches():
     from noisemaker_cpu.kernel_loader import load_kernel
     from noisemaker_cpu.pass_runner import Ctx, run_pass
     from noisemaker_cpu.runtime import Runtime
@@ -302,7 +302,10 @@ def test_indexed_vector_conditional_assignment_matches_js_true_branch_noop():
 
     surface = run_pass(kernel, Ctx(Runtime()), 1, 1)
 
-    assert np.array_equal(surface.data, np.zeros(4, dtype=np.float32))
+    # The true branch stores too: the oracle parenthesizes the ternary before
+    # the `.reduce` accumulator write, so an empty history slot falls back to
+    # the live frame (temporalAberration's ramp-in) instead of staying zero.
+    assert np.array_equal(surface.data, np.array([1.0, 0.5, 0.25, 1.0], dtype=np.float32))
 
 
 def test_scalar_int_division_declarations_mirror_the_sibling_lowering():

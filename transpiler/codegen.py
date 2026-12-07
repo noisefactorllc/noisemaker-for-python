@@ -1159,15 +1159,19 @@ class CodeGen:
         base_op = None if op == "=" else op[:-1]
         tcode, tt = self.expr(target, scope)
         value = node["value"]
-        # Match glsl-transpiler's indexed-vector ternary emission: the true arm
-        # evaluates but does not copy, while the false arm reduces into the slot.
-        # temporalAberration's empty delay history observes this CPU quirk.
+        # glsl-transpiler lowers a whole-vector assignment with a ternary
+        # right-hand side as `cond ? a : b.reduce((res,el,i)=>(res[i] = el, res),
+        # target)` without parenthesizing the ternary: member-access precedence
+        # binds `.reduce` to the false branch only, so the true branch evaluates
+        # without writing the target. The oracle parenthesizes any ternary
+        # right-hand side before `.reduce(...)` (compile-glsl.js
+        # transforms.assign) so both branches copy into the target; select the
+        # arm first, then store it through the slot in place.
         if op == "=" and target["k"] == "index" and width_of(tt) > 1 and value["k"] == "cond":
             condition, _condition_type = self.expr(value["c"], scope)
             true_value, _true_type = self.expr(value["a"], scope)
             false_value, _false_type = self.expr(value["b"], scope)
-            false_assignment = f"({tcode}.__setitem__(slice(None), {false_value}), {tcode})[-1]"
-            return (f"({true_value} if {condition} else {false_assignment})", tt)
+            return (f"{tcode}[:] = ({true_value} if {condition} else {false_value})", tt)
         # The oracle stages hazardous whole-vector writes before assigning
         # components. Scalar temporaries preserve each expression's float64
         # precision until the final Float32Array store.
