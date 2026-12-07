@@ -125,24 +125,33 @@ def test_discrete_int_rounding_clamping_and_2_24_refusal():
         ("shaders 1", "1", "major"),
         ("shaders 1.0", "1.0", "minor"),
         ("shaders 1.0.353", "1.0.353", "patch"),
-        ("shaders 2", "2", "major"),
     ],
 )
 def test_shaders_pragma_parses_all_precisions_and_reaches_compiled_plan(
     pragma, expected_version, expected_precision
 ):
-    for src in (
-        f"search synth, filter\n{pragma}\nnoise().blur().write(o0)\nrender(o0)\n",
-        f"{pragma}\nsearch synth, filter\nnoise().blur().write(o0)\nrender(o0)\n",
-    ):
-        ast = parse_dsl(src)
-        assert ast["shaders"] is not None
-        assert ast["shaders"]["version"] == expected_version
-        assert ast["shaders"]["precision"] == expected_precision
+    src = f"search synth, filter\n{pragma}\nnoise().blur().write(o0)\nrender(o0)\n"
+    ast = parse_dsl(src)
+    assert ast["shaders"] is not None
+    assert ast["shaders"]["version"] == expected_version
+    assert ast["shaders"]["precision"] == expected_precision
 
-        plan = compile_dsl(src, _mini_effects())
-        assert plan["shaders"]["version"] == expected_version
-        assert plan["shaders"]["precision"] == expected_precision
+    plan = compile_dsl(src, _mini_effects())
+    assert plan["shaders"]["version"] == expected_version
+    assert plan["shaders"]["precision"] == expected_precision
+
+
+def test_shaders_pragma_enforces_1x_version_and_placement():
+    for bad in (
+        "shaders 1\nsearch synth\nnoise().write(o0)\nrender(o0)\n",
+        "search synth\nshaders 2\nnoise().write(o0)\nrender(o0)\n",
+        "search synth\nshaders 1.01\nnoise().write(o0)\nrender(o0)\n",
+        "search synth\nshaders 1.0 .353\nnoise().write(o0)\nrender(o0)\n",
+        "search synth\nshaders 1\nshaders 1.0\nnoise().write(o0)\nrender(o0)\n",
+        "search synth\nnoise().write(o0)\nshaders 1\nrender(o0)\n",
+    ):
+        with pytest.raises(DslError):
+            parse_dsl(bad)
 
 
 def test_inline_starters_compile_on_2x_and_reject_under_shaders_1x_precisions():

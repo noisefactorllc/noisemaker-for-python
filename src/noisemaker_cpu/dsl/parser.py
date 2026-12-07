@@ -9,9 +9,12 @@ enum-member identifiers, and canonical `read(oN)` surface references.
 from __future__ import annotations
 
 import math
+import re
 
 from .error import DslError
 from .tokenizer import tokenize_dsl
+
+_SHADERS_VERSION_RE = re.compile(r"^1(?:\.(?:0|[1-9][0-9]*)){0,2}$")
 
 
 class _BindingNode(dict):
@@ -83,34 +86,61 @@ class _Parser:
         self.current += 1
         return token
 
-    def parse_shaders_pragma(self):
+    def _is_shaders_directive_start(self):
         start = self.peek()
         if start["type"] != "identifier" or start["lexeme"] != "shaders":
+            return False
+        nxt = self.peek(1)
+        return not (nxt["type"] == "punctuation" and nxt["lexeme"] in ("(", "."))
+
+    def parse_shaders_pragma(self, ast):
+        start = self.peek()
+        if not self._is_shaders_directive_start():
             return None
         self.current += 1
+        if ast["shaders"] is not None:
+            raise DslError("Only one shaders directive is allowed per program", _location(start))
+        if ast["chains"] or ast["bindings"] or ast["render"] is not None:
+            raise DslError("'shaders' directive must appear before other statements", _location(start))
+        if not ast["search"]:
+            raise DslError("'shaders' directive must follow the search directive", _location(start))
         first = self.peek()
-        if first["type"] != "number":
-            raise DslError("Expected shader edition version after shaders", _location(first))
+        if first["type"] != "number" or first["line"] != start["line"]:
+            raise DslError(
+                "The shaders version must be a 1.x version (1, 1.0, or 1.0.353)",
+                _location(first),
+            )
+        prev = self.tokens[self.current]
         self.current += 1
-        version = first["lexeme"]
-        while True:
-            if self.match("."):
-                part = self.peek()
-                if part["type"] != "number":
-                    raise DslError("Expected version component in shaders directive", _location(part))
-                self.current += 1
-                version = f"{version}.{part['lexeme']}"
-            elif self.peek()["type"] == "number" and self.peek()["lexeme"].startswith("."):
-                part = self.peek()
-                self.current += 1
-                version = f"{version}{part['lexeme']}"
-            else:
-                break
+        version = prev["lexeme"]
+        while (
+            self.peek()["type"] == "number"
+            and self.peek()["lexeme"].startswith(".")
+            and self.peek()["line"] == prev["line"]
+            and self.peek()["column"] == prev["column"] + len(prev["lexeme"])
+        ):
+            prev = self.tokens[self.current]
+            self.current += 1
+            version = f"{version}{prev['lexeme']}"
+        trailing = self.peek()
+        if (
+            trailing["line"] == start["line"]
+            and trailing["type"] != "eof"
+            and not (trailing["type"] == "punctuation" and trailing["lexeme"] == ";")
+        ):
+            raise DslError(
+                f"Unexpected token '{trailing['lexeme']}' in shaders directive",
+                _location(trailing),
+            )
+        if not _SHADERS_VERSION_RE.match(version):
+            raise DslError(
+                f"The shaders version '{version}' must be a 1.x version (1, 1.0, or 1.0.353)",
+                _location(first),
+            )
         parts = version.split(".")
-        if len(parts) > 3 or any(not p.isdigit() for p in parts):
-            raise DslError(f"Invalid shaders version {version!r}", _location(first))
         precision = "major" if len(parts) == 1 else ("minor" if len(parts) == 2 else "patch")
-        self.match(";")
+        while self.match(";"):
+            continue
         return {"version": version, "precision": precision, "loc": _location(start)}
 
     def parse_program(self):
@@ -123,9 +153,8 @@ class _Parser:
             "render": None,
             "loc": _location(self.peek()),
         }
-        pragma = self.parse_shaders_pragma()
-        if pragma is not None:
-            ast["shaders"] = pragma
+        if self._is_shaders_directive_start():
+            self.parse_shaders_pragma(ast)
         if self.match("search"):
             while True:
                 namespace = self.peek()
@@ -138,13 +167,11 @@ class _Parser:
                 if not self.match(","):
                     break
             self.match(";")
-        pragma_after = self.parse_shaders_pragma()
-        if pragma_after is not None:
-            if ast["shaders"] is not None:
-                raise DslError("Duplicate shaders directive", pragma_after["loc"])
-            ast["shaders"] = pragma_after
         while not self.at_end():
             if self.match(";"):
+                continue
+            if self._is_shaders_directive_start():
+                ast["shaders"] = self.parse_shaders_pragma(ast)
                 continue
             if self.match("let"):
                 binding = self.parse_binding(self.previous())
