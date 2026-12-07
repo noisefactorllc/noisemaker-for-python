@@ -121,10 +121,11 @@ def _compile_oscillator(call, bindings, depth, resolving=None):
 
 
 class _CompileScope(dict):
-    def __init__(self, effects, search):
+    def __init__(self, effects, search, *, legacy_1x=False):
         super().__init__()
         self.effects = effects
         self.search = search
+        self.legacy_1x = legacy_1x
         self.pending = None
         self.inline_count = 0
         # Names of the program's lets that a later statement declares. Reading one
@@ -132,7 +133,7 @@ class _CompileScope(dict):
         self.pending_names = None
 
     def compile_inline_chain(self, chain):
-        compiled = _compile_chain(chain, self, self.search, self.effects, inline=True)
+        compiled = _compile_chain(chain, self, self.search, self.effects, inline=True, legacy_1x=self.legacy_1x)
         surface = f"inline:{self.inline_count}"
         self.inline_count += 1
         self.pending.append({"surface": surface, "chain": compiled})
@@ -304,7 +305,7 @@ def _is_enum_identifier(node, bindings, seen=None):
     return binding["kind"] == "value" and _is_enum_identifier(binding["expr"], bindings, seen)
 
 
-def _normalize_effect(effect_id, spec, args, bindings=None, raw_args=None):
+def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=None):
     """Map a call's arguments onto the effect's params, splitting value params
     (handed to render_effect) from surface bindings.
 
@@ -329,10 +330,17 @@ def _normalize_effect(effect_id, spec, args, bindings=None, raw_args=None):
     surfaces = {}
     provided = set()
     alias_migrated = set()
+    element_id = None
     if named:
         canonical_supplied = {arg["name"] for arg in args if arg["value"] is not _UNSUPPORTED_INPUT and arg["name"] is not None}
     for index, arg in enumerate(args):
         supplied = arg["name"] if named else (param_names[index] if index < len(param_names) else None)
+        if named and supplied == "_id":
+            value = arg["value"]
+            if not isinstance(value, str) or not value:
+                raise DslError('Parameter "_id" must be a non-empty string', arg["loc"])
+            element_id = value
+            continue
         name = aliases.get(supplied, supplied) if named else supplied
         if not name or name not in param_specs:
             bad = supplied if supplied else f"argument {index + 1}"
@@ -374,10 +382,22 @@ def _normalize_effect(effect_id, spec, args, bindings=None, raw_args=None):
             enum_root = _member_enum_root(pspec)
             if enum_root and enum_root in bindings:
                 params[name] = 0
+    return params, surfaces, provided, element_id
+
+
+def _normalize_effect(effect_id, spec, args, bindings=None, raw_args=None):
+    params, surfaces, _provided, _element_id = _normalize_effect_detailed(effect_id, spec, args, bindings, raw_args)
     return params, surfaces
 
 
-def _compile_chain(chain, bindings, search, effects, inline=False):
+def _first_unset_input(spec, provided, kinds):
+    for pname, pspec in (spec.get("params") or {}).items():
+        if pspec.get("type") in kinds and pname not in provided:
+            return pname
+    return None
+
+
+def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=False):
     steps = []
     has_image = False
     has_volume = False
@@ -442,9 +462,14 @@ def _compile_chain(chain, bindings, search, effects, inline=False):
             raise DslError(f'Unknown effect "{call["name"]}" in search namespaces {", ".join(namespaces)}', call["loc"])
         spec = effects[effect_id]
         domain = spec.get("domain", "image")
+        inline_starter = False
+        received_image = has_image
+        received_volume = has_volume
         if domain == "volume-generator":
             if index != 0 and not (spec.get("iterated") and has_volume):
-                raise DslError(f"Generator {effect_id} must begin a chain", call["loc"])
+                if legacy_1x or spec.get("starter") is not True:
+                    raise DslError(f"Generator {effect_id} must begin a chain", call["loc"])
+                inline_starter = True
             if index == 0:
                 starts_with_generator = True
             has_volume = True
@@ -467,21 +492,41 @@ def _compile_chain(chain, bindings, search, effects, inline=False):
             if not has_image:
                 raise DslError(f"{effect_id} requires a current image", call["loc"])
             open_loop = None
-        elif spec["kind"] == "generator":
+        elif spec["kind"] == "generator" or spec.get("starter") is True:
             if index != 0:
-                raise DslError(f"Generator {effect_id} must begin a chain", call["loc"])
-            starts_with_generator = True
+                if legacy_1x or spec.get("starter") is not True:
+                    raise DslError(f"Generator {effect_id} must begin a chain", call["loc"])
+                inline_starter = True
+            else:
+                starts_with_generator = True
             has_image = True
         elif not has_image:
-            requires_input_tex = any("inputTex" in (p.get("inputs") or {}).values() for p in spec["passes"])
+            passes = spec["passes"] if isinstance(spec["passes"], list) else list((spec["passes"] or {}).values())
+            requires_input_tex = any("inputTex" in (p.get("inputs") or {}).values() for p in passes)
             if requires_input_tex:
                 raise DslError(
                     f"{spec['kind']} {effect_id} requires an input; begin with a generator or read(oN)",
                     call["loc"],
                 )
             has_image = True
-        params, surfaces = _normalize_effect(effect_id, spec, args, bindings, call["args"])
+        params, surfaces, provided, element_id = _normalize_effect_detailed(
+            effect_id, spec, args, bindings, call["args"]
+        )
+        if inline_starter:
+            if received_image:
+                target_input = _first_unset_input(spec, provided, {"surface"})
+                if target_input is not None:
+                    surfaces[target_input] = "@current"
+            elif received_volume:
+                target_input = _first_unset_input(spec, provided, {"volume", "geometry"})
+                if target_input is not None:
+                    surfaces[target_input] = "@current"
         step = {"kind": "effect", "effect_id": effect_id, "params": params, "surfaces": surfaces, "loc": call["loc"]}
+        if inline_starter:
+            step["inline_starter"] = True
+        if element_id is not None:
+            step["element_id"] = element_id
+            step["state_key"] = f"id_{element_id}"
         if inline_chains:
             step["inlineChains"] = inline_chains
         steps.append(step)
@@ -535,7 +580,9 @@ def compile_dsl(source, effects, options=None):
     if len(ast["search"]) == 0:
         raise DslError("Missing required search directive", ast["loc"])
 
-    bindings = _CompileScope(effects, ast["search"])
+    shaders = ast.get("shaders")
+    legacy_1x = bool(shaders and shaders["version"].split(".")[0] == "1")
+    bindings = _CompileScope(effects, ast["search"], legacy_1x=legacy_1x)
     next_binding = 0
 
     def declare_through(chain_index):
@@ -551,7 +598,7 @@ def compile_dsl(source, effects, options=None):
         # every argument position reports a pending read, as upstream does.
         bindings.pending_names = {binding["name"] for binding in ast["bindings"][next_binding:]}
         try:
-            chains.append(_compile_chain(chain, bindings, ast["search"], effects))
+            chains.append(_compile_chain(chain, bindings, ast["search"], effects, legacy_1x=legacy_1x))
         finally:
             bindings.pending_names = None
     declare_through(float("inf"))
@@ -565,4 +612,4 @@ def compile_dsl(source, effects, options=None):
     if not render_surface:
         raise DslError("No render surface specified and no write() found - add render(oN) or write(oN)", ast["loc"])
 
-    return {"search": list(ast["search"]), "chains": chains, "render_surface": render_surface}
+    return {"search": list(ast["search"]), "shaders": shaders, "chains": chains, "render_surface": render_surface}

@@ -83,10 +83,41 @@ class _Parser:
         self.current += 1
         return token
 
+    def parse_shaders_pragma(self):
+        start = self.peek()
+        if start["type"] != "identifier" or start["lexeme"] != "shaders":
+            return None
+        self.current += 1
+        first = self.peek()
+        if first["type"] != "number":
+            raise DslError("Expected shader edition version after shaders", _location(first))
+        self.current += 1
+        version = first["lexeme"]
+        while True:
+            if self.match("."):
+                part = self.peek()
+                if part["type"] != "number":
+                    raise DslError("Expected version component in shaders directive", _location(part))
+                self.current += 1
+                version = f"{version}.{part['lexeme']}"
+            elif self.peek()["type"] == "number" and self.peek()["lexeme"].startswith("."):
+                part = self.peek()
+                self.current += 1
+                version = f"{version}{part['lexeme']}"
+            else:
+                break
+        parts = version.split(".")
+        if len(parts) > 3 or any(not p.isdigit() for p in parts):
+            raise DslError(f"Invalid shaders version {version!r}", _location(first))
+        precision = "major" if len(parts) == 1 else ("minor" if len(parts) == 2 else "patch")
+        self.match(";")
+        return {"version": version, "precision": precision, "loc": _location(start)}
+
     def parse_program(self):
         ast = {
             "kind": "DslProgram",
             "search": [],
+            "shaders": None,
             "bindings": [],
             "chains": [],
             "render": None,
@@ -104,6 +135,9 @@ class _Parser:
                 if not self.match(","):
                     break
             self.match(";")
+        pragma = self.parse_shaders_pragma()
+        if pragma is not None:
+            ast["shaders"] = pragma
         while not self.at_end():
             if self.match(";"):
                 continue

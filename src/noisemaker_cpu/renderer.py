@@ -16,6 +16,7 @@ import numpy as np
 
 from .adapters import get_adapter
 from .adapters._palette_data import PALETTE_DATA
+from .automation import _js_round
 from .automation import is_automation_value as _is_automation_value
 from .automation import is_finite_number as _is_finite_number
 from .automation import resolve_automation_uniform as _resolve_automation_uniform
@@ -200,6 +201,38 @@ def _check_param_range(spec: dict, name: str | None, value) -> None:
         raise ParameterRangeError(f'Parameter "{name}" must be at most {_bound_text(declared_max)}')
 
 
+DISCRETE_INT_LIMIT = 1 << 24
+
+
+def coerce_discrete_int(value, *, min_val=None, max_val=None, name: str | None = None, clamp: bool = False) -> int:
+    """Round a numeric value using JS Math.round semantics and enforce the 2^24 discrete integer bound."""
+    label = f'Parameter "{name}"' if name is not None else "Integer parameter"
+    if isinstance(value, bool):
+        number = float(int(value))
+    elif isinstance(value, (int, float, np.integer, np.floating)):
+        number = float(value.item() if isinstance(value, (np.integer, np.floating)) else value)
+    else:
+        try:
+            number = float(value)
+        except (TypeError, ValueError) as exc:
+            raise TypeError(f"{label} must be an integer") from exc
+    if not math.isfinite(number):
+        raise TypeError(f"{label} must be an integer")
+    if abs(number) >= DISCRETE_INT_LIMIT:
+        raise ParameterRangeError(f"{label} must have magnitude below 2^24 ({DISCRETE_INT_LIMIT})")
+    rounded = int(_js_round(number))
+    if rounded == 0:
+        rounded = 0
+    if abs(rounded) >= DISCRETE_INT_LIMIT:
+        raise ParameterRangeError(f"{label} must have magnitude below 2^24 ({DISCRETE_INT_LIMIT})")
+    if clamp:
+        if min_val is not None:
+            rounded = max(int(_js_round(float(min_val))), rounded)
+        if max_val is not None:
+            rounded = min(int(_js_round(float(max_val))), rounded)
+    return rounded
+
+
 def _coerce(spec: dict, value, name: str | None = None):
     t = spec["type"]
     if value is None:
@@ -254,11 +287,11 @@ def _coerce(spec: dict, value, name: str | None = None):
                     return 0  # CDN member with no inline choices: defaults are the 0th member
                 if not math.isfinite(parsed):
                     raise TypeError(f"{label} must be {expected}")
-                number = int(parsed)
+                number = coerce_discrete_int(parsed, name=name) if t == "int" else int(parsed)
         else:
             if isinstance(value, (float, np.floating)) and not math.isfinite(float(value)):
                 raise TypeError(f"{label} must be {expected}")
-            number = int(value)
+            number = coerce_discrete_int(value, name=name) if t == "int" else int(value)
         _check_param_range(spec, name, number)
         return number
     if t in ("bool", "boolean"):
@@ -1192,6 +1225,7 @@ class CpuRenderer:
 
     def __init__(self, *, on_sink_error=None):
         self.sink_manager = SinkManager(on_error=_report_sink_error if on_sink_error is None else on_sink_error)
+        self.state_buffers = {}
         self._sink_descriptor = {
             "width": 0,
             "height": 0,
@@ -1201,6 +1235,40 @@ class CpuRenderer:
             "fps": 60,
         }
         self._sinks_configured = False
+
+    @staticmethod
+    def key_of(step: dict, step_index: int) -> str | None:
+        if not isinstance(step, dict) or step.get("kind") != "effect":
+            return None
+        element_id = step.get("element_id")
+        if isinstance(element_id, str) and element_id:
+            return f"id_{element_id}"
+        return f"node_{step_index}"
+
+    def state_keys_of(self, step: dict, step_index: int, effect_spec: dict | None = None) -> dict[str, str] | None:
+        prefix = self.key_of(step, step_index)
+        if prefix is None:
+            return None
+        spec = effect_spec
+        if spec is None:
+            spec = _meta()["effects"].get(step.get("effect_id"))
+        if not isinstance(spec, dict):
+            return {}
+        textures = spec.get("textures") or {}
+        return {tex_name: f"{prefix}_{tex_name}" for tex_name in textures}
+
+    def move_state(self, from_keys: dict[str, str], to_keys: dict[str, str]) -> bool:
+        if not isinstance(from_keys, dict) or not isinstance(to_keys, dict):
+            return False
+        moved = False
+        for tex_name, old_key in from_keys.items():
+            new_key = to_keys.get(tex_name)
+            if not new_key or old_key == new_key:
+                continue
+            if old_key in self.state_buffers:
+                self.state_buffers[new_key] = self.state_buffers.pop(old_key)
+                moved = True
+        return moved
 
     def add_sink(self, sink):
         return self.sink_manager.add(sink)
