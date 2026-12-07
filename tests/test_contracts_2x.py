@@ -76,21 +76,42 @@ def _mini_effects():
 
 
 def test_preprocess_expands_hash_includes_and_fails_closed_on_missing_or_cyclic():
+    # Default built-in shared/hash.glsl expands without explicit includes and deduplicates.
+    builtin_src = (
+        '#version 300 es\n'
+        '#include "shared/hash.glsl"\n'
+        '#include "shared/hash.glsl"\n'
+        'void main() { uint x = nm_hash_u32(42u); }\n'
+    )
+    builtin_res = normalize(builtin_src)
+    assert builtin_res["source"].count("uint nm_hash_u32(uint u)") == 1
+    assert "uvec3 nm_pcg3d(uvec3 v)" in builtin_res["source"]
+    assert "#include" not in builtin_res["source"]
+
     includes = {
         "shared/hash.glsl": "uint nm_pcg(uint v) { return v * 747796405u + 2891336453u; }\n",
-        "a.glsl": '#include "b.glsl"\n',
-        "b.glsl": '#include "a.glsl"\n',
+        "shared/a.glsl": '#include "shared/b.glsl"\n',
+        "shared/b.glsl": '#include "shared/a.glsl"\n',
     }
     src = '#version 300 es\n#include "shared/hash.glsl"\nvoid main() { uint x = nm_pcg(1u); }\n'
     result = normalize(src, includes=includes)
     assert "uint nm_pcg(uint v)" in result["source"]
     assert "#include" not in result["source"]
 
-    with pytest.raises(FileNotFoundError, match=r"missing\.glsl"):
-        normalize('#include "missing.glsl"\nvoid main() {}\n', includes=includes)
+    with pytest.raises(FileNotFoundError, match=r"shared/missing\.glsl"):
+        normalize('#include "shared/missing.glsl"\nvoid main() {}\n', includes=includes)
 
     with pytest.raises(ValueError, match=r"[Cc]yclic"):
-        normalize('#include "a.glsl"\nvoid main() {}\n', includes=includes)
+        normalize('#include "shared/a.glsl"\nvoid main() {}\n', includes=includes)
+
+    for bad in (
+        '#include "../shared/hash.glsl"\nvoid main() {}\n',
+        '#include "other/hash.glsl"\nvoid main() {}\n',
+        '#include <shared/hash.glsl>\nvoid main() {}\n',
+        '#include "shared/hash.glsl" extra\nvoid main() {}\n',
+    ):
+        with pytest.raises(ValueError):
+            normalize(bad)
 
 
 def test_discrete_int_rounding_clamping_and_2_24_refusal():
