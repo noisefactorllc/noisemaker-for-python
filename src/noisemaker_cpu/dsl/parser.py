@@ -123,6 +123,9 @@ class _Parser:
             "render": None,
             "loc": _location(self.peek()),
         }
+        pragma = self.parse_shaders_pragma()
+        if pragma is not None:
+            ast["shaders"] = pragma
         if self.match("search"):
             while True:
                 namespace = self.peek()
@@ -135,9 +138,11 @@ class _Parser:
                 if not self.match(","):
                     break
             self.match(";")
-        pragma = self.parse_shaders_pragma()
-        if pragma is not None:
-            ast["shaders"] = pragma
+        pragma_after = self.parse_shaders_pragma()
+        if pragma_after is not None:
+            if ast["shaders"] is not None:
+                raise DslError("Duplicate shaders directive", pragma_after["loc"])
+            ast["shaders"] = pragma_after
         while not self.at_end():
             if self.match(";"):
                 continue
