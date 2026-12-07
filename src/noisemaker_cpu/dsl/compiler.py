@@ -467,7 +467,7 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
         received_volume = has_volume
         if domain == "volume-generator":
             if index != 0 and not (spec.get("iterated") and has_volume):
-                if legacy_1x or spec.get("starter") is not True:
+                if legacy_1x or spec.get("starter") is False:
                     raise DslError(f"Generator {effect_id} must begin a chain", call["loc"])
                 inline_starter = True
             if index == 0:
@@ -494,7 +494,7 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
             open_loop = None
         elif spec["kind"] == "generator" or spec.get("starter") is True:
             if index != 0:
-                if legacy_1x or spec.get("starter") is not True:
+                if legacy_1x or spec.get("starter") is False:
                     raise DslError(f"Generator {effect_id} must begin a chain", call["loc"])
                 inline_starter = True
             else:

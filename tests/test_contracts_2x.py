@@ -185,6 +185,17 @@ def test_inline_starters_compile_on_2x_and_reject_under_shaders_1x_precisions():
     assert plan_replace["chains"][0]["steps"][2]["effect_id"] == "synth/noise"
     assert plan_replace["chains"][0]["steps"][2]["inline_starter"] is True
 
+    # Real bundled catalog generators (which carry kind=="generator" without explicit starter: true)
+    # also compile and render inline on 2.x, and are rejected under shaders 1.x.
+    from noisemaker_cpu.renderer import render_dsl
+
+    inline_surface = render_dsl(
+        "search synth\nsolid(color: #f80).noise(seed: 7).write(o0)\nrender(o0)\n",
+        width=8,
+        height=8,
+    )
+    assert inline_surface.width == 8 and inline_surface.height == 8
+
     # Under all three shaders 1.x precisions, inline starters remain rejected.
     for pragma in ("shaders 1", "shaders 1.0", "shaders 1.0.353"):
         with pytest.raises(DslError, match="must begin a chain"):

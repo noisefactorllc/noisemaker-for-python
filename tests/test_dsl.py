@@ -255,7 +255,7 @@ def test_compile_typed_volume_chain_and_iterated_volume_generator():
         ),
         ("search synth3d\nvolumeSeed().write(o0)", "write(surface) requires a current image"),
         (
-            "search synth3d\nvolumeSeed().otherSeed().write(o0)",
+            "search synth3d\nshaders 1\nvolumeSeed().otherSeed().write(o0)",
             "Generator synth3d/otherSeed must begin a chain",
         ),
     ],
