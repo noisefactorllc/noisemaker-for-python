@@ -25,7 +25,12 @@ from .dsl import compile_dsl
 from .external_input import empty_mesh_data
 from .external_textures import external_data_surface
 from .frame_export import CpuFrameExportAdapter, FrameExportQueue
-from .iteration import compute_iteration_groups, is_particle_state_name, iteration_schedule
+from .iteration import (
+    compute_iteration_groups,
+    is_particle_state_name,
+    is_shared_global_texture,
+    iteration_schedule,
+)
 from .kernel_loader import KernelCache
 from . import legacy_1x as _legacy_1x
 from .mesh_render import get_mesh_op
@@ -1128,6 +1133,7 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
                 inherited = None
             else:
                 group_attachments["global_accum"] = inherited
+    legacy_1x = _legacy_1x.current_edition() is not None
     step_attachments = [{} for _ in group["steps"]]
     previous_outputs = [None] * len(group["steps"])
     for tick in iteration_schedule(time, iteration_count):
@@ -1163,7 +1169,12 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
                     pspec = params_def.get(pname)
                     if isinstance(pspec, dict) and pspec.get("type") == "surface" and inputs.get(pname) is not None:
                         particle_surfaces[pname] = inputs[pname]
-            attachments = {**step_attachments[index], **group_attachments}
+            shared_inputs = {
+                name: surface
+                for name, surface in group_attachments.items()
+                if is_shared_global_texture(effect, name, legacy_1x=legacy_1x)
+            }
+            attachments = {**step_attachments[index], **shared_inputs}
             iteration_current = _render_effect_once(
                 step["effect_id"],
                 params,
@@ -1181,13 +1192,13 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
             step_attachments[index] = {
                 name: surface
                 for name, surface in attachments.items()
-                if name != "global_accum" and not is_particle_state_name(name)
+                if not is_shared_global_texture(effect, name, legacy_1x=legacy_1x)
             }
             group_attachments.update(
                 {
                     name: surface
                     for name, surface in attachments.items()
-                    if name == "global_accum" or is_particle_state_name(name)
+                    if is_shared_global_texture(effect, name, legacy_1x=legacy_1x)
                 }
             )
             previous_outputs[index] = _chain_bundle(iteration_current)["image"]

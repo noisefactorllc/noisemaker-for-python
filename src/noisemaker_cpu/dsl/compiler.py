@@ -598,6 +598,22 @@ def _declare_binding(binding, bindings):
     bindings[binding["name"]] = {"kind": "value", "expr": value, "resolved": False, "value": None}
 
 
+def _overlay_user_effects(edition_effects, caller_effects):
+    if not isinstance(caller_effects, dict) or caller_effects is edition_effects:
+        return edition_effects
+    user_entries = {
+        key: value
+        for key, value in caller_effects.items()
+        if (isinstance(key, str) and (key.startswith("user/") or key.startswith("user.")))
+        or (isinstance(value, dict) and value.get("namespace") == "user")
+    }
+    if not user_entries:
+        return edition_effects
+    merged = dict(edition_effects)
+    merged.update(user_entries)
+    return merged
+
+
 def compile_dsl(source, effects, options=None):
     opts = options or {}
     ast = parse_dsl(source, opts)
@@ -617,7 +633,7 @@ def compile_dsl(source, effects, options=None):
                 f"Legacy 1.x shader edition '{ver}' is unavailable; supply a bundled or custom 1.x provider",
                 ast["loc"],
             )
-        active_effects = edition["effects"]
+        active_effects = _overlay_user_effects(edition["effects"], effects)
         shaders_edition = {
             "requested_version": edition["requested_version"],
             "resolved_version": edition["resolved_version"],

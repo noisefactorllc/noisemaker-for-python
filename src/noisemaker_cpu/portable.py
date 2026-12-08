@@ -9,14 +9,15 @@ SUPPORTED_PORTABLE_VERSIONS = (2,)
 def assert_supported_portable_definition(definition, effect_id: str = "<effect>"):
     """Validate that a Portable effect package declares a supported format and version.
 
-    Legacy definitions without ``format`` or ``version`` fields pass through unchanged.
+    Legacy non-portable definitions omitting ``format`` pass through unchanged
+    regardless of any unrelated ``version`` metadata.
     """
     if not isinstance(definition, dict):
         raise TypeError(f"{effect_id}: effect definition must be a mapping")
+    if "format" not in definition:
+        return definition
     fmt = definition.get("format")
     version = definition.get("version")
-    if fmt is None and version is None:
-        return definition
     if fmt != SUPPORTED_PORTABLE_FORMAT:
         raise ValueError(f"{effect_id}: unsupported portable format {fmt!r}")
     if isinstance(version, bool) or not isinstance(version, int) or version not in SUPPORTED_PORTABLE_VERSIONS:

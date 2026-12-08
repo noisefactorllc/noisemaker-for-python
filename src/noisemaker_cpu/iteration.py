@@ -6,10 +6,52 @@ import re
 
 ITERATION_DELTA_TIME = 1 / 600
 _PARTICLE_STATE = re.compile(r"^global_(xyz|vel|rgba|life_data)$|^global_.*_trail$|^global_[a-z]+_base_color$")
+SHARED_PARTICLE_RESOURCES = frozenset({"global_xyz", "global_vel", "global_rgba"})
 
 
 def is_particle_state_name(name) -> bool:
     return isinstance(name, str) and _PARTICLE_STATE.fullmatch(name) is not None
+
+
+def cooperating_group_for(definition, tex_name):
+    """Return the cooperatingGroups entry declaring ``tex_name``, if any."""
+    if not isinstance(definition, dict) or not isinstance(tex_name, str):
+        return None
+    groups = definition.get("cooperatingGroups")
+    if not isinstance(groups, list):
+        return None
+    for entry in groups:
+        if isinstance(entry, dict) and isinstance(entry.get("resources"), dict) and tex_name in entry["resources"]:
+            return entry
+    return None
+
+
+def is_shared_global_texture(definition, tex_name, *, legacy_1x: bool = False) -> bool:
+    """Return True iff ``tex_name`` is shared across steps in an iteration group.
+
+    In 2.x, only declared ``cooperatingGroups`` resources (or, for pre-metadata
+    built-ins lacking ``cooperatingGroups``, the shared particle state trio
+    ``global_xyz``/``global_vel``/``global_rgba``, ``global_accum``, and
+    ``global_mesh0_*``) are shared. Private behavior/renderer globals such as
+    ``global_flow_base_color``, ``global_life_data``, and ``global_points_trail``
+    remain isolated per step instance. Under ``shaders 1*`` legacy editions,
+    legacy particle globals keep their 1.x group-sharing behavior.
+    """
+    if not isinstance(tex_name, str) or not tex_name.startswith("global_"):
+        return False
+    if legacy_1x:
+        return (
+            tex_name == "global_accum"
+            or is_particle_state_name(tex_name)
+            or tex_name.startswith("global_mesh0_")
+        )
+    if isinstance(definition, dict) and isinstance(definition.get("cooperatingGroups"), list):
+        return cooperating_group_for(definition, tex_name) is not None
+    return (
+        tex_name in SHARED_PARTICLE_RESOURCES
+        or tex_name == "global_accum"
+        or tex_name.startswith("global_mesh0_")
+    )
 
 
 def _declares_xyz(step, effects):

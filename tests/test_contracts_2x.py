@@ -393,6 +393,8 @@ def test_portable_v2_format_admission_and_object_keyed_passes():
     assert SUPPORTED_PORTABLE_VERSIONS == (2,)
     assert_supported_portable_definition({"format": "noisemaker-portable-effect", "version": 2}, "synth/b")
     assert_supported_portable_definition({"name": "Legacy", "passes": []}, "synth/legacy")
+    # Legacy non-portable definitions omitting `format` pass even with unrelated `version` metadata.
+    assert_supported_portable_definition({"name": "LegacyWithVersion", "version": 1, "passes": []}, "synth/legacy_v1")
 
     for bad_ver in (1, 3):
         with pytest.raises(ValueError, match="unsupported portable format version"):
@@ -400,10 +402,119 @@ def test_portable_v2_format_admission_and_object_keyed_passes():
                 {"format": "noisemaker-portable-effect", "version": bad_ver}, f"synth/v{bad_ver}"
             )
     with pytest.raises(ValueError, match="unsupported portable format"):
+        assert_supported_portable_definition({"format": None, "version": 2}, "synth/null_fmt")
+    with pytest.raises(ValueError, match="unsupported portable format"):
         assert_supported_portable_definition({"format": "other-format", "version": 2}, "synth/other")
 
     passes = normalize_passes({"main": {"program": "main", "inputs": {}}, "post": {"program": "post", "inputs": {}}})
     assert [(p["name"], p["program"]) for p in passes] == [("main", "main"), ("post", "post")]
+
+
+def test_shaders_1x_overlays_caller_user_effects_without_mutating_edition():
+    from noisemaker_cpu import legacy_1x
+
+    user_fx = {
+        "namespace": "user",
+        "func": "customFx",
+        "kind": "filter",
+        "domain": "image",
+        "format": "noisemaker-portable-effect",
+        "version": 2,
+        "params": {},
+        "textures": {},
+        "passes": [],
+    }
+    caller_effects = {"user/customFx": user_fx}
+    for pragma in ("1", "1.0", "1.0.353"):
+        edition = legacy_1x.resolve(pragma)
+        assert "user/customFx" not in edition["effects"]
+        plan = compile_dsl(
+            f"search synth, user\nshaders {pragma}\nnoise(seed: 1).customFx().write(o0)\nrender(o0)\n",
+            caller_effects,
+        )
+        assert plan["legacy_1x"] is True
+        step_ids = [step["effect_id"] for step in plan["chains"][0]["steps"] if step["kind"] == "effect"]
+        assert step_ids == ["synth/noise", "user/customFx"]
+        assert "user/customFx" not in edition["effects"]
+
+
+def test_2x_isolates_private_particle_globals_per_step_instance():
+    from noisemaker_cpu import renderer as renderer_mod
+    from noisemaker_cpu.iteration import cooperating_group_for, is_shared_global_texture
+
+    flow_def = renderer_mod._meta()["effects"]["points/flow"]
+    render_def = renderer_mod._meta()["effects"]["render/pointsRender"]
+
+    # 2.x: shared trio stays shared; private behavior/renderer globals stay isolated per step.
+    for shared_name in ("global_xyz", "global_vel", "global_rgba", "global_accum"):
+        assert is_shared_global_texture(flow_def, shared_name, legacy_1x=False) is True
+    for private_name in ("global_flow_base_color", "global_life_data", "global_points_trail"):
+        assert is_shared_global_texture(flow_def, private_name, legacy_1x=False) is False
+        assert is_shared_global_texture(render_def, private_name, legacy_1x=False) is False
+        assert is_shared_global_texture(flow_def, private_name, legacy_1x=True) is True
+
+    explicit_def = {
+        "cooperatingGroups": [
+            {"group": "particles", "role": "reader-writer", "resources": {"global_xyz": "read-write"}}
+        ]
+    }
+    assert cooperating_group_for(explicit_def, "global_xyz")["group"] == "particles"
+    assert is_shared_global_texture(explicit_def, "global_xyz", legacy_1x=False) is True
+    assert is_shared_global_texture(explicit_def, "global_flow_base_color", legacy_1x=False) is False
+
+    # End-to-end 2.x iteration group: two flow() and two pointsRender() steps share
+    # global_xyz/vel/rgba while keeping distinct global_flow_base_color & global_points_trail surfaces.
+    records: list[tuple[str, dict[str, int], dict[str, int]]] = []
+    orig_render_once = renderer_mod._render_effect_once
+
+    def spy_render_once(effect_id, params=None, inputs=None, *args, attachments=None, **kwargs):
+        before = {k: id(v) for k, v in attachments.items()} if attachments is not None else None
+        res = orig_render_once(effect_id, params, inputs, *args, attachments=attachments, **kwargs)
+        if attachments is not None:
+            after = {k: id(v) for k, v in attachments.items()}
+            records.append((effect_id, before, after))
+        return res
+
+    renderer_mod._render_effect_once = spy_render_once
+    try:
+        out = renderer_mod.render_dsl(
+            "search synth, render, points\n"
+            "noise(seed: 1, speed: 0).pointsEmit(stateSize: 64, iterationCount: 2)"
+            ".flow().flow().pointsRender().pointsRender().write(o0)\n"
+            "render(o0)\n",
+            width=8,
+            height=8,
+            seed=1,
+            time=0.0,
+        )
+    finally:
+        renderer_mod._render_effect_once = orig_render_once
+
+    assert out.width == 8 and out.height == 8
+    # 2 frames x 5 steps (pointsEmit, flow#1, flow#2, pointsRender#1, pointsRender#2)
+    assert len(records) == 10
+    _, f0_flow1_in, f0_flow1_out = records[1]
+    _, f0_flow2_in, f0_flow2_out = records[2]
+    _, f0_pr1_in, f0_pr1_out = records[3]
+    _, f0_pr2_in, f0_pr2_out = records[4]
+    _, f1_flow1_in, _ = records[6]
+    _, f1_flow2_in, _ = records[7]
+    _, f1_pr1_in, _ = records[8]
+    _, f1_pr2_in, _ = records[9]
+    # Shared particle state threads across steps: flow#2 receives flow#1's written global_xyz.
+    assert f0_flow2_in["global_xyz"] == f0_flow1_out["global_xyz"]
+    assert f0_pr1_in["global_xyz"] == f0_flow2_out["global_xyz"]
+    # Private behavior/renderer globals stay isolated per step on frame 0 and persist per step on frame 1.
+    assert "global_flow_base_color" not in f0_flow1_in
+    assert "global_flow_base_color" not in f0_flow2_in
+    assert f0_flow1_out["global_flow_base_color"] != f0_flow2_out["global_flow_base_color"]
+    assert f1_flow1_in["global_flow_base_color"] == f0_flow1_out["global_flow_base_color"]
+    assert f1_flow2_in["global_flow_base_color"] == f0_flow2_out["global_flow_base_color"]
+    assert "global_points_trail" not in f0_pr1_in
+    assert "global_points_trail" not in f0_pr2_in
+    assert f0_pr1_out["global_points_trail"] != f0_pr2_out["global_points_trail"]
+    assert f1_pr1_in["global_points_trail"] == f0_pr1_out["global_points_trail"]
+    assert f1_pr2_in["global_points_trail"] == f0_pr2_out["global_points_trail"]
 
 
 def test_particle_surface_forwarding_and_explicit_overrides():
