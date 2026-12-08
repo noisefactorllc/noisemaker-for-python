@@ -406,6 +406,49 @@ def test_portable_v2_format_admission_and_object_keyed_passes():
     with pytest.raises(ValueError, match="unsupported portable format"):
         assert_supported_portable_definition({"format": "other-format", "version": 2}, "synth/other")
 
+    # Authoritative tiling-spec and loopLevel validation.
+    assert_supported_portable_definition(
+        {
+            "format": "noisemaker-portable-effect",
+            "version": 2,
+            "tiling": "overlap",
+            "samplingRadius": {
+                "max": [
+                    {"px": 4, "renderScale": True},
+                    {"param": "radius", "scale": 1.5, "add": 1, "min": 0, "max": 16, "abs": True, "renderScale": True},
+                ]
+            },
+            "loopLevel": "noise",
+            "globals": {"radius": {"type": "float", "default": 2}},
+        },
+        "user/ok_overlap",
+    )
+    assert_supported_portable_definition(
+        {"format": "noisemaker-portable-effect", "version": 2, "tiling": "none", "tilingReason": "stateful", "loopLevel": "exact"},
+        "user/ok_none",
+    )
+    for label, extra in (
+        ("invalid tiling", {"tiling": "seamless"}),
+        ("overlap missing samplingRadius", {"tiling": "overlap"}),
+        ("overlap with tilingReason", {"tiling": "overlap", "samplingRadius": 1, "tilingReason": "nope"}),
+        ("overlap negative radius", {"tiling": "overlap", "samplingRadius": -1}),
+        ("overlap empty radius object", {"tiling": "overlap", "samplingRadius": {}}),
+        ("overlap mixed px/param", {"tiling": "overlap", "globals": {"r": {"type": "float"}}, "samplingRadius": {"px": 2, "param": "r"}}),
+        ("overlap unknown param", {"tiling": "overlap", "globals": {"r": {"type": "float"}}, "samplingRadius": {"param": "missing"}}),
+        ("overlap min>max", {"tiling": "overlap", "globals": {"r": {"type": "float"}}, "samplingRadius": {"param": "r", "min": 5, "max": 2}}),
+        ("overlap empty max array", {"tiling": "overlap", "samplingRadius": {"max": []}}),
+        ("exact non-zero radius", {"tiling": "exact", "samplingRadius": 2}),
+        ("exact with tilingReason", {"tiling": "exact", "tilingReason": "nope"}),
+        ("none missing tilingReason", {"tiling": "none"}),
+        ("none with samplingRadius", {"tiling": "none", "tilingReason": "stateful", "samplingRadius": 1}),
+        ("samplingRadius without tiling", {"samplingRadius": 1}),
+        ("invalid loopLevel", {"loopLevel": "frame"}),
+    ):
+        with pytest.raises(ValueError, match="user/"):
+            assert_supported_portable_definition(
+                {"format": "noisemaker-portable-effect", "version": 2, **extra}, f"user/{label}"
+            )
+
     passes = normalize_passes({"main": {"program": "main", "inputs": {}}, "post": {"program": "post", "inputs": {}}})
     assert [(p["name"], p["program"]) for p in passes] == [("main", "main"), ("post", "post")]
 
@@ -494,8 +537,8 @@ def test_2x_isolates_private_particle_globals_per_step_instance():
     for non_inferred in (
         {"namespace": "filter", "func": "custom", "textures": {"global_accum": {}}},
         {"namespace": "render", "func": "v2Loop", "loopRole": "begin", "format": "noisemaker-portable-effect", "version": 2},
-        {"namespace": "points", "func": "v2Flow", "tiling": "none"},
-        {"namespace": "render", "func": "v2Render", "loopLevel": "frame"},
+        {"namespace": "points", "func": "v2Flow", "tiling": "none", "tilingReason": "stateful"},
+        {"namespace": "render", "func": "v2Render", "loopLevel": "noise"},
     ):
         assert is_shared_global_texture(non_inferred, "global_accum", legacy_1x=False) is False
         assert is_shared_global_texture(non_inferred, "global_xyz", legacy_1x=False) is False
