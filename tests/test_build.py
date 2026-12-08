@@ -1373,3 +1373,72 @@ def test_bundled_points_catalog_carries_published_texture_param_contract():
     assert "diffuseTex" not in emit["params"]
     init = next(p for p in emit["passes"] if p["program"] == "init")
     assert init["inputs"]["inputTex"] == "inputTex"
+
+
+def test_adapt_source_is_idempotent_on_2x_upstream_shader_shapes_and_fails_closed():
+    """Already-landed 2.x upstream shader forms pass _adapt_source without
+    duplication, while unrecognized drift still raises ValueError."""
+    import pytest
+
+    hsv_wrapped = (
+        "    } else {\n"
+        "        // wrapped last sector\n"
+        "        rgb = vec3(c, 0.0, x);\n"
+        "    }"
+    )
+    assert build_module._adapt_source("filter/feedback", "feedback", hsv_wrapped) == hsv_wrapped
+    assert build_module._adapt_source("classicNoisedeck/bitEffects", "bitEffects", hsv_wrapped) == hsv_wrapped
+
+    ns_2x = "uint s = nm_seed_u32(seed);\nfloat r = nm_rand_f32(s, 0u);"
+    assert build_module._adapt_source("synth/navierStokes", "nsSplat", ns_2x) == ns_2x
+    with pytest.raises(ValueError, match="navierStokes hash11 source changed"):
+        build_module._adapt_source("synth/navierStokes", "nsSplat", "float r = 0.0;")
+
+    glitch_2x = (
+        "color = glitch(uv);\n"
+        "    color.rgb = floor(clamp(color.rgb, 0.0, 1.0) * 255.0 + 0.5) / 255.0;"
+    )
+    assert build_module._adapt_source("classicNoisedeck/glitch", "glitch", glitch_2x) == glitch_2x
+
+    crt_2x = (
+        "vec3 effectColor8 = floor(clamp(color, 0.0, 1.0) * 255.0 + 0.5) / 255.0;\n"
+        "    color = mix(base_color, effectColor8, alphaVal);"
+    )
+    assert build_module._adapt_source("filter/crt", "crt", crt_2x) == crt_2x
+    with pytest.raises(ValueError, match="crt canonical mix pattern changed"):
+        build_module._adapt_source("filter/crt", "crt", "color = base_color;")
+
+    glyph_2x = "bool isTileRendering = any(notEqual(fullResolution, resolution));"
+    assert build_module._adapt_source("filter/glyphMap", "glyphMap", glyph_2x) == glyph_2x
+
+    poly_2x = "float m = smoothing > 0.0 ? smoothstep(radius, radius - smoothing, d) : float(d < radius);"
+    assert build_module._adapt_source("synth/polygon", "shape", poly_2x) == poly_2x
+    with pytest.raises(ValueError, match="polygon degenerate smoothing source changed"):
+        build_module._adapt_source("synth/polygon", "shape", "float m = 0.0;")
+
+    landscape_2x = (
+        "bool voxelOccupied(ivec3 cell) { return false; }\n"
+        "vec3 exposedFace(ivec3 cell, bvec3 crossed, ivec3 toward, vec3 normal) { return normal; }\n"
+        "bvec3 crossed = bvec3(false);\n"
+        "vec3 worldNormal = forwardRotation(exposedFace(cell, crossed, stepDir, normal));\n"
+    )
+    assert build_module._adapt_source("render/renderLandscape3d", "landscape", landscape_2x) == landscape_2x
+
+    hg_2x = (
+        "uniform float heightOffset;\nuniform float aspectInv;\n"
+        "float gridDepth = gridScale * aspectInv;\n"
+        "        (0.5 - uv.y) * gridDepth, 1.0);"
+    )
+    assert build_module._adapt_source("points/heightGrid", "agent", hg_2x) == hg_2x
+
+    hm_2x = (
+        "uniform float baseHeight;\nuniform float aspect;\nuniform float aspectInv;\n"
+        "ivec2 terrainSpan() { return ivec2(1); }\n"
+        "ivec2 terrainColumn(ivec2 column) { return column; }\n"
+        "bool inTerrain(ivec2 column) { return true; }\n"
+        "float columnHeight(ivec2 column) {\n"
+        "    if (!inTerrain(column)) return 0.0;\n"
+        "}\n"
+    )
+    assert build_module._adapt_source("synth3d/heightmap3d", "precompute", hm_2x) == hm_2x
+

@@ -136,6 +136,12 @@ _HSV2RGB_LAST_SECTOR_NEW = (
     "        rgb = vec3(c, 0.0, x);\n"
     "    }"
 )
+_HSV2RGB_LAST_SECTOR_WRAPPED_RE = re.compile(
+    r"    \} else \{\n"
+    r"(?:        //[^\n]*\n)*"
+    r"        rgb = vec3\(c, 0\.0, x\);\n"
+    r"    \}"
+)
 
 
 def _adapt_source(effect_id: str, program: str, source: str) -> str:
@@ -170,9 +176,12 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
     # h = 0.0 instead of black. The locked CDN build predates both revisions.
     # filter/adjust's chain is written that way natively and stays untouched.
     if f"{effect_id}:{program}" in _HSV2RGB_LAST_SECTOR_WRAP_KEYS:
-        if source.count(_HSV2RGB_LAST_SECTOR_OLD) != 1:
+        if source.count(_HSV2RGB_LAST_SECTOR_OLD) == 1:
+            source = source.replace(_HSV2RGB_LAST_SECTOR_OLD, _HSV2RGB_LAST_SECTOR_NEW)
+        elif source.count(_HSV2RGB_LAST_SECTOR_OLD) == 0 and _HSV2RGB_LAST_SECTOR_WRAPPED_RE.search(source):
+            pass
+        else:
             raise ValueError(f"{effect_id}:{program} hsv2rgb last-sector source changed")
-        source = source.replace(_HSV2RGB_LAST_SECTOR_OLD, _HSV2RGB_LAST_SECTOR_NEW)
 
     # Upstream Noisemaker d0ed94ae selects the prng() sign fold with a boolean
     # mix instead of three float ternaries ("Select prng() sign folds with a
@@ -202,9 +211,12 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
     )
     if effect_id == "synth/navierStokes" and program == "nsSplat":
         old = "return fract(sin(x * 12.9898) * 43758.5453);"
-        if source.count(old) != 1:
+        if source.count(old) == 1:
+            source = source.replace(old, "return fract(float(float(sin(float(float(x) * 12.9898))) * 43758.5453));")
+        elif source.count(old) == 0 and "nm_rand_f32(" in source and "nm_seed_u32(" in source:
+            pass
+        else:
             raise ValueError("navierStokes hash11 source changed")
-        source = source.replace(old, "return fract(float(float(sin(float(float(x) * 12.9898))) * 43758.5453));")
     if effect_id == "filter/extrude":
         replacements = [
             ("float s = 1.0 + h * (depth / 100.0) * 0.4;", "float s = float(1.0 + h * (depth / 100.0) * 0.4);"),
@@ -340,7 +352,8 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
         quantize = "color.rgb = floor(clamp(color.rgb, 0.0, 1.0) * 255.0 + 0.5) / 255.0;"
         if source.count(glitch_call) != 1:
             raise ValueError("glitch canonical call pattern changed")
-        source = source.replace(glitch_call, glitch_call + "\n    " + quantize)
+        if quantize not in source:
+            source = source.replace(glitch_call, glitch_call + "\n    " + quantize)
     if effect_id == "synth/testPattern" and program == "testPattern":
         # Mirror the sibling's compile-glsl.js restoreIntegerDivision addition
         # (GAP-035): testPattern's numbered checkerboard divides an int digit
@@ -357,13 +370,16 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
         # blending it with base_color; same locked-build constraint as
         # classicNoisedeck/glitch above.
         crt_mix = "color = mix(base_color, color, alphaVal);"
-        if source.count(crt_mix) != 1:
-            raise ValueError("crt canonical mix pattern changed")
-        source = source.replace(
-            crt_mix,
+        crt_mix_new = (
             "vec3 effectColor8 = floor(clamp(color, 0.0, 1.0) * 255.0 + 0.5) / 255.0;\n"
-            "    color = mix(base_color, effectColor8, alphaVal);",
+            "    color = mix(base_color, effectColor8, alphaVal);"
         )
+        if source.count(crt_mix) == 1:
+            source = source.replace(crt_mix, crt_mix_new)
+        elif source.count(crt_mix) == 0 and source.count(crt_mix_new) == 1:
+            pass
+        else:
+            raise ValueError("crt canonical mix pattern changed")
     if effect_id == "classicNoisedeck/effects" and program == "effects":
         # Upstream Noisemaker 6cb1a3c3 makes the classicNoisedeck effect stack
         # tile-aware: the block grids (pixellate, checkerboard dither, stripe
@@ -423,11 +439,14 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
              "vec2 imageSize = fullResolution;", 1),
         ]
         for old, new, count in tile_rules:
-            if source.count(old) != count:
+            if source.count(old) == count:
+                source = source.replace(old, new)
+            elif source.count(old) == 0 and source.count(new) == count:
+                continue
+            else:
                 raise ValueError(
                     f"classicNoisedeck/effects tile-awareness source changed: {old!r}"
                 )
-            source = source.replace(old, new)
     if effect_id == "filter/glyphMap" and program == "glyphMap":
         # Upstream Noisemaker 6cb1a3c3 detects tiling from the full-image size
         # differing from the local render size instead of from tileOffset:
@@ -436,12 +455,13 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
         # output is unchanged. Same locked-build constraint as
         # classicNoisedeck/effects above.
         is_tile = "bool isTileRendering = length(tileOffset) > 0.0;"
-        if source.count(is_tile) != 1:
+        is_tile_new = "bool isTileRendering = any(notEqual(fullResolution, resolution));"
+        if source.count(is_tile) == 1:
+            source = source.replace(is_tile, is_tile_new)
+        elif source.count(is_tile) == 0 and source.count(is_tile_new) == 1:
+            pass
+        else:
             raise ValueError("glyphMap tiling detection source changed")
-        source = source.replace(
-            is_tile,
-            "bool isTileRendering = any(notEqual(fullResolution, resolution));",
-        )
     if effect_id == "synth/polygon" and program == "shape":
         # Upstream Noisemaker 6cb1a3c3 special-cases the degenerate
         # smoothing=0 edge: GLSL smoothstep is undefined when edge0 == edge1.
@@ -450,13 +470,16 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
         # on the radius boundary renders background. Same locked-build
         # constraint as classicNoisedeck/effects above.
         degenerate = "float m = smoothstep(radius, radius - smoothing, d);"
-        if source.count(degenerate) != 1:
-            raise ValueError("polygon degenerate smoothing source changed")
-        source = source.replace(
-            degenerate,
+        degenerate_new = (
             "float m = smoothing > 0.0 ? smoothstep(radius, radius - smoothing, d)"
-            " : float(d < radius);",
+            " : float(d < radius);"
         )
+        if source.count(degenerate) == 1:
+            source = source.replace(degenerate, degenerate_new)
+        elif source.count(degenerate) == 0 and source.count(degenerate_new) == 1:
+            pass
+        else:
+            raise ValueError("polygon degenerate smoothing source changed")
     if effect_id == "render/renderLandscape3d" and program == "landscape":
         # Upstream Noisemaker 7f3721e9 breaks voxel edge ties by exposure: a
         # DDA step that crosses two boundaries at one distance enters the cell
@@ -540,10 +563,18 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
                 "        crossed = lessThanEqual(nextT, vec3(distance));",
             ),
         ]
-        for old, new in replacements:
-            if source.count(old) != 1:
-                raise ValueError("renderLandscape3d exposed-face source changed")
-            source = source.replace(old, new)
+        if all(source.count(old) == 1 for old, _ in replacements):
+            for old, new in replacements:
+                source = source.replace(old, new)
+        elif (
+            "bool voxelOccupied(ivec3 cell)" in source
+            and "vec3 exposedFace(ivec3 cell, bvec3 crossed, ivec3 toward, vec3 normal)" in source
+            and "bvec3 crossed = bvec3(false);" in source
+            and "exposedFace(cell, crossed, " in source
+        ):
+            pass
+        else:
+            raise ValueError("renderLandscape3d exposed-face source changed")
     if effect_id == "points/heightGrid" and program == "agent":
         # Upstream Noisemaker 75027859 keeps the height grid's depth in the
         # frame's proportions: the Z coordinate scales by the frame's aspect
@@ -567,10 +598,17 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
                 "        (0.5 - uv.y) * gridDepth, 1.0);",
             ),
         ]
-        for old, new in replacements:
-            if source.count(old) != 1:
-                raise ValueError("heightGrid aspect source changed")
-            source = source.replace(old, new)
+        if all(source.count(old) == 1 for old, _ in replacements):
+            for old, new in replacements:
+                source = source.replace(old, new)
+        elif (
+            "uniform float aspectInv;\n" in source
+            and "float gridDepth = gridScale * aspectInv;" in source
+            and "(0.5 - uv.y) * gridDepth, 1.0);" in source
+        ):
+            pass
+        else:
+            raise ValueError("heightGrid aspect source changed")
     if effect_id == "synth3d/heightmap3d" and program == "precompute":
         # Upstream Noisemaker 478f94ea keeps the terrain in the frame's
         # proportions: the volume's column lattice maps onto the image's
@@ -617,10 +655,19 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
                 "    vec3 rgb = texelFetch(",
             ),
         ]
-        for old, new in replacements:
-            if source.count(old) != 1:
-                raise ValueError("heightmap3d terrain aspect source changed")
-            source = source.replace(old, new)
+        if all(source.count(old) == 1 for old, _ in replacements):
+            for old, new in replacements:
+                source = source.replace(old, new)
+        elif (
+            "uniform float aspect;\nuniform float aspectInv;\n" in source
+            and "ivec2 terrainSpan()" in source
+            and "ivec2 terrainColumn(ivec2 column)" in source
+            and "bool inTerrain(ivec2 column)" in source
+            and "if (!inTerrain(column)) return 0.0;" in source
+        ):
+            pass
+        else:
+            raise ValueError("heightmap3d terrain aspect source changed")
     # The sibling's adaptCanonicalSource also temps matrix self-assignments
     # (`v = matN(...) * v;`) before the transpiler sees them, so the multiply
     # reads the pre-assignment vector.
