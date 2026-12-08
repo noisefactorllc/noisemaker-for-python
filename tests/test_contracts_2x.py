@@ -442,16 +442,63 @@ def test_2x_isolates_private_particle_globals_per_step_instance():
     from noisemaker_cpu import renderer as renderer_mod
     from noisemaker_cpu.iteration import cooperating_group_for, is_shared_global_texture
 
-    flow_def = renderer_mod._meta()["effects"]["points/flow"]
-    render_def = renderer_mod._meta()["effects"]["render/pointsRender"]
+    effects = renderer_mod._meta()["effects"]
+    flow_def = effects["points/flow"]
+    render_def = effects["render/pointsRender"]
+    loop_begin_def = effects["render/loopBegin"]
+    loop_end_def = effects["render/loopEnd"]
+    mesh_render_def = effects["render/meshRender"]
 
-    # 2.x: shared trio stays shared; private behavior/renderer globals stay isolated per step.
-    for shared_name in ("global_xyz", "global_vel", "global_rgba", "global_accum"):
+    # Pre-metadata built-in points/render definitions share only their family resources.
+    for shared_name in ("global_xyz", "global_vel", "global_rgba"):
         assert is_shared_global_texture(flow_def, shared_name, legacy_1x=False) is True
+        assert is_shared_global_texture(render_def, shared_name, legacy_1x=False) is True
+    assert is_shared_global_texture(loop_begin_def, "global_accum", legacy_1x=False) is True
+    assert is_shared_global_texture(loop_end_def, "global_accum", legacy_1x=False) is True
+    assert is_shared_global_texture(flow_def, "global_accum", legacy_1x=False) is False
+    assert is_shared_global_texture(mesh_render_def, "global_mesh0_positions", legacy_1x=False) is True
+    assert is_shared_global_texture(mesh_render_def, "global_mesh0_normals", legacy_1x=False) is True
+
+    # Private behavior/renderer globals stay isolated per step in 2.x (shared only under shaders 1).
     for private_name in ("global_flow_base_color", "global_life_data", "global_points_trail"):
         assert is_shared_global_texture(flow_def, private_name, legacy_1x=False) is False
         assert is_shared_global_texture(render_def, private_name, legacy_1x=False) is False
         assert is_shared_global_texture(flow_def, private_name, legacy_1x=True) is True
+
+    # Admitted Portable v2 user definition without cooperatingGroups must NOT share by coincidental name.
+    user_v2_no_groups = assert_supported_portable_definition(
+        {
+            "id": "user/first",
+            "namespace": "user",
+            "func": "first",
+            "format": "noisemaker-portable-effect",
+            "version": 2,
+            "textures": {"global_accum": {"width": "screen", "height": "screen"}},
+        },
+        "user/first",
+    )
+    for name in ("global_accum", "global_xyz", "global_mesh0_positions"):
+        assert is_shared_global_texture(user_v2_no_groups, name, legacy_1x=False) is False
+    user_v2_empty_groups = {**user_v2_no_groups, "cooperatingGroups": []}
+    assert is_shared_global_texture(user_v2_empty_groups, "global_accum", legacy_1x=False) is False
+    user_v2_explicit = {
+        **user_v2_no_groups,
+        "cooperatingGroups": [{"group": "loop", "role": "writer", "resources": {"global_accum": "write"}}],
+    }
+    assert cooperating_group_for(user_v2_explicit, "global_accum")["group"] == "loop"
+    assert is_shared_global_texture(user_v2_explicit, "global_accum", legacy_1x=False) is True
+    assert is_shared_global_texture(user_v2_explicit, "global_xyz", legacy_1x=False) is False
+
+    # Native 2.x render/points definitions carrying 2.x metadata (format/tiling/loopLevel) and
+    # unrelated namespaces never infer legacy groups without explicit cooperatingGroups.
+    for non_inferred in (
+        {"namespace": "filter", "func": "custom", "textures": {"global_accum": {}}},
+        {"namespace": "render", "func": "v2Loop", "loopRole": "begin", "format": "noisemaker-portable-effect", "version": 2},
+        {"namespace": "points", "func": "v2Flow", "tiling": "none"},
+        {"namespace": "render", "func": "v2Render", "loopLevel": "frame"},
+    ):
+        assert is_shared_global_texture(non_inferred, "global_accum", legacy_1x=False) is False
+        assert is_shared_global_texture(non_inferred, "global_xyz", legacy_1x=False) is False
 
     explicit_def = {
         "cooperatingGroups": [

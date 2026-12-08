@@ -6,6 +6,7 @@ import re
 
 ITERATION_DELTA_TIME = 1 / 600
 _PARTICLE_STATE = re.compile(r"^global_(xyz|vel|rgba|life_data)$|^global_.*_trail$|^global_[a-z]+_base_color$")
+_LEGACY_MESH_GLOBAL = re.compile(r"^global_mesh\d+_(positions|normals)$")
 SHARED_PARTICLE_RESOURCES = frozenset({"global_xyz", "global_vel", "global_rgba"})
 
 
@@ -26,13 +27,36 @@ def cooperating_group_for(definition, tex_name):
     return None
 
 
+def _allows_legacy_builtin_group_inference(definition) -> bool:
+    """Only pre-metadata built-in definitions in ``points`` / ``render`` may infer groups.
+
+    Native 2.x definitions (carrying ``cooperatingGroups``, ``tiling``,
+    ``loopLevel``, or Portable v2 ``format``) and ``user`` / unrelated
+    definitions share ``global_*`` resources only when explicitly declared in
+    ``cooperatingGroups``.
+    """
+    if not isinstance(definition, dict):
+        return False
+    if (
+        definition.get("cooperatingGroups") is not None
+        or definition.get("format") is not None
+        or definition.get("tiling") is not None
+        or definition.get("loopLevel") is not None
+    ):
+        return False
+    return definition.get("namespace") in {"points", "render"}
+
+
 def is_shared_global_texture(definition, tex_name, *, legacy_1x: bool = False) -> bool:
     """Return True iff ``tex_name`` is shared across steps in an iteration group.
 
-    In 2.x, only declared ``cooperatingGroups`` resources (or, for pre-metadata
-    built-ins lacking ``cooperatingGroups``, the shared particle state trio
-    ``global_xyz``/``global_vel``/``global_rgba``, ``global_accum``, and
-    ``global_mesh0_*``) are shared. Private behavior/renderer globals such as
+    In 2.x, only declared ``cooperatingGroups`` resources — or, strictly for
+    pre-metadata built-in ``points``/``render`` definitions lacking 2.x metadata,
+    the shared particle trio (``global_xyz``/``global_vel``/``global_rgba``),
+    loop accumulator ``global_accum`` (on ``loopRole`` begin/end), and
+    ``global_mesh<N>_{positions,normals}`` — are shared. Native 2.x, Portable v2,
+    ``user``, and unrelated definitions never share ``global_*`` textures by
+    coincidental name, and private behavior/renderer globals such as
     ``global_flow_base_color``, ``global_life_data``, and ``global_points_trail``
     remain isolated per step instance. Under ``shaders 1*`` legacy editions,
     legacy particle globals keep their 1.x group-sharing behavior.
@@ -43,15 +67,19 @@ def is_shared_global_texture(definition, tex_name, *, legacy_1x: bool = False) -
         return (
             tex_name == "global_accum"
             or is_particle_state_name(tex_name)
-            or tex_name.startswith("global_mesh0_")
+            or _LEGACY_MESH_GLOBAL.fullmatch(tex_name) is not None
         )
-    if isinstance(definition, dict) and isinstance(definition.get("cooperatingGroups"), list):
+    if not isinstance(definition, dict):
+        return False
+    if isinstance(definition.get("cooperatingGroups"), list):
         return cooperating_group_for(definition, tex_name) is not None
-    return (
-        tex_name in SHARED_PARTICLE_RESOURCES
-        or tex_name == "global_accum"
-        or tex_name.startswith("global_mesh0_")
-    )
+    if not _allows_legacy_builtin_group_inference(definition):
+        return False
+    if tex_name in SHARED_PARTICLE_RESOURCES:
+        return True
+    if tex_name == "global_accum":
+        return definition.get("loopRole") in {"begin", "end"}
+    return _LEGACY_MESH_GLOBAL.fullmatch(tex_name) is not None
 
 
 def _declares_xyz(step, effects):
