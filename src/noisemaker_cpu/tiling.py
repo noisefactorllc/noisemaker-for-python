@@ -886,7 +886,7 @@ def _surface_object(name):
         prefix = name.rstrip("01234567")
         kind = "output" if prefix == "o" else _SURFACE_KIND_BY_PREFIX[prefix]
         return {"kind": kind, "name": name}
-    return {"kind": "source", "name": name}
+    return None
 
 
 def _append_chain_steps(chain, steps, inline_temps):
@@ -915,14 +915,16 @@ def _append_chain_steps(chain, steps, inline_temps):
                 args[arg_name] = _surface_ref_from_binding(binding)
             chain.append({"temp": temp, "op": step.get("effect_id"), "args": args})
         elif kind == "write":
-            write = step.get("surface")
+            write = _surface_object(step.get("surface"))
+            if write is None:
+                raise ValueError("write() requires a valid surface reference")
             temp = len(chain)
             chain.append(
                 {
                     "temp": temp,
                     "op": "_write",
                     "builtin": True,
-                    "args": {"tex": _surface_object(write)},
+                    "args": {"tex": write},
                     "from": temp - 1 if temp else None,
                 }
             )
