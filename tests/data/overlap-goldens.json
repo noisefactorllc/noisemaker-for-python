@@ -1,0 +1,544 @@
+{
+  "sourceRevision": "74aae7c5dd3a641a74131651a82104897d57e2dc",
+  "sourceFile": "shaders/src/runtime/tiling.js",
+  "sourceSha256": "da4cbcdcec503488edfdc1bce1b7a26ef69cdec23e93aace10590cfb0765cb6d",
+  "cases": [
+    {
+      "name": "single-exact",
+      "compiled": {
+        "render": "o0",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/solid",
+                "args": {}
+              }
+            ],
+            "final": 0,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": true,
+        "overlap": 0,
+        "blockers": [],
+        "stepRadii": {
+          "0:0": 0
+        }
+      }
+    },
+    {
+      "name": "single-overlap",
+      "compiled": {
+        "render": "o0",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/blur",
+                "args": {}
+              }
+            ],
+            "final": 0,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": true,
+        "overlap": 4,
+        "blockers": [],
+        "stepRadii": {
+          "0:0": 4
+        }
+      }
+    },
+    {
+      "name": "chain-accumulates",
+      "compiled": {
+        "render": "o0",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/blur",
+                "args": {}
+              },
+              {
+                "temp": 1,
+                "op": "synth/blur",
+                "args": {},
+                "from": 0
+              }
+            ],
+            "final": 1,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": true,
+        "overlap": 8,
+        "blockers": [],
+        "stepRadii": {
+          "0:0": 4,
+          "0:1": 4
+        }
+      }
+    },
+    {
+      "name": "render-scale",
+      "compiled": {
+        "render": "o0",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/scale",
+                "args": {}
+              }
+            ],
+            "final": 0,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": {
+        "renderScale": 2
+      },
+      "result": {
+        "canTile": true,
+        "overlap": 4,
+        "blockers": [],
+        "stepRadii": {
+          "0:0": 4
+        }
+      }
+    },
+    {
+      "name": "tiling-none",
+      "compiled": {
+        "render": "o0",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/none",
+                "args": {}
+              }
+            ],
+            "final": 0,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": false,
+        "overlap": null,
+        "blockers": [
+          {
+            "step": 0,
+            "op": "synth/none",
+            "reason": "reads the previous frame"
+          }
+        ],
+        "stepRadii": {
+          "0:0": 0
+        }
+      }
+    },
+    {
+      "name": "unknown-effect",
+      "compiled": {
+        "render": "o0",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/missing",
+                "args": {}
+              }
+            ],
+            "final": 0,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": false,
+        "overlap": null,
+        "blockers": [
+          {
+            "step": 0,
+            "op": "synth/missing",
+            "reason": "unknown effect 'synth/missing'"
+          }
+        ],
+        "stepRadii": {}
+      }
+    },
+    {
+      "name": "persistent-texture",
+      "compiled": {
+        "render": "o0",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/persistent",
+                "args": {}
+              }
+            ],
+            "final": 0,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": false,
+        "overlap": null,
+        "blockers": [
+          {
+            "step": 0,
+            "op": "synth/persistent",
+            "reason": "effect 'synth/persistent' declares tiling: \"overlap\" but declares persistent texture 'state'"
+          }
+        ],
+        "stepRadii": {
+          "0:0": 0
+        }
+      }
+    },
+    {
+      "name": "feedback-pass",
+      "compiled": {
+        "render": "o0",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/feedback",
+                "args": {}
+              }
+            ],
+            "final": 0,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": false,
+        "overlap": null,
+        "blockers": [
+          {
+            "step": 0,
+            "op": "synth/feedback",
+            "reason": "effect 'synth/feedback' declares tiling: \"overlap\" but reads previous-frame feedback (feedback)"
+          }
+        ],
+        "stepRadii": {
+          "0:0": 0
+        }
+      }
+    },
+    {
+      "name": "render-never-written",
+      "compiled": {
+        "render": "o1",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/solid",
+                "args": {}
+              }
+            ],
+            "final": 0,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": false,
+        "overlap": null,
+        "blockers": [
+          {
+            "step": null,
+            "op": "render",
+            "reason": "render target 'o1' is never written in the current frame"
+          }
+        ],
+        "stepRadii": {
+          "0:0": 0
+        }
+      }
+    },
+    {
+      "name": "no-render-max-surface",
+      "compiled": {
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/blur",
+                "args": {}
+              }
+            ],
+            "final": 0,
+            "write": "o0"
+          },
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/solid",
+                "args": {},
+                "from": 0
+              }
+            ],
+            "final": 0,
+            "write": "o1"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": true,
+        "overlap": 4,
+        "blockers": [],
+        "stepRadii": {
+          "0:0": 4,
+          "1:0": 0
+        }
+      }
+    },
+    {
+      "name": "no-render-plan-tails",
+      "compiled": {
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/blur",
+                "args": {}
+              }
+            ],
+            "final": 0
+          },
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/blur",
+                "args": {}
+              }
+            ],
+            "final": 0
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": true,
+        "overlap": 4,
+        "blockers": [],
+        "stepRadii": {
+          "0:0": 4,
+          "1:0": 4
+        }
+      }
+    },
+    {
+      "name": "skipped-step",
+      "compiled": {
+        "render": "o0",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/blur",
+                "args": {}
+              },
+              {
+                "temp": 1,
+                "op": "synth/solid",
+                "args": {
+                  "_skip": true
+                }
+              }
+            ],
+            "final": 1,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": true,
+        "overlap": 4,
+        "blockers": [],
+        "stepRadii": {
+          "0:0": 4
+        }
+      }
+    },
+    {
+      "name": "temp-arg-reference",
+      "compiled": {
+        "render": "o0",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/blur",
+                "args": {}
+              },
+              {
+                "temp": 1,
+                "op": "synth/solid",
+                "args": {
+                  "tex": {
+                    "kind": "temp",
+                    "index": 0
+                  }
+                }
+              }
+            ],
+            "final": 1,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": true,
+        "overlap": 4,
+        "blockers": [],
+        "stepRadii": {
+          "0:0": 4,
+          "0:1": 0
+        }
+      }
+    },
+    {
+      "name": "nonrendered-branch-blocker",
+      "compiled": {
+        "render": "o0",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/missing",
+                "args": {}
+              }
+            ],
+            "final": 0,
+            "write": "o1"
+          },
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/solid",
+                "args": {}
+              }
+            ],
+            "final": 0,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": true,
+        "overlap": 0,
+        "blockers": [],
+        "stepRadii": {
+          "1:0": 0
+        }
+      }
+    },
+    {
+      "name": "write-then-read-surface",
+      "compiled": {
+        "render": "o0",
+        "plans": [
+          {
+            "chain": [
+              {
+                "temp": 0,
+                "op": "synth/solid",
+                "args": {}
+              },
+              {
+                "temp": 1,
+                "op": "_read",
+                "builtin": true,
+                "args": {
+                  "tex": "o0"
+                }
+              },
+              {
+                "temp": 2,
+                "op": "synth/blur",
+                "args": {
+                  "tex": {
+                    "kind": "output",
+                    "name": "o0"
+                  }
+                }
+              }
+            ],
+            "final": 2,
+            "write": "o0"
+          }
+        ]
+      },
+      "options": null,
+      "result": {
+        "canTile": false,
+        "overlap": null,
+        "blockers": [
+          {
+            "step": 1,
+            "op": "_read",
+            "reason": "reads surface 'o0' before it is written in the current frame"
+          },
+          {
+            "step": 2,
+            "op": "synth/blur",
+            "reason": "reads surface 'o0' before it is written in the current frame"
+          }
+        ],
+        "stepRadii": {
+          "0:0": 0,
+          "0:2": 4
+        }
+      }
+    }
+  ]
+}

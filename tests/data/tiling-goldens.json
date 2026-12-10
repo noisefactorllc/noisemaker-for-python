@@ -1,0 +1,1121 @@
+{
+  "sourceRevision": "74aae7c5dd3a641a74131651a82104897d57e2dc",
+  "sourceFile": "shaders/src/runtime/tiling.js",
+  "sourceSha256": "da4cbcdcec503488edfdc1bce1b7a26ef69cdec23e93aace10590cfb0765cb6d",
+  "radius": [
+    {
+      "name": "px-basic",
+      "spec": {
+        "px": 4
+      },
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 4
+    },
+    {
+      "name": "px-zero",
+      "spec": {
+        "px": 0
+      },
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 0
+    },
+    {
+      "name": "px-negative",
+      "spec": {
+        "px": -3
+      },
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 0
+    },
+    {
+      "name": "px-render-scale",
+      "spec": {
+        "px": 4,
+        "renderScale": true
+      },
+      "values": {},
+      "options": {
+        "renderScale": 2
+      },
+      "globals": null,
+      "result": 8
+    },
+    {
+      "name": "px-render-scale-off",
+      "spec": {
+        "px": 4,
+        "renderScale": false
+      },
+      "values": {},
+      "options": {
+        "renderScale": 2
+      },
+      "globals": null,
+      "result": 4
+    },
+    {
+      "name": "plain-number",
+      "spec": 3,
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 3
+    },
+    {
+      "name": "plain-number-zero",
+      "spec": 0,
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 0
+    },
+    {
+      "name": "plain-number-negative",
+      "spec": -1,
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 0
+    },
+    {
+      "name": "plain-number-not-a-number",
+      "spec": "four",
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 0
+    },
+    {
+      "name": "param-default",
+      "spec": {
+        "param": "r"
+      },
+      "values": {},
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "default": 2
+        }
+      },
+      "result": 2
+    },
+    {
+      "name": "param-value",
+      "spec": {
+        "param": "r"
+      },
+      "values": {
+        "r": 5
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "default": 2
+        }
+      },
+      "result": 5
+    },
+    {
+      "name": "param-scale-add",
+      "spec": {
+        "param": "r",
+        "scale": 2,
+        "add": 1
+      },
+      "values": {
+        "r": 3
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "default": 2
+        }
+      },
+      "result": 7
+    },
+    {
+      "name": "param-abs",
+      "spec": {
+        "param": "r",
+        "abs": true
+      },
+      "values": {
+        "r": {
+          "type": "Oscillator",
+          "min": -4,
+          "max": 3
+        }
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "min": 0,
+          "max": 10,
+          "default": 0
+        }
+      },
+      "result": 40
+    },
+    {
+      "name": "param-min-max-clamp",
+      "spec": {
+        "param": "r",
+        "min": 1,
+        "max": 3
+      },
+      "values": {
+        "r": {
+          "type": "Oscillator",
+          "min": 0,
+          "max": 1
+        }
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "min": 0,
+          "max": 10,
+          "default": 0
+        }
+      },
+      "result": 3
+    },
+    {
+      "name": "param-render-scale",
+      "spec": {
+        "param": "r",
+        "renderScale": true
+      },
+      "values": {},
+      "options": {
+        "renderScale": 3
+      },
+      "globals": {
+        "r": {
+          "type": "float",
+          "default": 1
+        }
+      },
+      "result": 3
+    },
+    {
+      "name": "param-int-round",
+      "spec": {
+        "param": "r"
+      },
+      "values": {
+        "r": {
+          "type": "Oscillator",
+          "min": 0.4,
+          "max": 0.6
+        }
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "int",
+          "min": 0,
+          "max": 10,
+          "default": 1
+        }
+      },
+      "result": 6
+    },
+    {
+      "name": "param-int-no-range",
+      "spec": {
+        "param": "r"
+      },
+      "values": {
+        "r": {
+          "type": "Oscillator",
+          "min": 0.4,
+          "max": 0.6
+        }
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "int",
+          "default": 1
+        }
+      },
+      "result": 60
+    },
+    {
+      "name": "param-choices",
+      "spec": {
+        "param": "r"
+      },
+      "values": {
+        "r": "hi"
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "member",
+          "choices": {
+            "lo": 2,
+            "hi": 8
+          },
+          "default": "lo"
+        }
+      },
+      "result": 8
+    },
+    {
+      "name": "param-osc-config",
+      "spec": {
+        "param": "r"
+      },
+      "values": {
+        "r": {
+          "type": "OscConfig"
+        }
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "min": 1,
+          "max": 6,
+          "default": 2
+        }
+      },
+      "result": 6
+    },
+    {
+      "name": "param-var-kind",
+      "spec": {
+        "param": "r"
+      },
+      "values": {
+        "r": {
+          "kind": "var"
+        }
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "min": 3,
+          "max": 9,
+          "default": 4
+        }
+      },
+      "result": 9
+    },
+    {
+      "name": "param-range-object",
+      "spec": {
+        "param": "r"
+      },
+      "values": {
+        "r": {
+          "min": 2,
+          "max": 7
+        }
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "default": 1
+        }
+      },
+      "result": 7
+    },
+    {
+      "name": "param-value-object",
+      "spec": {
+        "param": "r"
+      },
+      "values": {
+        "r": {
+          "value": 6
+        }
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "default": 1
+        }
+      },
+      "result": 6
+    },
+    {
+      "name": "param-missing",
+      "spec": {
+        "param": "nope"
+      },
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 0
+    },
+    {
+      "name": "sum-array",
+      "spec": {
+        "sum": [
+          {
+            "px": 2
+          },
+          {
+            "px": 3
+          }
+        ]
+      },
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 5
+    },
+    {
+      "name": "max-array",
+      "spec": {
+        "max": [
+          {
+            "px": 2
+          },
+          {
+            "param": "r"
+          }
+        ]
+      },
+      "values": {},
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "default": 9
+        }
+      },
+      "result": 9
+    },
+    {
+      "name": "prod-array",
+      "spec": {
+        "prod": [
+          {
+            "px": 2
+          },
+          {
+            "px": 3
+          }
+        ]
+      },
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 6
+    },
+    {
+      "name": "prod-empty",
+      "spec": {
+        "prod": []
+      },
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 0
+    },
+    {
+      "name": "prod-zero",
+      "spec": {
+        "prod": [
+          {
+            "px": 0
+          },
+          {
+            "px": 5
+          }
+        ]
+      },
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 0
+    },
+    {
+      "name": "prod-non-finite",
+      "spec": {
+        "prod": [
+          {
+            "px": 2
+          },
+          {
+            "param": "r",
+            "scale": 1e+308
+          }
+        ]
+      },
+      "values": {
+        "r": 1e+308
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "default": 1e+308
+        }
+      },
+      "result": "Infinity"
+    },
+    {
+      "name": "px-overflow",
+      "spec": {
+        "param": "r",
+        "scale": 1e+308
+      },
+      "values": {
+        "r": 1e+308
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "default": 1e+308
+        }
+      },
+      "result": "Infinity"
+    },
+    {
+      "name": "nested-max-of-sum",
+      "spec": {
+        "max": [
+          {
+            "sum": [
+              {
+                "px": 1
+              },
+              {
+                "px": 2
+              }
+            ]
+          },
+          {
+            "prod": [
+              {
+                "px": 2
+              },
+              {
+                "px": 2
+              }
+            ]
+          }
+        ]
+      },
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 4
+    },
+    {
+      "name": "param-automation-array-bounds",
+      "spec": {
+        "param": "r"
+      },
+      "values": {
+        "r": {
+          "type": "Oscillator",
+          "min": [
+            0,
+            1
+          ],
+          "max": [
+            2,
+            3
+          ]
+        }
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float"
+        }
+      },
+      "result": 100
+    },
+    {
+      "name": "param-automation-array-with-range",
+      "spec": {
+        "param": "r"
+      },
+      "values": {
+        "r": {
+          "type": "Oscillator",
+          "min": [
+            0,
+            1
+          ],
+          "max": [
+            2,
+            3
+          ]
+        }
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "min": 2,
+          "max": 4
+        }
+      },
+      "result": 4
+    },
+    {
+      "name": "param-automation-nested-descriptor",
+      "spec": {
+        "param": "r"
+      },
+      "values": {
+        "r": {
+          "type": "Oscillator",
+          "min": {
+            "type": "Midi",
+            "min": 0.2,
+            "max": 0.5
+          },
+          "max": 0.9
+        }
+      },
+      "options": {},
+      "globals": {
+        "r": {
+          "type": "float",
+          "min": 0,
+          "max": 10
+        }
+      },
+      "result": 9
+    },
+    {
+      "name": "empty-object",
+      "spec": {},
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 0
+    },
+    {
+      "name": "unknown-key",
+      "spec": {
+        "pxX": 4
+      },
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 0
+    },
+    {
+      "name": "null-spec",
+      "spec": null,
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 0
+    },
+    {
+      "name": "array-spec",
+      "spec": [
+        1,
+        2
+      ],
+      "values": {},
+      "options": {},
+      "globals": null,
+      "result": 0
+    }
+  ],
+  "layout": [
+    {
+      "name": "exact-fit",
+      "args": [
+        8,
+        8,
+        4,
+        4,
+        0
+      ],
+      "result": [
+        {
+          "regionX": 0,
+          "regionY": 0,
+          "regionWidth": 4,
+          "regionHeight": 4,
+          "offsetX": 0,
+          "offsetY": 0,
+          "renderWidth": 4,
+          "renderHeight": 4,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 4,
+          "regionY": 0,
+          "regionWidth": 4,
+          "regionHeight": 4,
+          "offsetX": 4,
+          "offsetY": 0,
+          "renderWidth": 4,
+          "renderHeight": 4,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 0,
+          "regionY": 4,
+          "regionWidth": 4,
+          "regionHeight": 4,
+          "offsetX": 0,
+          "offsetY": 4,
+          "renderWidth": 4,
+          "renderHeight": 4,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 4,
+          "regionY": 4,
+          "regionWidth": 4,
+          "regionHeight": 4,
+          "offsetX": 4,
+          "offsetY": 4,
+          "renderWidth": 4,
+          "renderHeight": 4,
+          "cropX": 0,
+          "cropY": 0
+        }
+      ]
+    },
+    {
+      "name": "remainder",
+      "args": [
+        10,
+        9,
+        4,
+        4,
+        0
+      ],
+      "result": [
+        {
+          "regionX": 0,
+          "regionY": 0,
+          "regionWidth": 4,
+          "regionHeight": 4,
+          "offsetX": 0,
+          "offsetY": 0,
+          "renderWidth": 4,
+          "renderHeight": 4,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 4,
+          "regionY": 0,
+          "regionWidth": 4,
+          "regionHeight": 4,
+          "offsetX": 4,
+          "offsetY": 0,
+          "renderWidth": 4,
+          "renderHeight": 4,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 8,
+          "regionY": 0,
+          "regionWidth": 2,
+          "regionHeight": 4,
+          "offsetX": 8,
+          "offsetY": 0,
+          "renderWidth": 2,
+          "renderHeight": 4,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 0,
+          "regionY": 4,
+          "regionWidth": 4,
+          "regionHeight": 4,
+          "offsetX": 0,
+          "offsetY": 4,
+          "renderWidth": 4,
+          "renderHeight": 4,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 4,
+          "regionY": 4,
+          "regionWidth": 4,
+          "regionHeight": 4,
+          "offsetX": 4,
+          "offsetY": 4,
+          "renderWidth": 4,
+          "renderHeight": 4,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 8,
+          "regionY": 4,
+          "regionWidth": 2,
+          "regionHeight": 4,
+          "offsetX": 8,
+          "offsetY": 4,
+          "renderWidth": 2,
+          "renderHeight": 4,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 0,
+          "regionY": 8,
+          "regionWidth": 4,
+          "regionHeight": 1,
+          "offsetX": 0,
+          "offsetY": 8,
+          "renderWidth": 4,
+          "renderHeight": 1,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 4,
+          "regionY": 8,
+          "regionWidth": 4,
+          "regionHeight": 1,
+          "offsetX": 4,
+          "offsetY": 8,
+          "renderWidth": 4,
+          "renderHeight": 1,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 8,
+          "regionY": 8,
+          "regionWidth": 2,
+          "regionHeight": 1,
+          "offsetX": 8,
+          "offsetY": 8,
+          "renderWidth": 2,
+          "renderHeight": 1,
+          "cropX": 0,
+          "cropY": 0
+        }
+      ]
+    },
+    {
+      "name": "overlap-one",
+      "args": [
+        10,
+        10,
+        5,
+        5,
+        1
+      ],
+      "result": [
+        {
+          "regionX": 0,
+          "regionY": 0,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 0,
+          "offsetY": 0,
+          "renderWidth": 6,
+          "renderHeight": 6,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 5,
+          "regionY": 0,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 4,
+          "offsetY": 0,
+          "renderWidth": 6,
+          "renderHeight": 6,
+          "cropX": 1,
+          "cropY": 0
+        },
+        {
+          "regionX": 0,
+          "regionY": 5,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 0,
+          "offsetY": 4,
+          "renderWidth": 6,
+          "renderHeight": 6,
+          "cropX": 0,
+          "cropY": 1
+        },
+        {
+          "regionX": 5,
+          "regionY": 5,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 4,
+          "offsetY": 4,
+          "renderWidth": 6,
+          "renderHeight": 6,
+          "cropX": 1,
+          "cropY": 1
+        }
+      ]
+    },
+    {
+      "name": "overlap-fraction",
+      "args": [
+        10,
+        10,
+        5,
+        5,
+        1.4
+      ],
+      "result": [
+        {
+          "regionX": 0,
+          "regionY": 0,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 0,
+          "offsetY": 0,
+          "renderWidth": 7,
+          "renderHeight": 7,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 5,
+          "regionY": 0,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 3,
+          "offsetY": 0,
+          "renderWidth": 7,
+          "renderHeight": 7,
+          "cropX": 2,
+          "cropY": 0
+        },
+        {
+          "regionX": 0,
+          "regionY": 5,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 0,
+          "offsetY": 3,
+          "renderWidth": 7,
+          "renderHeight": 7,
+          "cropX": 0,
+          "cropY": 2
+        },
+        {
+          "regionX": 5,
+          "regionY": 5,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 3,
+          "offsetY": 3,
+          "renderWidth": 7,
+          "renderHeight": 7,
+          "cropX": 2,
+          "cropY": 2
+        }
+      ]
+    },
+    {
+      "name": "overlap-negative",
+      "args": [
+        10,
+        10,
+        5,
+        5,
+        -2
+      ],
+      "result": [
+        {
+          "regionX": 0,
+          "regionY": 0,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 0,
+          "offsetY": 0,
+          "renderWidth": 5,
+          "renderHeight": 5,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 5,
+          "regionY": 0,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 5,
+          "offsetY": 0,
+          "renderWidth": 5,
+          "renderHeight": 5,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 0,
+          "regionY": 5,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 0,
+          "offsetY": 5,
+          "renderWidth": 5,
+          "renderHeight": 5,
+          "cropX": 0,
+          "cropY": 0
+        },
+        {
+          "regionX": 5,
+          "regionY": 5,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 5,
+          "offsetY": 5,
+          "renderWidth": 5,
+          "renderHeight": 5,
+          "cropX": 0,
+          "cropY": 0
+        }
+      ]
+    },
+    {
+      "name": "single-tile",
+      "args": [
+        3,
+        3,
+        8,
+        8,
+        2
+      ],
+      "result": [
+        {
+          "regionX": 0,
+          "regionY": 0,
+          "regionWidth": 3,
+          "regionHeight": 3,
+          "offsetX": 0,
+          "offsetY": 0,
+          "renderWidth": 3,
+          "renderHeight": 3,
+          "cropX": 0,
+          "cropY": 0
+        }
+      ]
+    },
+    {
+      "name": "tile-larger-than-frame",
+      "args": [
+        5,
+        5,
+        64,
+        64,
+        0
+      ],
+      "result": [
+        {
+          "regionX": 0,
+          "regionY": 0,
+          "regionWidth": 5,
+          "regionHeight": 5,
+          "offsetX": 0,
+          "offsetY": 0,
+          "renderWidth": 5,
+          "renderHeight": 5,
+          "cropX": 0,
+          "cropY": 0
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "name": "zero-full-width",
+      "args": [
+        0,
+        8,
+        4,
+        4,
+        0
+      ],
+      "error": "computeClampedTileLayout: fullWidth must be a positive safe integer (got 0)"
+    },
+    {
+      "name": "float-tile",
+      "args": [
+        8,
+        8,
+        4.5,
+        4,
+        0
+      ],
+      "error": "computeClampedTileLayout: tileWidth must be a positive safe integer (got 4.5)"
+    },
+    {
+      "name": "unsafe-full-height",
+      "args": [
+        8,
+        9007199254740992,
+        4,
+        4,
+        0
+      ],
+      "error": "computeClampedTileLayout: fullHeight must be a positive safe integer (got 9007199254740992)"
+    },
+    {
+      "name": "string-tile-height",
+      "args": [
+        8,
+        8,
+        4,
+        "4",
+        0
+      ],
+      "error": "computeClampedTileLayout: tileHeight must be a positive safe integer (got 4)"
+    },
+    {
+      "name": "infinite-overlap",
+      "args": [
+        8,
+        8,
+        4,
+        4,
+        "Infinity"
+      ],
+      "error": "computeClampedTileLayout: overlap must be a finite number (got Infinity)"
+    },
+    {
+      "name": "nan-overlap",
+      "args": [
+        8,
+        8,
+        4,
+        4,
+        "NaN"
+      ],
+      "error": "computeClampedTileLayout: overlap must be a finite number (got NaN)"
+    }
+  ]
+}

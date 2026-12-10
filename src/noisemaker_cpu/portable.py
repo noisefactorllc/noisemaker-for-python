@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+from noisemaker_cpu.tiling import infer_effect_tiling_restrictions
+
 SUPPORTED_PORTABLE_FORMAT = "noisemaker-portable-effect"
 SUPPORTED_PORTABLE_VERSIONS = (2,)
 _TILING_MODES = frozenset(("exact", "overlap", "none"))
@@ -123,6 +125,10 @@ def _validate_tiling_and_loop(definition: dict, effect_id: str) -> None:
             errors.append('tilingReason must be a non-empty string when tiling is "none"')
         if has_radius:
             errors.append('samplingRadius must be omitted when tiling is "none"')
+    if tiling in ("exact", "overlap"):
+        inferred = infer_effect_tiling_restrictions(definition)
+        if inferred["requiresNone"]:
+            errors.append(f'tiling "{tiling}" contradicts effect state/history: {"; ".join(inferred["reasons"])}')
     if "loopLevel" in definition and definition["loopLevel"] is not None:
         loop_level = definition["loopLevel"]
         if not isinstance(loop_level, str) or loop_level not in _LOOP_LEVELS:

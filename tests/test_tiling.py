@@ -1,0 +1,248 @@
+"""Tiling runtime helpers: sampling-radius evaluation and clamped tile layout."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+from noisemaker_cpu.tiling import (
+    TilingRangeError,
+    _format_diagnostic_value,
+    compute_clamped_tile_layout,
+    compute_program_overlap,
+    evaluate_sampling_radius,
+    infer_effect_tiling_restrictions,
+)
+
+GOLDENS = json.loads((Path(__file__).parent / "data" / "tiling-goldens.json").read_text(encoding="utf-8"))
+NUMBER_FORMAT_GOLDENS = json.loads(
+    (Path(__file__).parent / "data" / "number-format-goldens.json").read_text(encoding="utf-8")
+)
+
+
+def _expected(value):
+    if value == "Infinity":
+        return math.inf
+    if value == "-Infinity":
+        return -math.inf
+    return value
+
+
+def _decode_args(args):
+    decoded = []
+    for value in args:
+        if value == "Infinity":
+            decoded.append(math.inf)
+        elif value == "-Infinity":
+            decoded.append(-math.inf)
+        elif value == "NaN":
+            decoded.append(math.nan)
+        else:
+            decoded.append(value)
+    return decoded
+
+
+@pytest.mark.parametrize("case", GOLDENS["radius"], ids=[c["name"] for c in GOLDENS["radius"]])
+def test_evaluate_sampling_radius_matches_reference(case):
+    options = dict(case["options"])
+    options["globals"] = case["globals"]
+    actual = evaluate_sampling_radius(case["spec"], case["values"], options)
+    expected = _expected(case["result"])
+    if isinstance(expected, float) and math.isinf(expected):
+        assert math.isinf(actual) and (actual > 0) == (expected > 0)
+    else:
+        assert actual == expected
+
+
+@pytest.mark.parametrize("case", GOLDENS["layout"], ids=[c["name"] for c in GOLDENS["layout"]])
+def test_compute_clamped_tile_layout_matches_reference(case):
+    assert compute_clamped_tile_layout(*_decode_args(case["args"])) == case["result"]
+
+
+@pytest.mark.parametrize("case", GOLDENS["errors"], ids=[c["name"] for c in GOLDENS["errors"]])
+def test_compute_clamped_tile_layout_rejects_like_reference(case):
+    with pytest.raises(ValueError) as excinfo:
+        compute_clamped_tile_layout(*_decode_args(case["args"]))
+    assert str(excinfo.value) == case["error"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    NUMBER_FORMAT_GOLDENS["cases"],
+    ids=[f"{index}:{c['text']}" for index, c in enumerate(NUMBER_FORMAT_GOLDENS["cases"])],
+)
+def test_diagnostic_numbers_format_like_ecmascript(case):
+    assert _format_diagnostic_value(case["value"]) == case["text"]
+
+
+def test_tile_layout_covers_the_frame_without_gaps():
+    tiles = compute_clamped_tile_layout(10, 9, 4, 4, 1)
+    for tile in tiles:
+        assert tile["offsetX"] + tile["renderWidth"] <= 10
+        assert tile["offsetY"] + tile["renderHeight"] <= 9
+        assert tile["cropX"] == tile["regionX"] - tile["offsetX"]
+        assert tile["cropY"] == tile["regionY"] - tile["offsetY"]
+    covered = {(tile["regionX"], tile["regionY"]) for tile in tiles}
+    assert covered == {(x, y) for y in (0, 4, 8) for x in (0, 4, 8)}
+
+
+def test_sampling_radius_sum_of_overlap_and_param_is_bounded():
+    globals_map = {"radius": {"type": "float", "min": 0, "max": 8, "default": 4}}
+    spec = {"sum": [{"px": 1}, {"param": "radius"}]}
+    assert evaluate_sampling_radius(spec, {"radius": 6}, {"globals": globals_map}) == 7
+
+
+def _overlap_options():
+    effects = {
+        "synth/blur": {"tiling": "overlap", "samplingRadius": {"px": 4}},
+        "synth/solid": {"tiling": "exact"},
+        "synth/feedback": {"tiling": "none", "tilingReason": "reads previous-frame feedback"},
+    }
+    return {"getEffect": effects.get}
+
+
+def _plan(*steps, final=0, write="o0", render="o0"):
+    return {"render": render, "plans": [{"chain": list(steps), "final": final, "write": write}]}
+
+
+def test_program_overlap_single_overlap_effect():
+    result = compute_program_overlap(_plan({"temp": 0, "op": "synth/blur", "args": {}}), _overlap_options())
+    assert result["canTile"] is True
+    assert result["overlap"] == 4
+    assert result["blockers"] == []
+
+
+def test_program_overlap_accumulates_across_chain():
+    steps = [{"temp": 0, "op": "synth/blur", "args": {}}, {"temp": 1, "op": "synth/blur", "args": {}, "from": 0}]
+    result = compute_program_overlap(_plan(*steps, final=1), _overlap_options())
+    assert result["canTile"] is True
+    assert result["overlap"] == 8
+
+
+def test_program_overlap_none_mode_blocks():
+    result = compute_program_overlap(_plan({"temp": 0, "op": "synth/feedback", "args": {}}), _overlap_options())
+    assert result["canTile"] is False
+    assert "reads previous-frame feedback" in result["blockers"][0]["reason"]
+
+
+def test_program_overlap_unknown_effect_blocks():
+    result = compute_program_overlap(_plan({"temp": 0, "op": "synth/missing", "args": {}}), _overlap_options())
+    assert result["canTile"] is False
+    assert "unknown effect" in result["blockers"][0]["reason"]
+
+
+def test_program_overlap_legacy_pragma_blocks():
+    result = compute_program_overlap("shaders 1.4.0\nsearch o0", {})
+    assert result["canTile"] is False
+    assert result["overlap"] is None
+
+
+def test_program_overlap_plan_tail_without_render():
+    compiled = {"plans": [{"chain": [{"temp": 0, "op": "synth/blur", "args": {}}], "final": 0}]}
+    result = compute_program_overlap(compiled, _overlap_options())
+    assert result["canTile"] is True
+    assert result["overlap"] == 4
+
+
+def test_program_overlap_unwritten_render_blocks():
+    compiled = {
+        "render": "o1",
+        "plans": [{"chain": [{"temp": 0, "op": "synth/solid", "args": {}}], "final": 0, "write": "o0"}],
+    }
+    result = compute_program_overlap(compiled, _overlap_options())
+    assert result["canTile"] is False
+    assert "never written" in result["blockers"][0]["reason"]
+
+
+_UNDEFINED = object()
+
+
+def _decode_golden_value(value):
+    if isinstance(value, list):
+        return [_decode_golden_value(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if value.get("__undefined__") is True:
+        return _UNDEFINED
+    if value.get("__null__") is True:
+        return None
+    return {key: _decode_golden_value(item) for key, item in value.items() if item != {"__undefined__": True}}
+
+
+def test_infer_restrictions_matches_goldens():
+    data = json.loads((Path(__file__).parent / "data" / "tiling-restriction-goldens.json").read_text(encoding="utf-8"))
+    for case in data["cases"]:
+        result = infer_effect_tiling_restrictions(_decode_golden_value(case["def"]))
+        assert result["requiresNone"] is case["result"]["requiresNone"], case["name"]
+        assert result["reasons"] == case["result"]["reasons"], case["name"]
+
+
+def test_program_overlap_scene_missing_ast_blocks():
+    options = {**_overlap_options(), "compileScene": lambda program: {"nodes": []}}
+    compiled = _plan({"temp": 0, "op": "_scene.scene", "scene": True, "args": {}})
+    result = compute_program_overlap(compiled, options)
+    assert result["canTile"] is False
+    assert result["blockers"][0]["reason"] == "scene() step is missing AST metadata"
+
+
+def test_program_overlap_unknown_scene_step_blocks():
+    compiled = _plan({"temp": 0, "op": "_scene.other", "scene": True, "args": {}})
+    result = compute_program_overlap(compiled, _overlap_options())
+    assert result["canTile"] is False
+    assert result["blockers"][0]["reason"] == "unknown scene step '_scene.other'"
+
+
+def test_program_overlap_duplicate_scene_blocks():
+    steps = [
+        {"temp": 0, "op": "_scene.scene", "scene": True, "args": {"_ast": {"type": "Scene"}}},
+        {"temp": 1, "op": "_scene.scene", "scene": True, "args": {"_ast": {"type": "Scene"}}, "from": 0},
+    ]
+    options = {**_overlap_options(), "compileScene": lambda program: {"nodes": []}}
+    result = compute_program_overlap(_plan(*steps, final=1), options)
+    assert result["canTile"] is False
+    assert any(blocker["reason"] == "Only one scene() per program is supported" for blocker in result["blockers"])
+
+
+def test_program_overlap_scene_compile_failure_blocks():
+    def _boom(program):
+        raise RuntimeError("scene compile exploded")
+
+    options = {**_overlap_options(), "compileScene": _boom}
+    compiled = _plan({"temp": 0, "op": "_scene.scene", "scene": True, "args": {"_ast": {"type": "Scene"}}})
+    result = compute_program_overlap(compiled, options)
+    assert result["canTile"] is False
+    assert result["blockers"][0]["reason"] == "scene compile exploded"
+
+
+def test_program_overlap_empty_program_uses_plan_tails():
+    compiled = {"plans": [{"chain": [{"temp": 0, "op": "synth/blur", "args": {}}], "final": 0}]}
+    result = compute_program_overlap(compiled, _overlap_options())
+    assert result["canTile"] is True
+    assert result["overlap"] == 4
+
+
+def test_clamped_tile_layout_raises_range_error():
+    with pytest.raises(TilingRangeError):
+        compute_clamped_tile_layout(0, 10, 10, 10, 0)
+    assert issubclass(TilingRangeError, ValueError)
+
+
+OVERLAP_GOLDENS = json.loads((Path(__file__).parent / "data" / "overlap-goldens.json").read_text(encoding="utf-8"))
+
+_OVERLAP_EFFECTS = {
+    "synth/blur": {"tiling": "overlap", "samplingRadius": {"px": 4}},
+    "synth/scale": {"tiling": "overlap", "samplingRadius": {"px": 2, "renderScale": True}},
+    "synth/solid": {"tiling": "exact"},
+    "synth/none": {"tiling": "none", "tilingReason": "reads the previous frame"},
+    "synth/persistent": {"tiling": "overlap", "samplingRadius": {"px": 1}, "textures": {"state": {"persistent": True}}},
+    "synth/feedback": {"tiling": "overlap", "samplingRadius": {"px": 1}, "passes": [{"inputs": {"prev": "feedback"}}]},
+}
+
+
+@pytest.mark.parametrize("case", OVERLAP_GOLDENS["cases"], ids=lambda case: case["name"])
+def test_program_overlap_matches_reference_goldens(case):
+    options = {"getEffect": _OVERLAP_EFFECTS.get, **(case["options"] or {})}
+    assert compute_program_overlap(case["compiled"], options) == case["result"]

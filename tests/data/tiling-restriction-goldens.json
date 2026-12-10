@@ -1,0 +1,867 @@
+{
+  "sourceRevision": "74aae7c5dd3a641a74131651a82104897d57e2dc",
+  "sourceFile": "shaders/src/portable/tiling-spec.js",
+  "sourceSha256": "8256e81c01b66bb532994a6f55624a3703e05a74c197cff2c3b173a6deccc4fa",
+  "cases": [
+    {
+      "name": "plain-quad",
+      "def": {
+        "passes": [
+          {
+            "inputs": {
+              "src": "inputTex"
+            },
+            "outputs": {
+              "color": "outputTex"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "persistent-texture",
+      "def": {
+        "textures": {
+          "state": {
+            "persistent": true,
+            "width": "screen"
+          }
+        },
+        "passes": []
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "declares persistent texture 'state'"
+        ]
+      }
+    },
+    {
+      "name": "persistent-texture3d",
+      "def": {
+        "textures3d": {
+          "vol": {
+            "persistent": true
+          }
+        },
+        "passes": []
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "declares persistent texture 'vol'"
+        ]
+      }
+    },
+    {
+      "name": "external-mesh",
+      "def": {
+        "externalMesh": "meshInput",
+        "passes": []
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads host-filled mesh geometry ('meshInput')"
+        ]
+      }
+    },
+    {
+      "name": "empty-external-mesh",
+      "def": {
+        "externalMesh": "",
+        "passes": []
+      },
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "global-texture",
+      "def": {
+        "textures": {
+          "global_time": {
+            "width": "screen"
+          }
+        },
+        "passes": []
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "uses shared global state (global_time)"
+        ]
+      }
+    },
+    {
+      "name": "global-pass-ref",
+      "def": {
+        "passes": [
+          {
+            "outputs": {
+              "a": "global_accum"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "uses shared global state (global_accum)"
+        ]
+      }
+    },
+    {
+      "name": "feedback-input",
+      "def": {
+        "passes": [
+          {
+            "inputs": {
+              "prev": "feedback"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame feedback (feedback)"
+        ]
+      }
+    },
+    {
+      "name": "selftex-input",
+      "def": {
+        "passes": [
+          {
+            "inputs": {
+              "prev": "selfTex"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame feedback (selfTex)"
+        ]
+      }
+    },
+    {
+      "name": "feedback-output",
+      "def": {
+        "passes": [
+          {
+            "outputs": {
+              "prev": "feedback_a"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame feedback (feedback_a)"
+        ]
+      }
+    },
+    {
+      "name": "scatter-draw",
+      "def": {
+        "passes": [
+          {
+            "drawMode": "points",
+            "outputs": {
+              "a": "outputTex"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "uses full-frame geometry draw mode (points)"
+        ]
+      }
+    },
+    {
+      "name": "quad-draw",
+      "def": {
+        "passes": [
+          {
+            "drawMode": "quad",
+            "outputs": {
+              "a": "outputTex"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "conditional-write-read",
+      "def": {
+        "passes": [
+          {
+            "conditions": {
+              "flag": true
+            },
+            "outputs": {
+              "a": "stage"
+            }
+          },
+          {
+            "inputs": {
+              "src": "stage"
+            },
+            "outputs": {
+              "b": "outputTex"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame internal state (stage)"
+        ]
+      }
+    },
+    {
+      "name": "blend-partial",
+      "def": {
+        "passes": [
+          {
+            "blend": "add",
+            "outputs": {
+              "a": "stage"
+            }
+          },
+          {
+            "inputs": {
+              "src": "stage"
+            },
+            "outputs": {
+              "b": "outputTex"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame internal state (stage)"
+        ]
+      }
+    },
+    {
+      "name": "viewport-partial",
+      "def": {
+        "textures": {
+          "small": {
+            "width": 8,
+            "height": 8
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 8
+            },
+            "outputs": {
+              "a": "small"
+            }
+          },
+          {
+            "outputs": {
+              "b": "outputTex"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "viewport-covers",
+      "def": {
+        "textures": {
+          "full": {
+            "width": "screen",
+            "height": "screen"
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": "screen",
+              "height": "screen"
+            },
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "viewport-offset",
+      "def": {
+        "textures": {
+          "full": {
+            "width": "screen",
+            "height": "screen"
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 4,
+              "y": 0,
+              "width": "screen",
+              "height": "screen"
+            },
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame internal state (full)"
+        ]
+      }
+    },
+    {
+      "name": "viewport-screen-string",
+      "def": {
+        "passes": [
+          {
+            "viewport": "screen",
+            "outputs": {
+              "a": "outputTex"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "object-passes",
+      "def": {
+        "passes": {
+          "first": {
+            "outputs": {
+              "a": "outputTex"
+            }
+          },
+          "second": {
+            "inputs": {
+              "src": "outputTex"
+            }
+          }
+        }
+      },
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "object-passes-own-name",
+      "def": {
+        "passes": {
+          "first": {
+            "name": "renamed",
+            "outputs": {
+              "a": "outputTex"
+            }
+          }
+        }
+      },
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "object-passes-non-record",
+      "def": {
+        "passes": {
+          "first": "not-a-pass",
+          "second": {
+            "drawMode": "points",
+            "outputs": {
+              "a": "outputTex"
+            }
+          }
+        }
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "uses full-frame geometry draw mode (points)"
+        ]
+      }
+    },
+    {
+      "name": "object-passes-branch-unsound",
+      "def": {
+        "passes": {
+          "one": {
+            "conditions": {
+              "flag": true
+            },
+            "outputs": {
+              "a": "stage"
+            }
+          },
+          "two": {
+            "inputs": {
+              "src": "stage"
+            },
+            "outputs": {
+              "b": "outputTex"
+            }
+          }
+        }
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame internal state (stage)"
+        ]
+      }
+    },
+    {
+      "name": "object-passes-persistent-and-global",
+      "def": {
+        "textures": {
+          "state": {
+            "persistent": true
+          },
+          "global_time": {
+            "width": "screen"
+          }
+        },
+        "passes": {
+          "main": {
+            "inputs": {
+              "prev": "feedback",
+              "src": "global_time"
+            },
+            "outputs": {
+              "color": "outputTex"
+            }
+          }
+        }
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "declares persistent texture 'state'",
+          "uses shared global state (global_time)",
+          "reads previous-frame feedback (feedback)"
+        ]
+      }
+    },
+    {
+      "name": "not-a-record",
+      "def": null,
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "no-passes",
+      "def": {},
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "viewport-clear-null",
+      "def": {
+        "textures": {
+          "full": {
+            "width": "screen",
+            "height": "screen"
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 8
+            },
+            "clear": {
+              "__null__": true
+            },
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame internal state (full)"
+        ]
+      }
+    },
+    {
+      "name": "viewport-clear-false",
+      "def": {
+        "textures": {
+          "full": {
+            "width": "screen",
+            "height": "screen"
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 8
+            },
+            "clear": false,
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame internal state (full)"
+        ]
+      }
+    },
+    {
+      "name": "viewport-clear-zero",
+      "def": {
+        "textures": {
+          "full": {
+            "width": "screen",
+            "height": "screen"
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 8
+            },
+            "clear": 0,
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame internal state (full)"
+        ]
+      }
+    },
+    {
+      "name": "viewport-clear-empty-object",
+      "def": {
+        "textures": {
+          "full": {
+            "width": "screen",
+            "height": "screen"
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 8
+            },
+            "clear": {},
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "dim-spec-undefined-height",
+      "def": {
+        "textures": {
+          "full": {
+            "width": "screen",
+            "height": {
+              "__undefined__": true
+            }
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": "screen",
+              "height": "screen"
+            },
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    },
+    {
+      "name": "dim-spec-null-height",
+      "def": {
+        "textures": {
+          "full": {
+            "width": "screen",
+            "height": {
+              "__null__": true
+            }
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": "screen",
+              "height": "screen"
+            },
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame internal state (full)"
+        ]
+      }
+    },
+    {
+      "name": "dim-spec-null-extra-key",
+      "def": {
+        "textures": {
+          "full": {
+            "width": {
+              "width": "screen",
+              "height": {
+                "__null__": true
+              }
+            },
+            "height": "screen"
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": {
+                "width": "screen"
+              },
+              "height": "screen"
+            },
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame internal state (full)"
+        ]
+      }
+    },
+    {
+      "name": "dim-spec-object-viewport-dim",
+      "def": {
+        "textures": {
+          "full": {
+            "width": "screen",
+            "height": "screen"
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": {
+                "width": "screen",
+                "height": "screen"
+              },
+              "height": "screen"
+            },
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame internal state (full)"
+        ]
+      }
+    },
+    {
+      "name": "dim-spec-object-texture-dim",
+      "def": {
+        "textures": {
+          "full": {
+            "width": {
+              "width": "screen",
+              "height": "screen"
+            },
+            "height": "screen"
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": "screen",
+              "height": "screen"
+            },
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame internal state (full)"
+        ]
+      }
+    },
+    {
+      "name": "dim-spec-object-both-dims",
+      "def": {
+        "textures": {
+          "full": {
+            "width": {
+              "width": "screen"
+            },
+            "height": {
+              "height": "screen"
+            }
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": {
+                "height": "screen"
+              },
+              "height": {
+                "width": "screen"
+              }
+            },
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": true,
+        "reasons": [
+          "reads previous-frame internal state (full)"
+        ]
+      }
+    },
+    {
+      "name": "dim-spec-extra-undefined-key",
+      "def": {
+        "textures": {
+          "full": {
+            "width": "screen",
+            "height": "screen",
+            "depth": {
+              "__undefined__": true
+            }
+          }
+        },
+        "passes": [
+          {
+            "viewport": {
+              "x": 0,
+              "y": 0,
+              "width": "screen",
+              "height": "screen"
+            },
+            "outputs": {
+              "a": "full"
+            }
+          }
+        ]
+      },
+      "result": {
+        "requiresNone": false,
+        "reasons": []
+      }
+    }
+  ]
+}
