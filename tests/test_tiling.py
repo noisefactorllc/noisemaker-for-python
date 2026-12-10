@@ -357,9 +357,18 @@ def test_surface_object_maps_reference_kinds():
     assert _surface_object("o3") == {"kind": "output", "name": "o3"}
     assert _surface_object("vol1") == {"kind": "vol", "name": "vol1"}
     assert _surface_object("oddName") is None
+    assert _surface_object("none") == {"kind": "output", "name": "none"}
 
 
-def test_write_to_non_surface_is_rejected():
+def test_write_to_none_keeps_its_step():
+    from noisemaker_cpu.tiling import _append_chain_steps
+
+    chain = []
+    _append_chain_steps(chain, [{"kind": "write", "surface": "none"}], {})
+    assert chain[-1]["args"]["tex"] == {"kind": "output", "name": "none"}
+
+
+def test_write_to_invalid_surface_is_rejected():
     from noisemaker_cpu.tiling import _append_chain_steps
 
     with pytest.raises(ValueError, match="valid surface reference"):

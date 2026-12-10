@@ -886,6 +886,8 @@ def _surface_object(name):
         prefix = name.rstrip("01234567")
         kind = "output" if prefix == "o" else _SURFACE_KIND_BY_PREFIX[prefix]
         return {"kind": kind, "name": name}
+    if name == "none":
+        return {"kind": "output", "name": "none"}
     return None
 
 
