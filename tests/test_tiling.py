@@ -343,17 +343,17 @@ def test_default_compile_keeps_mid_chain_write_as_builtin_step():
     assert not [entry for entry in blockers if "before it is written" in entry["reason"]]
 
 
-def test_surface_object_passes_unknown_names_through():
-    from noisemaker_cpu.tiling import _surface_object
-
-    assert _surface_object("o3") == {"kind": "output", "name": "o3"}
-    assert _surface_object("vol1") == {"kind": "vol", "name": "vol1"}
-    assert _surface_object("oddName") == "oddName"
-
-
 def test_contradictory_tiling_declaration_is_rejected():
     from noisemaker_cpu.portable import _validate_tiling_and_loop
 
     definition = {"tiling": "none", "tilingReason": "stateful", "samplingRadius": 1}
     with pytest.raises(ValueError):
         _validate_tiling_and_loop(definition, "filter/test")
+
+
+def test_surface_object_maps_reference_kinds():
+    from noisemaker_cpu.tiling import _surface_object
+
+    assert _surface_object("o3") == {"kind": "output", "name": "o3"}
+    assert _surface_object("vol1") == {"kind": "vol", "name": "vol1"}
+    assert _surface_object("oddName") == {"kind": "source", "name": "oddName"}

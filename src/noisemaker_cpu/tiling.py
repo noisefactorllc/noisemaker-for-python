@@ -882,12 +882,11 @@ def _surface_object(name):
         return name
     if not isinstance(name, str):
         return name
-    if not _SURFACE_REF_PATTERN.match(name):
-        return name
-    for prefix in ("vol", "geo", "xyz", "vel", "rgba", "mesh"):
-        if name.startswith(prefix):
-            return {"kind": _SURFACE_KIND_BY_PREFIX[prefix], "name": name}
-    return {"kind": "output", "name": name}
+    if _SURFACE_REF_PATTERN.match(name):
+        prefix = name.rstrip("01234567")
+        kind = "output" if prefix == "o" else _SURFACE_KIND_BY_PREFIX[prefix]
+        return {"kind": kind, "name": name}
+    return {"kind": "source", "name": name}
 
 
 def _append_chain_steps(chain, steps, inline_temps):
