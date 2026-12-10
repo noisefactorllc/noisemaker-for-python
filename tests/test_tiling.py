@@ -282,7 +282,11 @@ def test_compiled_from_plan_keeps_surface_args_and_volume_steps():
     compiled = _compiled_from_plan(plan)
     step = compiled["plans"][0]["chain"][0]
     assert step["args"] == {"seed": 1, "src": "o1"}
-    assert compiled["plans"][0]["write3d"] == {"tex3d": "vol0", "geo": "geo0"}
+    assert compiled["plans"][0]["write3d"] == {
+        "tex3d": {"kind": "vol", "name": "vol0"},
+        "geo": {"kind": "geo", "name": "geo0"},
+    }
+    assert [step["op"] for step in compiled["plans"][0]["chain"]] == ["synth/noise", "_write3d"]
 
 
 def test_default_compile_inlines_chain_arguments_as_temps():
@@ -294,10 +298,11 @@ def test_default_compile_inlines_chain_arguments_as_temps():
     compiled = _default_compile(source)
     assert len(compiled["plans"]) == 1
     chain = compiled["plans"][0]["chain"]
-    assert [step["op"] for step in chain] == ["synth/noise", "synth/solid", "mixer/blendMode"]
+    assert [step["op"] for step in chain] == ["synth/noise", "synth/solid", "mixer/blendMode", "_write"]
     assert chain[1]["args"] == {"color": [1.0, 0.0, 0.0]}
     assert chain[2]["args"] == {"tex": {"kind": "temp", "index": 1}}
-    assert compiled["plans"][0]["final"] == 2
+    assert chain[3]["args"] == {"tex": {"kind": "output", "name": "o0"}}
+    assert compiled["plans"][0]["final"] == 3
 
 
 def test_default_compile_binds_surface_args_like_authority_plan():
@@ -322,3 +327,17 @@ def test_default_compile_binds_surface_args_like_authority_plan():
         ],
     }
     assert compute_program_overlap(source) == compute_program_overlap(authority_shaped)
+
+
+def test_default_compile_keeps_mid_chain_write_as_builtin_step():
+    from noisemaker_cpu.tiling import _default_compile
+
+    source = "search synth, filter\nnoise(seed: 1).write(o0).blur().write(o1)\nrender(o1)\n"
+    compiled = _default_compile(source)
+    chain = compiled["plans"][0]["chain"]
+    assert [step["op"] for step in chain] == ["synth/noise", "_write", "filter/blur", "_write"]
+    assert chain[1]["args"] == {"tex": {"kind": "output", "name": "o0"}}
+    assert chain[1]["from"] == 0
+    assert chain[3]["args"] == {"tex": {"kind": "output", "name": "o1"}}
+    blockers = compute_program_overlap(source)["blockers"]
+    assert not [entry for entry in blockers if "before it is written" in entry["reason"]]

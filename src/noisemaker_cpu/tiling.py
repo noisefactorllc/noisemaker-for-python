@@ -877,6 +877,19 @@ def _surface_ref_from_binding(binding):
     return binding
 
 
+def _surface_object(name):
+    if _is_record(name):
+        return name
+    if not isinstance(name, str):
+        return name
+    for prefix in ("vol", "geo", "xyz", "vel", "rgba", "mesh"):
+        if name.startswith(prefix):
+            return {"kind": _SURFACE_KIND_BY_PREFIX[prefix], "name": name}
+    if name.startswith("o"):
+        return {"kind": "output", "name": name}
+    return {"kind": "source", "name": name}
+
+
 def _append_chain_steps(chain, steps, inline_temps):
     write = None
     write3d = None
@@ -904,8 +917,34 @@ def _append_chain_steps(chain, steps, inline_temps):
             chain.append({"temp": temp, "op": step.get("effect_id"), "args": args})
         elif kind == "write":
             write = step.get("surface")
+            temp = len(chain)
+            chain.append(
+                {
+                    "temp": temp,
+                    "op": "_write",
+                    "builtin": True,
+                    "args": {"tex": _surface_object(write)},
+                    "from": temp - 1 if temp else None,
+                }
+            )
+
         elif kind == "write3d":
-            write3d = {"tex3d": step.get("volume"), "geo": step.get("geometry")}
+            volume = step.get("volume")
+            geometry = step.get("geometry")
+            write3d = {
+                "tex3d": {"kind": "vol" if str(volume).startswith("vol") else "tex3d", "name": volume},
+                "geo": {"kind": "geo", "name": geometry},
+            }
+            temp = len(chain)
+            chain.append(
+                {
+                    "temp": temp,
+                    "op": "_write3d",
+                    "builtin": True,
+                    "args": write3d,
+                    "from": temp - 1 if temp else None,
+                }
+            )
         elif kind == "read":
             temp = len(chain)
             chain.append(
@@ -944,10 +983,6 @@ def _chain_from_steps(steps):
     if write3d is not None:
         plan["write3d"] = write3d
     return plan
-
-
-def _inline_plans(_steps):
-    return []
 
 
 def _compiled_from_plan(plan):
