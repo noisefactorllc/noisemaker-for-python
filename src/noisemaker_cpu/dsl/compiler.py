@@ -18,6 +18,7 @@ import sys
 from .. import legacy_1x as _legacy_1x
 from ..automation import MAX_AUTOMATION_DEPTH, is_automation_value
 from .error import DslError
+from .migration_entries import is_valid_draw_origin
 from .parser import parse_dsl
 
 _ELEMENT_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
@@ -361,6 +362,16 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
             if seen_ids is not None:
                 seen_ids.add(value)
             element_id = value
+            continue
+        if named and supplied == "_drawOp":
+            origin = arg["value"]
+            if not isinstance(origin, str) or not origin:
+                raise DslError("S001: _drawOp must be a literal string naming a migrated effect op", arg["loc"])
+            if not is_valid_draw_origin(origin, effect_id.replace("/", ".")):
+                raise DslError(
+                    f"S001: _drawOp '{origin}' is not a recorded migration origin for '{effect_id.replace('/', '.')}'",
+                    arg["loc"],
+                )
             continue
         name = aliases.get(supplied, supplied) if named else supplied
         if not name or name not in param_specs:

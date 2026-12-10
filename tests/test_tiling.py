@@ -373,3 +373,17 @@ def test_write_to_invalid_surface_is_rejected():
 
     with pytest.raises(ValueError, match="valid surface reference"):
         _append_chain_steps([], [{"kind": "write", "surface": "oddName"}], {})
+
+
+def test_draw_op_origin_validation():
+    from noisemaker_cpu.dsl.error import DslError
+    from noisemaker_cpu.dsl.migration_entries import is_valid_draw_origin
+    from noisemaker_cpu.tiling import _default_compile
+
+    assert is_valid_draw_origin("classicNoisedeck.noise", "synth.noise")
+    assert not is_valid_draw_origin("classicNoisedeck.noise", "filter.blur")
+
+    header = "search synth\n"
+    _default_compile(header + 'noise(_drawOp: "classicNoisedeck.noise").write(o0)\nrender(o0)\n')
+    with pytest.raises(DslError, match="not a recorded migration origin"):
+        _default_compile(header + 'noise(_drawOp: "classicNoisedeck.nope").write(o0)\nrender(o0)\n')
