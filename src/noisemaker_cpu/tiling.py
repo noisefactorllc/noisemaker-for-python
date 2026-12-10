@@ -840,15 +840,138 @@ def _unavailable_scene_compiler(_program):
     raise RuntimeError("scene() compilation failed")
 
 
-def _default_get_effect(_name):
-    return None
+def bundle_effects() -> dict:
+    from noisemaker_cpu import renderer
+
+    effects = renderer._meta().get("effects")
+    return effects if _is_record(effects) else {}
+
+
+def _default_get_effect(name):
+    return bundle_effects().get(name)
+
+
+_SURFACE_KIND_BY_PREFIX = {
+    "o": "output",
+    "vol": "vol",
+    "geo": "geo",
+    "xyz": "xyz",
+    "vel": "vel",
+    "rgba": "rgba",
+    "mesh": "mesh",
+}
+
+
+def _surface_ref_from_binding(binding):
+    if isinstance(binding, str):
+        return binding
+    if isinstance(binding, (tuple, list)) and len(binding) == 2 and binding[0] == "surface":
+        name = binding[1]
+        if isinstance(name, str):
+            for prefix in ("vol", "geo", "xyz", "vel", "rgba", "mesh"):
+                if name.startswith(prefix):
+                    return {"kind": _SURFACE_KIND_BY_PREFIX[prefix], "name": name}
+            if name.startswith("o"):
+                return {"kind": "output", "name": name}
+            return {"kind": "source", "name": name}
+    return binding
+
+
+def _append_chain_steps(chain, steps, inline_temps):
+    write = None
+    write3d = None
+    for step in steps:
+        kind = step.get("kind")
+        if kind == "effect":
+            for inline in step.get("inlineChains") or []:
+                sub = inline.get("chain") if _is_record(inline.get("chain")) else inline
+                _append_chain_steps(chain, sub.get("steps") or [], inline_temps)
+                surface = inline.get("surface")
+                if isinstance(surface, str) and chain:
+                    inline_temps[surface] = chain[-1]["temp"]
+            temp = len(chain)
+            args = dict(step.get("params") or {})
+            for arg_name, binding in (step.get("surfaces") or {}).items():
+                if (
+                    isinstance(binding, (tuple, list))
+                    and len(binding) == 2
+                    and binding[0] == "surface"
+                    and binding[1] in inline_temps
+                ):
+                    args[arg_name] = {"kind": "temp", "index": inline_temps[binding[1]]}
+                    continue
+                args[arg_name] = _surface_ref_from_binding(binding)
+            chain.append({"temp": temp, "op": step.get("effect_id"), "args": args})
+        elif kind == "write":
+            write = step.get("surface")
+        elif kind == "write3d":
+            write3d = {"tex3d": step.get("volume"), "geo": step.get("geometry")}
+        elif kind == "read":
+            temp = len(chain)
+            chain.append(
+                {"temp": temp, "op": "_read", "builtin": True, "args": {"tex": step.get("surface")}, "from": temp - 1}
+            )
+        elif kind == "read3d":
+            temp = len(chain)
+            chain.append(
+                {
+                    "temp": temp,
+                    "op": "_read3d",
+                    "builtin": True,
+                    "args": {"tex3d": step.get("volume"), "geo": step.get("geometry")},
+                    "from": temp - 1,
+                }
+            )
+        elif kind == "scene":
+            temp = len(chain)
+            chain.append(
+                {
+                    "temp": temp,
+                    "op": step.get("op") or "_scene.scene",
+                    "scene": True,
+                    "args": {"_ast": step.get("ast")},
+                    "from": temp - 1,
+                }
+            )
+    return write, write3d
+
+
+def _chain_from_steps(steps):
+    chain = []
+    inline_temps = {}
+    write, write3d = _append_chain_steps(chain, steps, inline_temps)
+    plan = {"chain": chain, "final": chain[-1]["temp"] if chain else None, "write": write}
+    if write3d is not None:
+        plan["write3d"] = write3d
+    return plan
+
+
+def _inline_plans(_steps):
+    return []
+
+
+def _compiled_from_plan(plan):
+    plans = []
+    for chain in plan.get("chains") or []:
+        steps = chain.get("steps") or []
+        plans.append(_chain_from_steps(steps))
+    return {
+        "plans": plans,
+        "render": plan.get("render_surface"),
+        "shaders": plan.get("shaders"),
+        "diagnostics": plan.get("diagnostics") or [],
+    }
+
+
+def _default_compile(source):
+    from noisemaker_cpu.dsl import compile_dsl
+
+    return _compiled_from_plan(compile_dsl(source, bundle_effects()))
 
 
 def _compile_program(source, options):
     opts = options if _is_record(options) else {}
-    compile_fn = opts.get("compile")
-    if not callable(compile_fn):
-        raise ValueError("compute_program_overlap needs options['compile'] to compile DSL source")
+    compile_fn = opts.get("compile") if callable(opts.get("compile")) else _default_compile
     return compile_fn(source)
 
 

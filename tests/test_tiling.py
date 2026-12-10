@@ -246,3 +246,79 @@ _OVERLAP_EFFECTS = {
 def test_program_overlap_matches_reference_goldens(case):
     options = {"getEffect": _OVERLAP_EFFECTS.get, **(case["options"] or {})}
     assert compute_program_overlap(case["compiled"], options) == case["result"]
+
+
+def test_default_compile_accepts_dsl_source():
+    source = "search synth, filter\nnoise(seed: 1, ridges: true).feedback(iterationCount: 2).write(o0)\nrender(o0)\n"
+    result = compute_program_overlap(source)
+    assert set(result) == {"canTile", "overlap", "blockers", "stepRadii"}
+    assert result["canTile"] in (True, False)
+    assert result["stepRadii"]
+
+
+def test_default_lookup_resolves_bundled_effect():
+    from noisemaker_cpu.tiling import _default_get_effect
+
+    definition = _default_get_effect("synth/noise")
+    assert isinstance(definition, dict)
+    assert definition.get("namespace") == "synth"
+
+
+def test_compiled_from_plan_keeps_surface_args_and_volume_steps():
+    from noisemaker_cpu.tiling import _compiled_from_plan
+
+    plan = {
+        "render_surface": "o0",
+        "diagnostics": [],
+        "chains": [
+            {
+                "steps": [
+                    {"kind": "effect", "effect_id": "synth/noise", "params": {"seed": 1}, "surfaces": {"src": "o1"}},
+                    {"kind": "write3d", "volume": "vol0", "geometry": "geo0"},
+                ]
+            }
+        ],
+    }
+    compiled = _compiled_from_plan(plan)
+    step = compiled["plans"][0]["chain"][0]
+    assert step["args"] == {"seed": 1, "src": "o1"}
+    assert compiled["plans"][0]["write3d"] == {"tex3d": "vol0", "geo": "geo0"}
+
+
+def test_default_compile_inlines_chain_arguments_as_temps():
+    from noisemaker_cpu.tiling import _default_compile
+
+    source = (
+        "search synth, mixer\nlet solid = #ff0000\nnoise().blendMode(tex: solid(color: solid)).write(o0)\nrender(o0)\n"
+    )
+    compiled = _default_compile(source)
+    assert len(compiled["plans"]) == 1
+    chain = compiled["plans"][0]["chain"]
+    assert [step["op"] for step in chain] == ["synth/noise", "synth/solid", "mixer/blendMode"]
+    assert chain[1]["args"] == {"color": [1.0, 0.0, 0.0]}
+    assert chain[2]["args"] == {"tex": {"kind": "temp", "index": 1}}
+    assert compiled["plans"][0]["final"] == 2
+
+
+def test_default_compile_binds_surface_args_like_authority_plan():
+    from noisemaker_cpu.tiling import _default_compile
+
+    source = "search synth, mixer\nnoise(seed: 1).write(o0)\nnoise(seed: 2).blendMode(tex: o0).write(o1)\nrender(o1)\n"
+    compiled = _default_compile(source)
+    binding = compiled["plans"][1]["chain"][1]["args"]["tex"]
+    assert binding == {"kind": "output", "name": "o0"}
+    authority_shaped = {
+        "render": "o1",
+        "plans": [
+            {"chain": [{"temp": 0, "op": "synth/noise", "args": {"seed": 1.0}}], "final": 0, "write": "o0"},
+            {
+                "chain": [
+                    {"temp": 0, "op": "synth/noise", "args": {"seed": 2.0}},
+                    {"temp": 1, "op": "mixer/blendMode", "args": {"tex": {"kind": "output", "name": "o0"}}},
+                ],
+                "final": 1,
+                "write": "o1",
+            },
+        ],
+    }
+    assert compute_program_overlap(source) == compute_program_overlap(authority_shaped)
