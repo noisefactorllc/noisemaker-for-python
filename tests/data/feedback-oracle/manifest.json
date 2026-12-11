@@ -1,7 +1,7 @@
 {
  "oracle": {
-  "cpuHead": "26743342a92e08ae31bddd84da4a61f5036ebd11",
-  "pinnedUpstreamRevision": "0c96a71abdf2808309865741390d8dec71b87ba4"
+  "cpuHead": "6b1e49be260fa90b7282b7cbe98d4a2d383cc08a",
+  "pinnedUpstreamRevision": "0e9c1cbd5e38cc75023bad50cedeefc0b146fbea"
  },
  "controls": {
   "seedSensitivity": [
