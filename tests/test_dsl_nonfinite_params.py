@@ -115,7 +115,7 @@ def test_bool_parameters_coerce_non_finite_number_arguments():
     assert _port_param("search synth\nnoise(ridges: 2).write(o0)\nrender(o0)", "synth/noise", "ridges") is True
 
 
-def test_member_parameters_pass_non_finite_numbers_through_and_json_clone_let_bound_ones():
+def test_member_parameters_pass_non_finite_numbers_through_and_keep_let_bound_ones():
     for value in NON_FINITE:
         for entry in CASES:
             if entry["type"] != "member":
@@ -125,17 +125,18 @@ def test_member_parameters_pass_non_finite_numbers_through_and_json_clone_let_bo
             bound_source = next(
                 item["source"] for item in _case_programs(True, value) if item["portId"] == entry["portId"]
             )
-            assert _port_param(bound_source, entry["portId"], entry["param"]) is None, f'{entry["label"]}: let x = {value}'
+            bound = _port_param(bound_source, entry["portId"], entry["param"])
+            assert _same_value(bound, NUMBER_VALUES[value]), f'{entry["label"]}: let x = {value}'
     bound_zero = _port_param(
         next(item["source"] for item in _case_programs(True, "-0") if item["portId"] == "filter/channel"),
         "filter/channel",
         "channel",
     )
     assert bound_zero == 0
-    assert math.copysign(1.0, bound_zero) > 0
+    assert math.copysign(1.0, bound_zero) < 0
 
 
-def test_palette_parameters_pass_non_finite_numbers_through_and_json_clone_let_bound_ones():
+def test_palette_parameters_pass_non_finite_numbers_through_and_keep_let_bound_ones():
     for value in NON_FINITE:
         for entry in CASES:
             if entry["type"] != "palette":
@@ -145,23 +146,24 @@ def test_palette_parameters_pass_non_finite_numbers_through_and_json_clone_let_b
             bound_source = next(
                 item["source"] for item in _case_programs(True, value) if item["portId"] == entry["portId"]
             )
-            assert _port_param(bound_source, entry["portId"], entry["param"]) is None, f'{entry["label"]}: let x = {value}'
+            bound = _port_param(bound_source, entry["portId"], entry["param"])
+            assert _same_value(bound, NUMBER_VALUES[value]), f'{entry["label"]}: let x = {value}'
     bound_zero = _port_param(
         next(item["source"] for item in _case_programs(True, "-0") if item["portId"] == "filter/palette"),
         "filter/palette",
         "index",
     )
     assert bound_zero == 0
-    assert math.copysign(1.0, bound_zero) > 0
+    assert math.copysign(1.0, bound_zero) < 0
 
 
-def test_palette_typed_classicnoisedeck_param_binds_json_cloned_none():
+def test_palette_typed_classicnoisedeck_param_keeps_the_let_bound_value():
     value = _port_param(
         "search synth, classicNoisedeck\nlet x = 1 / 0\nfractal(palette: x).write(o0)\nrender(o0)",
         "classicNoisedeck/fractal",
         "palette",
     )
-    assert value is None
+    assert value == math.inf
 
 
 def test_compiling_non_finite_boolean_and_member_arguments_emits_no_diagnostics(capsys):
@@ -186,7 +188,7 @@ def test_runtime_rendering_handles_non_finite_and_null_member_and_palette_values
 def test_float_parameters_reject_non_finite_arguments():
     """The oracle's normalizeValue float case has no non-finite allowance (its
     allowNonFiniteNumber option covers only bool/member/palette), so a direct
-    argument and a `let`-bound one — which JSON-clones to None — both reject.
+    argument and a `let`-bound one — which keeps its exact value — both reject.
     """
     for value in NON_FINITE:
         sources = [

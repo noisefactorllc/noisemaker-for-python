@@ -395,12 +395,12 @@ def _bound_expression(value, bindings):
     return value
 
 
-def _json_clone_number(value):
-    if value == 0:
-        return 0.0
-    if not math.isfinite(value):
-        return None
-    return value
+def _clone(node):
+    if node is None or not isinstance(node, (dict, list)):
+        return node
+    if isinstance(node, list):
+        return [_clone(value) for value in node]
+    return {key: _clone(value) for key, value in node.items()}
 
 
 def _resolve_arg_value(node, bindings, value):
@@ -413,7 +413,7 @@ def _resolve_arg_value(node, bindings, value):
     binding = bindings.get(node["name"])
     if binding is None or binding["kind"] != "value":
         return value
-    return _json_clone_number(value)
+    return _clone(value)
 
 
 def _resolve_args(args, bindings, call, spec):
