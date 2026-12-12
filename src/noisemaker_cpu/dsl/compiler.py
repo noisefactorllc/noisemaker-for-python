@@ -239,7 +239,8 @@ def _compile_oscillator(call, bindings, depth, resolving=None):
     )
     if isinstance(raw_type, str) and raw_type_meta["from_string"]:
         base_message = "String literal not allowed for osc() type"
-        message = f"{base_message}: '{raw_type}'" if raw_type and base_message.find(raw_type) < 0 else base_message
+        label = raw_type or "[String]"
+        message = base_message if base_message.find(label) >= 0 else f"{base_message}: '{label}'"
         type_loc = fields["type"].get("loc") if isinstance(fields["type"], dict) else None
         raise DslError(message, type_loc or loc, "S001")
     osc_type = _osc_type_of(raw_type, bindings)

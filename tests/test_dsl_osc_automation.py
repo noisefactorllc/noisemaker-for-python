@@ -380,6 +380,14 @@ def test_osc_follows_the_authority_for_excess_positionals_non_oscillators_and_un
         _compile('let s = "sine"\nnoise(scaleX: osc(type: s)).write(o0)')
     assert let_string_error.value.code == "S001"
     assert str(let_string_error.value).endswith(": String literal not allowed for osc() type: 'sine'")
+    with pytest.raises(DslError) as empty_string_error:
+        _compile('noise(scaleX: osc(type: "")).write(o0)')
+    assert empty_string_error.value.code == "S001"
+    assert str(empty_string_error.value).endswith(": String literal not allowed for osc() type: '[String]'")
+    with pytest.raises(DslError) as base_label_error:
+        _compile('noise(scaleX: osc(type: "type")).write(o0)')
+    assert base_label_error.value.code == "S001"
+    assert str(base_label_error.value).endswith("String literal not allowed for osc() type")
     unknown_keyword = _compile("noise(scaleX: osc(min: 0.2, foo: 1)).write(o0)")
     assert _param(unknown_keyword, "noise", "scaleX") == _default_value("synth/noise", "scaleX")
     assert unknown_keyword["diagnostics"] == [_out_of_range("scaleX", "noise")]
