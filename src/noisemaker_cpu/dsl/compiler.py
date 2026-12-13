@@ -701,7 +701,13 @@ def _compile_chain(chain, bindings, search, effects, inline=False):
                 call = {**call, "name": binding["name"]}
             elif binding["kind"] == "partial":
                 call = _merge_partial(binding["call"], call)
-            else:
+            elif _resolve_effect(
+                call["name"], [call["namespace"]] if call.get("namespace") else search, effects
+            ) is None:
+                # Upstream resolveCall leaves a call alone when the name's symbol
+                # holds a value: the call resolves as an ordinary effect call, and
+                # the value is substituted only in value positions. A name that no
+                # effect answers still refuses the call.
                 raise DslError(f'Binding "{call["name"]}" is not callable', call["loc"])
         call, metadata = _call_metadata(call)
         namespaces = [call["namespace"]] if call.get("namespace") else search
