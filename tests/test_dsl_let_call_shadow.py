@@ -74,3 +74,13 @@ def test_alias_let_stays_callable():
 def test_value_let_that_names_no_resolvable_effect_still_refuses_the_call():
     with pytest.raises(DslError, match='Binding "nope" is not callable'):
         compile_dsl(UNRESOLVED, REGISTRY)
+
+
+def test_value_let_sharing_an_effect_name_leaves_a_namespace_qualified_call_callable():
+    program = compile_dsl(
+        "search synth\nlet noise = 5\nfrom(synth, noise(scaleX: noise)).write(o0)\nrender(o0)",
+        REGISTRY,
+    )
+    step = program["chains"][0]["steps"][0]
+    assert step["effect_id"] == "synth/noise"
+    assert step["params"]["scaleX"] == 5
