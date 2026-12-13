@@ -24,7 +24,7 @@ def run_pixel(ctx, out):
     _u_rgbaTex = T["rgbaTex"]
     _u_dataTex = T["dataTex"]
     _u_forceMatrix = T["forceMatrix"]
-    _u_inputTex = T["inputTex"]
+    _u_baseColorTex = T["baseColorTex"]
     _u_diffuseTex = T["diffuseTex"]
     g.outXYZ = rt.construct(4, 0.0)
     g.outVel = rt.construct(4, 0.0)
@@ -216,7 +216,7 @@ def run_pixel(ctx, out):
                 velocity = rt.assign_swizzle(velocity, "y", rt.unary("-", rt.swizzle(velocity, "y")))
             pos[:] = rt.component_wise("clamp", pos, rt.construct(2, rt.f(0.001)), rt.construct(2, rt.f(0.999)), width=2)
         age = rt.binary("+", age, rt.f(0.016), 1, "float")
-        g.outXYZ[:] = rt.construct(4, pos, rt.f(0.0), rt.f(1.0))
+        g.outXYZ[:] = rt.construct(4, pos, rt.f(0.0), alive)
         g.outVel[:] = rt.construct(4, velocity, age, seed)
         if rt.binary(">", _u_diffuseActive, rt.f(0.5)):
             g.outRGBA[:] = rt.texture(_u_diffuseTex, pos)
@@ -224,7 +224,7 @@ def run_pixel(ctx, out):
             if _u_useTypeColor:
                 g.outRGBA[:] = rt.construct(4, typeColor__int_int(rt.construct(1, typeId, base="int"), _u_typeCount), rt.f(1.0))
             else:
-                g.outRGBA[:] = rt.texture(_u_inputTex, pos)
+                g.outRGBA[:] = rt.texel_fetch(_u_baseColorTex, coord, rt.i(0))
         g.outData[:] = rt.construct(4, typeId, mass, rt.f(0.0), rt.f(1.0))
     main__void()
     _c = g.outXYZ

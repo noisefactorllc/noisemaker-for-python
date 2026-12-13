@@ -65,9 +65,9 @@ _SPOOKY_PROGRAM = "search synth, filter\nperlin(seed: 0).spookyTicker(seed: 1).w
 _OSD_PROGRAM = "search synth, filter\nperlin(seed: 0).osd(seed: 1).write(o0)\nrender(o0)\n"
 
 _COALESCE_HUE_AB_PROGRAM = (
-    "search synth, classicNoisedeck\n"
+    "search synth, mixer\n"
     "solid(color: #ff2200).write(o0)\n"
-    "solid(color: #00ccff).coalesce(tex: read(o0), blendMode: hueAB).write(o1)\n"
+    "solid(color: #00ccff).coalesce(blendTex: read(o0), blendMode: hueAB).write(o1)\n"
     "render(o1)\n"
 )
 
@@ -85,7 +85,7 @@ def _oracle_batch_jobs():
         jobs.append(job)
 
     add("synth/solid", params=["color=#4080c0"], width=16, seed=1, time=0)
-    for effect_id in ("classicNoisedeck/noise3d", "classicNoisedeck/shapes3d"):
+    for effect_id in ("classicNoisedeck/shapes3d",):
         add(effect_id, width=8, seed=1, time=0.25)
     for effect_id, program in ITERATED_PROGRAMS.items():
         add(effect_id, program=program, width=8, seed=1, time=0.25)
@@ -159,7 +159,7 @@ def test_solid_parity(oracle_batch):
     assert _max_diff(js, py) <= 2
 
 
-@pytest.mark.parametrize("effect_id", ["classicNoisedeck/noise3d", "classicNoisedeck/shapes3d"])
+@pytest.mark.parametrize("effect_id", ["classicNoisedeck/shapes3d"])
 def test_new_classic_image_effect_parity(oracle_batch, effect_id):
     js = oracle_batch(effect_id)
     py = render_effect(effect_id, width=8, height=8, seed=1, time=0.25)
@@ -200,24 +200,25 @@ ITERATED_PROGRAMS = {
     # through it.
     "points/heightGrid": (
         "search points, render, synth\n"
+        "camera(fov: 70)\n"
         "perlin(seed: 0).pointsEmit(seed: 0, stateSize: 64, iterationCount: 2)"
-        ".heightGrid().pointsRender(viewMode: perspective, rotateX: 0.4, posZ: 10, fieldOfView: 70).write(o0)\n"
+        ".heightGrid().pointsRender(viewMode: perspective, rotation: vec3(23, 0, 0), translation: vec3(0, 0, 0.25)).write(o0)\n"
         "render(o0)\n"
     ),
     "render/pointsBillboardRender": (
         "search synth, points, render\n"
         "polygon(radius: 0.7, fgAlpha: 0.1, bgAlpha: 0).write(o0)\n"
         "perlin(seed: 0).pointsEmit(seed: 0, stateSize: 64, iterationCount: 2).physical()"
-        ".pointsBillboardRender(seed: 42, tex: read(o0), pointSize: 40).write(o1)\n"
+        ".pointsBillboardRender(seed: 42, spriteTex: read(o0), pointSize: 40).write(o1)\n"
         "render(o1)\n"
     ),
     "render/pointsBillboardRender:perspective_defocus": (
         "search synth, points, render\n"
         "polygon(radius: 0.7, fgAlpha: 0.1, bgAlpha: 0).write(o0)\n"
         "perlin(seed: 0).pointsEmit(seed: 0, stateSize: 64, iterationCount: 2).physical()"
-        ".pointsBillboardRender(seed: 42, tex: read(o0), pointSize: 8, viewMode: perspective, "
-        "rotateX: 0.4, posZ: 10, sizeDistance: 60, brightnessDistance: 60, aperture: 4, "
-        "focalDistance: 70).write(o1)\n"
+        ".pointsBillboardRender(seed: 42, spriteTex: read(o0), pointSize: 8, viewMode: perspective, "
+        "rotation: vec3(23, 0, 0), translation: vec3(0, 0, 0.25), sizeDistance: 4, brightnessDistance: 4, aperture: 4, "
+        "focalDistance: 2).write(o1)\n"
         "render(o1)\n"
     ),
     # NOTE: blendMode:alpha's depth-sort (depthKeys + a 22-stage depthMerge cascade) is
@@ -231,8 +232,9 @@ ITERATED_PROGRAMS = {
     # tests/test_scatter_adapters.py's blendMode=1 reindex test instead.
     "render/pointsRender:perspective": (
         "search synth, points, render\n"
+        "camera(fov: 70)\n"
         "perlin(seed: 0).pointsEmit(seed: 0, stateSize: 64, iterationCount: 2).physical()"
-        ".pointsRender(viewMode: perspective, rotateX: 0.4, posZ: 10, fieldOfView: 70).write(o0)\n"
+        ".pointsRender(viewMode: perspective, rotation: vec3(23, 0, 0), translation: vec3(0, 0, 0.25)).write(o0)\n"
         "render(o0)\n"
     ),
     "render/pointsEmit": (
@@ -349,10 +351,13 @@ def test_heightmap3d_terrain_proportion_byte_parity_at_the_authority_case(tmp_pa
     # byte-for-byte.
     program = (
         "search synth, synth3d, render\n"
+        "migration 9\n"
+        "camera(pos: [0, 0, 2], target: [0, 0, 0], up: [0, 1, 0], fov: 60, height: 2)\n"
         "heightmap3d(heightTex: testPattern(pattern: gradient), "
-        "tex: testPattern(pattern: colorBars), volumeSize: x32, "
-        "heightScale: 0.6, baseHeight: 0.1).renderLandscape3d(filtering: isosurface, "
-        "viewMode: perspective, rotateX: 0.62, rotateY: 0.5, posY: 12).write(o0)\n"
+        "colorTex: testPattern(pattern: colorBars), volumeSize: x32, "
+        "heightScale: 0.6, baseHeight: 0.1).renderLandscape3d(panY: -0.1, "
+        "rotation: vec3(45, 324.73561, 330), translation: vec3(0, 0, 0), zoom: 0.623713, "
+        "lightDirection: vec3(-0.634361, 0.549373, 0.543852)).write(o0)\n"
         "render(o0)\n"
     )
     out = tmp_path / "heightmap3d-proportion.png"
@@ -567,9 +572,9 @@ WARP_FIXED_PROGRAMS = {
     "lowPoly": "search synth, filter\nnoise(seed: 3, ridges: true).lowPoly().write(o0)\nrender(o0)\n",
     "patchwork": "search synth, filter\nnoise(seed: 3, ridges: true).patchwork().write(o0)\nrender(o0)\n",
     "extrude": "search synth, filter\nnoise(seed: 3, ridges: true).extrude().write(o0)\nrender(o0)\n",
-    "refract": "search synth, classicNoisedeck\nnoise(seed: 3, ridges: true).refract().write(o0)\nrender(o0)\n",
-    "kaleido": "search synth, classicNoisedeck\nnoise(seed: 3, ridges: true).kaleido().write(o0)\nrender(o0)\n",
-    "cellRefract": "search synth, classicNoisedeck\nnoise(seed: 3, ridges: true).cellRefract().write(o0)\nrender(o0)\n",
+    "refract": "search synth, filter\nnoise(seed: 3, ridges: true).refract().write(o0)\nrender(o0)\n",
+    "kaleido": "search synth, filter\nnoise(seed: 3, ridges: true).kaleido().write(o0)\nrender(o0)\n",
+    "cellRefract": "search synth, filter\nnoise(seed: 3, ridges: true).cellRefract().write(o0)\nrender(o0)\n",
 }
 
 

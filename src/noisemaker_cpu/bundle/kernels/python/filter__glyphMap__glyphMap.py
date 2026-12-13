@@ -199,6 +199,12 @@ def run_pixel(ctx, out):
                                                                     return rt.f(1.0)
         bit = rt.binary("&", rt.binary(">>", row, rt.binary("-", rt.i(4), x, 1, "int"), 1, "int"), rt.i(1), 1, "int")
         return rt.construct(1, bit)
+    def sampleInputAt__vec2_ivec2(globalPx, texSize):
+        globalPx = rt.copy(globalPx, "float")
+        texSize = rt.copy(texSize, "int")
+        maxCoord = rt.binary("-", texSize, rt.construct(2, rt.i(1), base="int"), 2, "int")
+        coord = rt.component_wise("clamp", rt.binary("-", rt.construct(2, rt.component_wise("floor", globalPx, width=2), base="int"), rt.construct(2, _u_tileOffset, base="int"), 2, "int"), rt.construct(2, rt.i(0), base="int"), maxCoord, width=2)
+        return rt.texel_fetch(_u_inputTex, coord, rt.i(0))
     def main__void():
         texSize = rt.texture_size(_u_inputTex)
         resolution = rt.construct(2, texSize)
@@ -214,10 +220,7 @@ def run_pixel(ctx, out):
         gy = rt.binary("-", rt.i(6), rt.component_wise("clamp", rt.construct(1, rt.component_wise("floor", rt.binary("*", rt.swizzle(localPos, "y"), rt.f(7.0), 1, "float"), width=1), base="int"), rt.i(0), rt.i(6), width=1), 1, "int")
         gx = rt.component_wise("clamp", gx, rt.i(0), rt.i(4), width=1)
         cellCenter = rt.construct(2, rt.binary("*", rt.binary("+", cellIndex, rt.f(0.5), 2, 'float'), csf, 2, 'float'))
-        sampleUV = rt.construct(2, rt.fdiv(rt.binary("-", cellCenter, _u_tileOffset, 2, 'float'), resolution, 2))
-        if isTileRendering:
-            sampleUV[:] = rt.component_wise("clamp", sampleUV, rt.f(0.0), rt.f(1.0), width=2)
-        srcColor = rt.texture(_u_inputTex, sampleUV)
+        srcColor = sampleInputAt__vec2_ivec2(cellCenter, texSize)
         luma = rt.dot(rt.swizzle(srcColor, "rgb"), rt.construct(3, rt.f(0.299), rt.f(0.587), rt.f(0.114)))
         glyphIdx = rt.construct(1, rt.component_wise("floor", rt.binary("*", luma, rt.construct(1, g.GLYPH_COUNT), 1, "float"), width=1), base="int")
         glyphIdx = rt.component_wise("clamp", glyphIdx, rt.i(0), rt.binary("-", g.GLYPH_COUNT, rt.i(1), 1, "int"), width=1)

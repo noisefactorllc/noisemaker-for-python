@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import math
 import re
 
-ITERATION_DELTA_TIME = 1 / 600
+STEPS_PER_LOOP = 600
+ITERATION_DELTA_TIME = 1 / STEPS_PER_LOOP
 _PARTICLE_STATE = re.compile(r"^global_(xyz|vel|rgba|life_data)$|^global_.*_trail$|^global_[a-z]+_base_color$")
+_PARTICLE_INPUTS = frozenset({"inputXyz", "inputVel", "inputRgba"})
 _LEGACY_MESH_GLOBAL = re.compile(r"^global_mesh\d+_(positions|normals)$")
 SHARED_PARTICLE_RESOURCES = frozenset({"global_xyz", "global_vel", "global_rgba"})
 
@@ -91,7 +94,7 @@ def _references_particle_state(step, effects):
     definition = effects[step["effect_id"]]
     for render_pass in definition.get("passes") or []:
         values = [*(render_pass.get("inputs") or {}).values(), *(render_pass.get("outputs") or {}).values()]
-        if any(is_particle_state_name(value) for value in values):
+        if any(value in _PARTICLE_INPUTS or is_particle_state_name(value) for value in values):
             return True
     return False
 
@@ -119,7 +122,7 @@ def _positive_iterations(step, effects):
         return False
 
 
-def compute_iteration_groups(steps, effects):
+def compute_iteration_groups(steps, effects, *, legacy_1x: bool = False, iteration_count=None):
     groups = []
     open_group = None
     open_loop = None
@@ -130,6 +133,27 @@ def compute_iteration_groups(steps, effects):
             groups.append(open_group)
             open_group = None
 
+    def has_positive_iterations(step):
+        if iteration_count is not None:
+            try:
+                return float(iteration_count(step)) > 0
+            except (TypeError, ValueError):
+                return False
+        return _positive_iterations(step, effects)
+
+    def with_animated_input(group_steps):
+        previous = groups[-1] if groups else None
+        if (
+            previous is None
+            or len(previous["steps"]) != 1
+            or previous["iterated"]
+            or not _is_animated_image_generator(previous["steps"][0], effects)
+            or not has_positive_iterations(group_steps[0])
+        ):
+            return group_steps
+        groups.pop()
+        return [previous["steps"][0], *group_steps]
+
     for step in steps:
         if open_loop is not None:
             if step["kind"] in {"read", "write", "read3d", "write3d"}:
@@ -139,7 +163,8 @@ def compute_iteration_groups(steps, effects):
                 raise ValueError("Nested loop iteration groups are not supported")
             open_loop["steps"].append(step)
             if definition.get("loopRole") == "end":
-                groups.append({"steps": open_loop["steps"], "iterated": True, "loop": True})
+                loop_steps = open_loop["steps"] if legacy_1x else with_animated_input(open_loop["steps"])
+                groups.append({"steps": loop_steps, "iterated": True, "loop": True})
                 open_loop = None
             continue
         if step["kind"] in {"read", "write", "read3d", "write3d"}:
@@ -155,18 +180,7 @@ def compute_iteration_groups(steps, effects):
             continue
         if _declares_xyz(step, effects):
             close_open_group()
-            previous = groups[-1] if groups else None
-            if (
-                _positive_iterations(step, effects)
-                and previous is not None
-                and len(previous["steps"]) == 1
-                and not previous["iterated"]
-                and _is_animated_image_generator(previous["steps"][0], effects)
-            ):
-                groups.pop()
-                open_group = {"steps": [previous["steps"][0], step], "iterated": definition.get("iterated") is True}
-                continue
-            open_group = {"steps": [step], "iterated": definition.get("iterated") is True}
+            open_group = {"steps": with_animated_input([step]), "iterated": definition.get("iterated") is True}
             continue
         if open_group is not None and _references_particle_state(step, effects):
             open_group["steps"].append(step)
@@ -176,7 +190,7 @@ def compute_iteration_groups(steps, effects):
         if (
             open_group is None
             and step["effect_id"] == "filter3d/flow3d"
-            and int(step.get("params", {}).get("iterationCount") or 0) > 0
+            and has_positive_iterations(step)
             and previous is not None
             and len(previous["steps"]) == 1
             and previous["steps"][0].get("effect_id") == "synth3d/noise3d"
@@ -186,7 +200,9 @@ def compute_iteration_groups(steps, effects):
             groups.append({"steps": [previous["steps"][0], step], "iterated": True})
             continue
         close_open_group()
-        groups.append({"steps": [step], "iterated": definition.get("iterated") is True})
+        iterated = definition.get("iterated") is True
+        image_history = not legacy_1x and iterated and definition.get("domain", "image") == "image"
+        groups.append({"steps": with_animated_input([step]) if image_history else [step], "iterated": iterated})
     if open_loop is not None:
         raise ValueError("loopBegin has no matching loopEnd")
     close_open_group()
@@ -197,13 +213,20 @@ def _wrap01(value):
     return value % 1
 
 
-def iteration_schedule(time, count):
+def iteration_time(time, remaining, *, legacy_1x: bool = False):
+    if legacy_1x:
+        return _wrap01(time - remaining * ITERATION_DELTA_TIME)
+    index = math.floor(time * STEPS_PER_LOOP + 1e-6) - remaining
+    return (index % STEPS_PER_LOOP) / STEPS_PER_LOOP
+
+
+def iteration_schedule(time, count, *, legacy_1x: bool = False):
     count = max(0, int(count))
     return [
         {
             "frame": frame,
             "delta_time": ITERATION_DELTA_TIME,
-            "time": _wrap01(time - (count - 1 - frame) * ITERATION_DELTA_TIME),
+            "time": iteration_time(time, count - 1 - frame, legacy_1x=legacy_1x),
         }
         for frame in range(count)
     ]

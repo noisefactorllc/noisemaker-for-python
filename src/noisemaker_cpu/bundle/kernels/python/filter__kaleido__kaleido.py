@@ -26,6 +26,52 @@ def run_pixel(ctx, out):
     g.blur = rt.new_array(rt.i(9), 1)
     g.edge = rt.new_array(rt.i(9), 1)
     g.edge2 = rt.new_array(rt.i(9), 1)
+    def nm_hash_u32__uint(u):
+        state = rt.binary("+", rt.binary("*", u, rt.i(747796405), 1, "uint"), rt.i(2891336453), 1, "uint")
+        word = rt.binary("*", rt.binary("^", rt.binary(">>", state, rt.binary("+", rt.binary(">>", state, rt.i(28), 1, "uint"), rt.i(4), 1, "uint"), 1, "uint"), state, 1, "uint"), rt.i(277803737), 1, "uint")
+        return rt.binary("^", rt.binary(">>", word, rt.i(22), 1, "uint"), word, 1, "uint")
+    def nm_hash_uvec2__uvec2(v):
+        v = rt.copy(v, "uint")
+        return nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "x"), nm_hash_u32__uint(rt.swizzle(v, "y")), 1, "uint"))
+    def nm_hash_uvec3__uvec3(v):
+        v = rt.copy(v, "uint")
+        return nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "x"), nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "y"), nm_hash_u32__uint(rt.swizzle(v, "z")), 1, "uint")), 1, "uint"))
+    def nm_hash_uvec4__uvec4(v):
+        v = rt.copy(v, "uint")
+        return nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "x"), nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "y"), nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "z"), nm_hash_u32__uint(rt.swizzle(v, "w")), 1, "uint")), 1, "uint")), 1, "uint"))
+    def nm_pcg3d__uvec3(v):
+        v = rt.copy(v, "uint")
+        (v.__setitem__(0, rt.binary("+", rt.binary("*", rt.swizzle(v, "x"), rt.i(1664525), 1, "uint"), rt.i(1013904223), 1, "uint")), v.__setitem__(1, rt.binary("+", rt.binary("*", rt.swizzle(v, "y"), rt.i(1664525), 1, "uint"), rt.i(1013904223), 1, "uint")), v.__setitem__(2, rt.binary("+", rt.binary("*", rt.swizzle(v, "z"), rt.i(1664525), 1, "uint"), rt.i(1013904223), 1, "uint")), v)[-1]
+        v = rt.assign_swizzle(v, "x", rt.binary("+", rt.swizzle(v, "x"), rt.binary("*", rt.swizzle(v, "y"), rt.swizzle(v, "z"), 1, "uint"), 1, "uint"))
+        v = rt.assign_swizzle(v, "y", rt.binary("+", rt.swizzle(v, "y"), rt.binary("*", rt.swizzle(v, "z"), rt.swizzle(v, "x"), 1, "uint"), 1, "uint"))
+        v = rt.assign_swizzle(v, "z", rt.binary("+", rt.swizzle(v, "z"), rt.binary("*", rt.swizzle(v, "x"), rt.swizzle(v, "y"), 1, "uint"), 1, "uint"))
+        (v.__setitem__(0, rt.binary("^", rt.swizzle(v, "x"), rt.binary(">>", rt.swizzle(v, "x"), rt.i(16), 1, "uint"), 1, "uint")), v.__setitem__(1, rt.binary("^", rt.swizzle(v, "y"), rt.binary(">>", rt.swizzle(v, "y"), rt.i(16), 1, "uint"), 1, "uint")), v.__setitem__(2, rt.binary("^", rt.swizzle(v, "z"), rt.binary(">>", rt.swizzle(v, "z"), rt.i(16), 1, "uint"), 1, "uint")), v)[-1]
+        v = rt.assign_swizzle(v, "x", rt.binary("+", rt.swizzle(v, "x"), rt.binary("*", rt.swizzle(v, "y"), rt.swizzle(v, "z"), 1, "uint"), 1, "uint"))
+        v = rt.assign_swizzle(v, "y", rt.binary("+", rt.swizzle(v, "y"), rt.binary("*", rt.swizzle(v, "z"), rt.swizzle(v, "x"), 1, "uint"), 1, "uint"))
+        v = rt.assign_swizzle(v, "z", rt.binary("+", rt.swizzle(v, "z"), rt.binary("*", rt.swizzle(v, "x"), rt.swizzle(v, "y"), 1, "uint"), 1, "uint"))
+        return v
+    def nm_hash_to_unorm__uint(h):
+        return rt.binary("*", rt.construct(1, rt.binary(">>", h, rt.i(8), 1, "uint")), rt.f(5.960464477539063e-08), 1, "float")
+    def nm_seed_u32__int(seed):
+        return rt.construct(1, seed, base="uint")
+    def nm_rand_u32__uint_uint(seed, index):
+        return nm_hash_uvec2__uvec2(rt.construct(2, seed, index, base="uint"))
+    def nm_rand_f32__uint_uint(seed, index):
+        return nm_hash_to_unorm__uint(nm_rand_u32__uint_uint(seed, index))
+    def nm_lattice_i32__float(x):
+        return rt.construct(1, rt.component_wise("floor", x, width=1), base="int")
+    def nm_lattice_ivec2__vec2(p):
+        p = rt.copy(p, "float")
+        return rt.construct(2, rt.component_wise("floor", p, width=2), base="int")
+    def nm_lattice_ivec3__vec3(p):
+        p = rt.copy(p, "float")
+        return rt.construct(3, rt.component_wise("floor", p, width=3), base="int")
+    def nm_cell_hash2__ivec2_uint(cell, seed):
+        cell = rt.copy(cell, "int")
+        return nm_hash_uvec3__uvec3(rt.construct(3, rt.construct(1, rt.swizzle(cell, "x"), base="uint"), rt.construct(1, rt.swizzle(cell, "y"), base="uint"), seed, base="uint"))
+    def nm_cell_hash3__ivec3_uint(cell, seed):
+        cell = rt.copy(cell, "int")
+        return nm_hash_uvec4__uvec4(rt.construct(4, rt.construct(1, rt.swizzle(cell, "x"), base="uint"), rt.construct(1, rt.swizzle(cell, "y"), base="uint"), rt.construct(1, rt.swizzle(cell, "z"), base="uint"), seed, base="uint"))
     def loadKernels__void():
         g.emboss[int(rt.i(0))] = rt.unary("-", rt.f(2.0))
         g.emboss[int(rt.i(1))] = rt.unary("-", rt.f(1.0))
@@ -85,24 +131,6 @@ def run_pixel(ctx, out):
         st = rt.assign_swizzle(st, "x", rt.binary("-", rt.swizzle(st, "x"), rt.fdiv(rt.binary("*", rt.f(0.5), rt.swizzle(_u_fullResolution, "x"), 1, "float"), rt.swizzle(_u_fullResolution, "y"), 1), 1, "float"))
         st[:] = rt.binary("*", st, freq, 2, "float")
         return rt.binary("+", rt.component_wise("sin", rt.binary("*", rt.swizzle(st, "x"), rt.f(3.14159265359), 1, "float"), width=1), rt.component_wise("sin", rt.binary("*", rt.swizzle(st, "y"), rt.f(3.14159265359), 1, "float"), width=1), 1, "float")
-    def pcg__uvec3(v):
-        v = rt.copy(v, "uint")
-        (v.__setitem__(0, rt.binary("+", rt.binary("*", rt.swizzle(v, "x"), rt.construct(1, rt.i(1664525), base="uint"), 1, "uint"), rt.construct(1, rt.i(1013904223), base="uint"), 1, "uint")), v.__setitem__(1, rt.binary("+", rt.binary("*", rt.swizzle(v, "y"), rt.construct(1, rt.i(1664525), base="uint"), 1, "uint"), rt.construct(1, rt.i(1013904223), base="uint"), 1, "uint")), v.__setitem__(2, rt.binary("+", rt.binary("*", rt.swizzle(v, "z"), rt.construct(1, rt.i(1664525), base="uint"), 1, "uint"), rt.construct(1, rt.i(1013904223), base="uint"), 1, "uint")), v)[-1]
-        v = rt.assign_swizzle(v, "x", rt.binary("+", rt.swizzle(v, "x"), rt.binary("*", rt.swizzle(v, "y"), rt.swizzle(v, "z"), 1, "uint"), 1, "uint"))
-        v = rt.assign_swizzle(v, "y", rt.binary("+", rt.swizzle(v, "y"), rt.binary("*", rt.swizzle(v, "z"), rt.swizzle(v, "x"), 1, "uint"), 1, "uint"))
-        v = rt.assign_swizzle(v, "z", rt.binary("+", rt.swizzle(v, "z"), rt.binary("*", rt.swizzle(v, "x"), rt.swizzle(v, "y"), 1, "uint"), 1, "uint"))
-        (v.__setitem__(0, rt.binary("^", rt.swizzle(v, "x"), rt.binary(">>", rt.swizzle(v, "x"), rt.construct(1, rt.i(16), base="uint"), 1, "uint"), 1, "uint")), v.__setitem__(1, rt.binary("^", rt.swizzle(v, "y"), rt.binary(">>", rt.swizzle(v, "y"), rt.construct(1, rt.i(16), base="uint"), 1, "uint"), 1, "uint")), v.__setitem__(2, rt.binary("^", rt.swizzle(v, "z"), rt.binary(">>", rt.swizzle(v, "z"), rt.construct(1, rt.i(16), base="uint"), 1, "uint"), 1, "uint")), v)[-1]
-        v = rt.assign_swizzle(v, "x", rt.binary("+", rt.swizzle(v, "x"), rt.binary("*", rt.swizzle(v, "y"), rt.swizzle(v, "z"), 1, "uint"), 1, "uint"))
-        v = rt.assign_swizzle(v, "y", rt.binary("+", rt.swizzle(v, "y"), rt.binary("*", rt.swizzle(v, "z"), rt.swizzle(v, "x"), 1, "uint"), 1, "uint"))
-        v = rt.assign_swizzle(v, "z", rt.binary("+", rt.swizzle(v, "z"), rt.binary("*", rt.swizzle(v, "x"), rt.swizzle(v, "y"), 1, "uint"), 1, "uint"))
-        return v
-    def prng__vec3(p):
-        p = rt.copy(p, "float")
-        return rt.construct(3, rt.binary("/", rt.construct(3, pcg__uvec3(rt.construct(3, p, base="uint"))), rt.construct(1, rt.construct(1, rt.i(4294967295), base="uint")), 3, 'float'))
-    def prng2__vec2(p):
-        p = rt.copy(p, "float")
-        p2 = rt.construct(3, p, rt.f(0.0))
-        return rt.binary("/", rt.construct(1, rt.swizzle(pcg__uvec3(rt.construct(3, p2, base="uint")), "x")), rt.construct(1, rt.construct(1, rt.i(4294967295), base="uint")), 1, "float")
     def map__float_float_float_float_float(value, inMin, inMax, outMin, outMax):
         return rt.binary("+", outMin, rt.binary("/", rt.binary("*", rt.binary("-", outMax, outMin, 1, "float"), rt.binary("-", value, inMin, 1, "float"), 1, "float"), rt.binary("-", inMax, inMin, 1, "float"), 1, "float"), 1, "float")
     def periodicFunction__float(p):
@@ -112,38 +140,25 @@ def run_pixel(ctx, out):
             return rt.i(0)
         r = rt.binary("%", value, modulus, 1, "int")
         return (rt.binary("+", r, modulus, 1, "int") if rt.binary("<", r, rt.i(0)) else r)
-    def randomFromLatticeWithOffset__vec2_float_ivec2(st, freq, offset):
-        st = rt.copy(st, "float")
-        offset = rt.copy(offset, "int")
-        lattice = rt.construct(2, rt.binary("*", st, freq, 2, 'float'))
-        baseFloor = rt.component_wise("floor", lattice, width=2)
-        base = rt.binary("+", rt.construct(2, baseFloor, base="int"), offset, 2, "int")
-        frac = rt.construct(2, rt.binary("-", lattice, baseFloor, 2, 'float'))
-        seedInt = _u_seed
-        seedFrac = rt.f(0.0)
-        xCombined = rt.binary("+", rt.swizzle(frac, "x"), seedFrac, 1, "float")
-        xi = rt.binary("+", rt.binary("+", rt.swizzle(base, "x"), seedInt, 1, "int"), rt.construct(1, rt.component_wise("floor", xCombined, width=1), base="int"), 1, "int")
-        yi = rt.swizzle(base, "y")
-        freqInt = 0
-        if _u_wrap:
-            freqInt = rt.construct(1, rt.binary("+", freq, rt.f(0.5), 1, "float"), base="int")
-            if rt.binary(">", freqInt, rt.i(0)):
-                xi = positiveModulo__int_int(xi, freqInt)
-                yi = positiveModulo__int_int(yi, freqInt)
-        xBits = rt.construct(1, xi, base="uint")
-        yBits = rt.construct(1, yi, base="uint")
-        seedBits = rt.construct(1, _u_seed, base="uint")
-        fracBits = rt.float_bits_to_uint(seedFrac)
-        jitter = rt.construct(3, rt.binary("^", rt.binary("*", fracBits, rt.i(374761393), 1, "uint"), rt.i(2654435769), 1, "uint"), rt.binary("^", rt.binary("*", fracBits, rt.i(668265263), 1, "uint"), rt.i(2135587861), 1, "uint"), rt.binary("^", rt.binary("*", fracBits, rt.i(2246822519), 1, "uint"), rt.i(2496678324), 1, "uint"), base="uint")
-        state = rt.binary("^", rt.construct(3, xBits, yBits, seedBits, base="uint"), jitter, 3, "uint")
-        prngState = pcg__uvec3(state)
+    def randomFromLatticeCell__ivec2_int(cell, freqInt):
+        cell = rt.copy(cell, "int")
+        xi = rt.binary("+", rt.swizzle(cell, "x"), _u_seed, 1, "int")
+        yi = rt.swizzle(cell, "y")
+        if (bool(_u_wrap) and bool(rt.binary(">", freqInt, rt.i(0)))):
+            xi = positiveModulo__int_int(xi, freqInt)
+            yi = positiveModulo__int_int(yi, freqInt)
+        jitter = rt.construct(3, rt.i(2654435769), rt.i(2135587861), rt.i(2496678324), base="uint")
+        state = rt.binary("^", rt.construct(3, rt.construct(1, xi, base="uint"), rt.construct(1, yi, base="uint"), nm_seed_u32__int(_u_seed), base="uint"), jitter, 3, "uint")
+        prngState = nm_pcg3d__uvec3(state)
         denom = rt.construct(1, rt.i(4294967295))
         return rt.construct(3, rt.binary("/", rt.construct(1, rt.swizzle(prngState, "x")), denom, 1, "float"), rt.binary("/", rt.construct(1, rt.swizzle(prngState, "y")), denom, 1, "float"), rt.binary("/", rt.construct(1, rt.swizzle(prngState, "z")), denom, 1, "float"))
     def constant__vec2_float(st, freq):
         st = rt.copy(st, "float")
-        randTime = randomFromLatticeWithOffset__vec2_float_ivec2(st, freq, rt.construct(2, rt.i(40), rt.i(0), base="int"))
-        scaledTime = rt.binary("*", periodicFunction__float(rt.binary("-", rt.swizzle(randTime, "x"), _u_time, 1, "float")), map__float_float_float_float_float(rt.component_wise("abs", _u_speed, width=1), rt.f(0.0), rt.f(100.0), rt.f(0.0), rt.f(0.333)), 1, "float")
-        rand = randomFromLatticeWithOffset__vec2_float_ivec2(st, freq, rt.construct(2, rt.i(0), rt.i(0), base="int"))
+        base = nm_lattice_ivec2__vec2(rt.construct(2, rt.binary("*", st, freq, 2, 'float')))
+        freqInt = rt.construct(1, rt.binary("+", freq, rt.f(0.5), 1, "float"), base="int")
+        randTime = randomFromLatticeCell__ivec2_int(rt.binary("+", base, rt.construct(2, rt.i(40), rt.i(0), base="int"), 2, "int"), freqInt)
+        scaledTime = rt.binary("*", periodicFunction__float(rt.binary("-", rt.swizzle(randTime, "x"), rt.component_wise("fract", _u_time, width=1), 1, "float")), map__float_float_float_float_float(rt.component_wise("abs", _u_speed, width=1), rt.f(0.0), rt.f(100.0), rt.f(0.0), rt.f(0.333)), 1, "float")
+        rand = randomFromLatticeCell__ivec2_int(base, freqInt)
         return periodicFunction__float(rt.binary("-", rt.swizzle(rand, "y"), scaledTime, 1, "float"))
     def quadratic3__float_float_float_float(p0, p1, p2, t):
         t2 = rt.binary("*", t, t, 1, "float")
@@ -239,12 +254,14 @@ def run_pixel(ctx, out):
     def sineNoise__vec2_float(st, freq):
         st = rt.copy(st, "float")
         st[:] = rt.binary("-", st, rt.construct(2, rt.fdiv(rt.binary("*", rt.f(0.5), rt.swizzle(_u_fullResolution, "x"), 1, "float"), rt.swizzle(_u_fullResolution, "y"), 1), rt.f(0.5)), 2, "float")
-        rand = randomFromLatticeWithOffset__vec2_float_ivec2(st, freq, rt.construct(2, rt.i(20), rt.i(0), base="int"))
+        base = nm_lattice_ivec2__vec2(rt.construct(2, rt.binary("*", st, freq, 2, 'float')))
+        freqInt = rt.construct(1, rt.binary("+", freq, rt.f(0.5), 1, "float"), base="int")
+        rand = randomFromLatticeCell__ivec2_int(rt.binary("+", base, rt.construct(2, rt.i(20), rt.i(0), base="int"), 2, "int"), freqInt)
         waveFreq = rt.binary("*", rt.swizzle(rand, "x"), rt.f(50.0), 1, "float")
         waveAmp = rt.swizzle(rand, "y")
         wavePhase = rt.binary("*", rt.swizzle(rand, "z"), rt.f(6.28318530718), 1, "float")
-        randTime = randomFromLatticeWithOffset__vec2_float_ivec2(st, freq, rt.construct(2, rt.i(40), rt.i(0), base="int"))
-        phaseOffset = rt.binary("*", periodicFunction__float(rt.binary("-", rt.swizzle(randTime, "x"), _u_time, 1, "float")), map__float_float_float_float_float(rt.component_wise("abs", _u_speed, width=1), rt.f(0.0), rt.f(100.0), rt.f(0.0), rt.f(0.333)), 1, "float")
+        randTime = randomFromLatticeCell__ivec2_int(rt.binary("+", base, rt.construct(2, rt.i(40), rt.i(0), base="int"), 2, "int"), freqInt)
+        phaseOffset = rt.binary("*", periodicFunction__float(rt.binary("-", rt.swizzle(randTime, "x"), rt.component_wise("fract", _u_time, width=1), 1, "float")), map__float_float_float_float_float(rt.component_wise("abs", _u_speed, width=1), rt.f(0.0), rt.f(100.0), rt.f(0.0), rt.f(0.333)), 1, "float")
         dist = rt.length(st)
         sineWave = rt.binary("*", rt.component_wise("sin", rt.binary("-", rt.binary("+", rt.binary("*", dist, waveFreq, 1, "float"), wavePhase, 1, "float"), phaseOffset, 1, "float"), width=1), waveAmp, 1, "float")
         return periodicFunction__float(sineWave)
@@ -713,12 +730,12 @@ def run_pixel(ctx, out):
         a = rt.component_wise("atan", rt.swizzle(st, "y"), rt.swizzle(st, "x"), width=1)
         dir = rt.f(0.0)
         if rt.binary("==", _u_DIRECTION, rt.i(1)):
-            dir = rt.unary("-", _u_time)
+            dir = rt.unary("-", rt.component_wise("fract", _u_time, width=1))
         else:
             if rt.binary("==", _u_DIRECTION, rt.i(2)):
                 dir = rt.f(1.0)
             else:
-                dir = _u_time
+                dir = rt.component_wise("fract", _u_time, width=1)
         ma = rt.component_wise("mod", rt.binary("-", rt.binary("+", a, rt.component_wise("radians", rt.f(90.0), width=1), 1, "float"), rt.component_wise("radians", rt.binary("*", rt.binary("/", rt.f(360.0), sides, 1, "float"), dir, 1, "float"), width=1), 1, "float"), rt.binary("/", rt.f(6.28318530718), sides, 1, "float"), width=1)
         ma = rt.component_wise("abs", rt.binary("-", ma, rt.binary("/", rt.f(3.14159265359), sides, 1, "float"), 1, "float"), width=1)
         st[:] = rt.binary("*", r, rt.construct_raw(2, rt.component_wise("cos", ma, width=1), rt.component_wise("sin", ma, width=1)), 2, 'float')
@@ -732,7 +749,7 @@ def run_pixel(ctx, out):
         lf = map__float_float_float_float_float(_u_loopScale, rt.f(1.0), rt.f(100.0), rt.f(6.0), rt.f(1.0))
         if _u_wrap:
             lf = rt.component_wise("floor", lf, width=1)
-        t = rt.binary("+", _u_time, rt.binary("*", rt.binary("*", offset__vec2_float(uv, lf), _u_speed, 1, "float"), rt.f(0.01), 1, "float"), 1, "float")
+        t = rt.binary("+", rt.component_wise("fract", _u_time, width=1), rt.binary("*", rt.binary("*", offset__vec2_float(uv, lf), _u_speed, 1, "float"), rt.f(0.01), 1, "float"), 1, "float")
         blendy = rt.binary("*", periodicFunction__float(t), map__float_float_float_float_float(rt.component_wise("abs", _u_speed, width=1), rt.f(0.0), rt.f(100.0), rt.f(0.0), rt.f(2.0)), 1, "float")
         uv[:] = kaleidoscope__vec2_float_float(uv, _u_kaleido, blendy)
         color[:] = rt.texture(_u_inputTex, uv)

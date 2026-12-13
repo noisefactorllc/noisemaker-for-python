@@ -14,7 +14,12 @@ def run_pixel(ctx, out):
     _u_volumeSize = U.get("volumeSize", 0)
     _u_shape = U.get("shape", 0)
     _u_orbitSpeed = U.get("orbitSpeed", 0)
-    _u_cameraPosition = U.get("cameraPosition", rt.construct(3, 0.0))
+    _u_rotation = U.get("rotation", rt.construct(3, 0.0))
+    _u_translation = U.get("translation", rt.construct(3, 0.0))
+    _u_zoom = U.get("zoom", rt.f(0.0))
+    _u_viewMatrix = U.get("viewMatrix", rt.construct(16, 0.0))
+    _u_viewPosition = U.get("viewPosition", rt.construct(3, 0.0))
+    _u_viewTanHalfFov = U.get("viewTanHalfFov", rt.f(0.0))
     _u_bgColor = U.get("bgColor", rt.construct(3, 0.0))
     _u_bgAlpha = U.get("bgAlpha", rt.f(0.0))
     _u_volumeCache = T["volumeCache"]
@@ -231,25 +236,68 @@ def run_pixel(ctx, out):
         if rt.binary("<", colorVariance, rt.f(0.01)):
             baseColor[:] = rt.construct(3, rt.f(0.75))
         return applyLighting__vec3_vec3_vec3_vec3(baseColor, n, rd, worldLightDir)
+    def pin__float(x):
+        bound = rt.binary("*", rt.f(1e+30), rt.swizzle(_u_resolution, "x"), 1, "float")
+        return rt.component_wise("min", rt.component_wise("max", x, rt.unary("-", bound), width=1), bound, width=1)
+    def pin3__vec3(v):
+        v = rt.copy(v, "float")
+        bound = rt.construct(3, rt.binary("*", rt.f(1e+30), rt.swizzle(_u_resolution, "x"), 1, "float"))
+        return rt.component_wise("min", rt.component_wise("max", v, rt.unary("-", bound), width=3), bound, width=3)
+    def sinCosDegrees__float(degrees):
+        q = rt.component_wise("floor", rt.binary("+", pin__float(rt.binary("*", degrees, rt.f(0.011111111111111112), 1, "float")), rt.f(0.5), 1, "float"), width=1)
+        x = pin__float(rt.binary("*", pin__float(rt.binary("-", degrees, pin__float(rt.binary("*", q, rt.f(90.0), 1, "float")), 1, "float")), rt.f(0.017453292519943295), 1, "float"))
+        z = pin__float(rt.binary("*", x, x, 1, "float"))
+        p = pin__float(rt.binary("+", pin__float(rt.binary("*", rt.unary("-", rt.f(0.00019515295891)), z, 1, "float")), rt.f(0.0083321608736), 1, "float"))
+        p = pin__float(rt.binary("-", pin__float(rt.binary("*", p, z, 1, "float")), rt.f(0.16666654611), 1, "float"))
+        s = pin__float(rt.binary("+", pin__float(rt.binary("*", p, pin__float(rt.binary("*", z, x, 1, "float")), 1, "float")), x, 1, "float"))
+        p = pin__float(rt.binary("-", pin__float(rt.binary("*", rt.f(2.443315711809948e-05), z, 1, "float")), rt.f(0.001388731625493765), 1, "float"))
+        p = pin__float(rt.binary("+", pin__float(rt.binary("*", p, z, 1, "float")), rt.f(0.04166664568298827), 1, "float"))
+        c = pin__float(rt.binary("+", pin__float(rt.binary("-", pin__float(rt.binary("*", p, pin__float(rt.binary("*", z, z, 1, "float")), 1, "float")), pin__float(rt.binary("*", rt.f(0.5), z, 1, "float")), 1, "float")), rt.f(1.0), 1, "float"))
+        quarter = rt.binary("-", rt.construct(1, q, base="int"), rt.binary("*", rt.i(4), rt.construct(1, rt.component_wise("floor", rt.binary("*", q, rt.f(0.25), 1, "float"), width=1), base="int"), 1, "int"), 1, "int")
+        if rt.binary("==", quarter, rt.i(1)):
+            return rt.construct(2, c, rt.unary("-", s))
+        if rt.binary("==", quarter, rt.i(2)):
+            return rt.construct(2, rt.unary("-", s), rt.unary("-", c))
+        if rt.binary("==", quarter, rt.i(3)):
+            return rt.construct(2, rt.unary("-", c), s)
+        return rt.construct(2, s, c)
+    def forwardRotation__vec3(p):
+        p = rt.copy(p, "float")
+        ax = sinCosDegrees__float(rt.swizzle(_u_rotation, "x"))
+        ay = sinCosDegrees__float(rt.swizzle(_u_rotation, "y"))
+        az = sinCosDegrees__float(rt.swizzle(_u_rotation, "z"))
+        s = rt.construct(3, rt.swizzle(ax, "x"), rt.swizzle(ay, "x"), rt.swizzle(az, "x"))
+        c = rt.construct(3, rt.swizzle(ax, "y"), rt.swizzle(ay, "y"), rt.swizzle(az, "y"))
+        p[:] = pin3__vec3(rt.construct(3, rt.swizzle(p, "x"), rt.binary("-", pin__float(rt.binary("*", rt.swizzle(p, "y"), rt.swizzle(c, "x"), 1, "float")), pin__float(rt.binary("*", rt.swizzle(p, "z"), rt.swizzle(s, "x"), 1, "float")), 1, "float"), rt.binary("+", pin__float(rt.binary("*", rt.swizzle(p, "y"), rt.swizzle(s, "x"), 1, "float")), pin__float(rt.binary("*", rt.swizzle(p, "z"), rt.swizzle(c, "x"), 1, "float")), 1, "float")))
+        p[:] = pin3__vec3(rt.construct(3, rt.binary("+", pin__float(rt.binary("*", rt.swizzle(p, "x"), rt.swizzle(c, "y"), 1, "float")), pin__float(rt.binary("*", rt.swizzle(p, "z"), rt.swizzle(s, "y"), 1, "float")), 1, "float"), rt.swizzle(p, "y"), rt.binary("-", pin__float(rt.binary("*", rt.swizzle(p, "z"), rt.swizzle(c, "y"), 1, "float")), pin__float(rt.binary("*", rt.swizzle(p, "x"), rt.swizzle(s, "y"), 1, "float")), 1, "float")))
+        return pin3__vec3(rt.construct(3, rt.binary("-", pin__float(rt.binary("*", rt.swizzle(p, "x"), rt.swizzle(c, "z"), 1, "float")), pin__float(rt.binary("*", rt.swizzle(p, "y"), rt.swizzle(s, "z"), 1, "float")), 1, "float"), rt.binary("+", pin__float(rt.binary("*", rt.swizzle(p, "x"), rt.swizzle(s, "z"), 1, "float")), pin__float(rt.binary("*", rt.swizzle(p, "y"), rt.swizzle(c, "z"), 1, "float")), 1, "float"), rt.swizzle(p, "z")))
+    def inverseRotation__vec3(p):
+        p = rt.copy(p, "float")
+        ax = sinCosDegrees__float(rt.swizzle(_u_rotation, "x"))
+        ay = sinCosDegrees__float(rt.swizzle(_u_rotation, "y"))
+        az = sinCosDegrees__float(rt.swizzle(_u_rotation, "z"))
+        s = rt.construct(3, rt.swizzle(ax, "x"), rt.swizzle(ay, "x"), rt.swizzle(az, "x"))
+        c = rt.construct(3, rt.swizzle(ax, "y"), rt.swizzle(ay, "y"), rt.swizzle(az, "y"))
+        p[:] = pin3__vec3(rt.construct(3, rt.binary("+", pin__float(rt.binary("*", rt.swizzle(p, "x"), rt.swizzle(c, "z"), 1, "float")), pin__float(rt.binary("*", rt.swizzle(p, "y"), rt.swizzle(s, "z"), 1, "float")), 1, "float"), rt.binary("-", pin__float(rt.binary("*", rt.swizzle(p, "y"), rt.swizzle(c, "z"), 1, "float")), pin__float(rt.binary("*", rt.swizzle(p, "x"), rt.swizzle(s, "z"), 1, "float")), 1, "float"), rt.swizzle(p, "z")))
+        p[:] = pin3__vec3(rt.construct(3, rt.binary("-", pin__float(rt.binary("*", rt.swizzle(p, "x"), rt.swizzle(c, "y"), 1, "float")), pin__float(rt.binary("*", rt.swizzle(p, "z"), rt.swizzle(s, "y"), 1, "float")), 1, "float"), rt.swizzle(p, "y"), rt.binary("+", pin__float(rt.binary("*", rt.swizzle(p, "x"), rt.swizzle(s, "y"), 1, "float")), pin__float(rt.binary("*", rt.swizzle(p, "z"), rt.swizzle(c, "y"), 1, "float")), 1, "float")))
+        return pin3__vec3(rt.construct(3, rt.swizzle(p, "x"), rt.binary("+", pin__float(rt.binary("*", rt.swizzle(p, "y"), rt.swizzle(c, "x"), 1, "float")), pin__float(rt.binary("*", rt.swizzle(p, "z"), rt.swizzle(s, "x"), 1, "float")), 1, "float"), rt.binary("-", pin__float(rt.binary("*", rt.swizzle(p, "z"), rt.swizzle(c, "x"), 1, "float")), pin__float(rt.binary("*", rt.swizzle(p, "y"), rt.swizzle(s, "x"), 1, "float")), 1, "float")))
+    def viewToWorld__vec3(v):
+        v = rt.copy(v, "float")
+        return pin3__vec3(rt.construct(3, rt.binary("+", pin__float(rt.binary("+", pin__float(rt.binary("*", rt.mat_col(_u_viewMatrix, rt.i(0), 4)[int(rt.i(0))], rt.swizzle(v, "x"), 1, "float")), pin__float(rt.binary("*", rt.mat_col(_u_viewMatrix, rt.i(0), 4)[int(rt.i(1))], rt.swizzle(v, "y"), 1, "float")), 1, "float")), pin__float(rt.binary("*", rt.mat_col(_u_viewMatrix, rt.i(0), 4)[int(rt.i(2))], rt.swizzle(v, "z"), 1, "float")), 1, "float"), rt.binary("+", pin__float(rt.binary("+", pin__float(rt.binary("*", rt.mat_col(_u_viewMatrix, rt.i(1), 4)[int(rt.i(0))], rt.swizzle(v, "x"), 1, "float")), pin__float(rt.binary("*", rt.mat_col(_u_viewMatrix, rt.i(1), 4)[int(rt.i(1))], rt.swizzle(v, "y"), 1, "float")), 1, "float")), pin__float(rt.binary("*", rt.mat_col(_u_viewMatrix, rt.i(1), 4)[int(rt.i(2))], rt.swizzle(v, "z"), 1, "float")), 1, "float"), rt.binary("+", pin__float(rt.binary("+", pin__float(rt.binary("*", rt.mat_col(_u_viewMatrix, rt.i(2), 4)[int(rt.i(0))], rt.swizzle(v, "x"), 1, "float")), pin__float(rt.binary("*", rt.mat_col(_u_viewMatrix, rt.i(2), 4)[int(rt.i(1))], rt.swizzle(v, "y"), 1, "float")), 1, "float")), pin__float(rt.binary("*", rt.mat_col(_u_viewMatrix, rt.i(2), 4)[int(rt.i(2))], rt.swizzle(v, "z"), 1, "float")), 1, "float")))
     def main__void():
         fullRes = rt.construct(2, (_u_fullResolution if rt.binary(">", rt.swizzle(_u_fullResolution, "x"), rt.f(0.0)) else _u_resolution))
         if rt.binary("<", rt.swizzle(fullRes, "x"), rt.f(1.0)):
             (fullRes.__setitem__(0, rt.f(1024.0)), fullRes.__setitem__(1, rt.f(1024.0)), fullRes)[-1]
         globalCoord = rt.construct(2, rt.binary("+", rt.swizzle(ctx.frag_coord, "xy"), _u_tileOffset, 2, 'float'))
         uv = rt.construct(2, rt.fdiv(rt.binary("-", globalCoord, rt.binary("*", rt.f(0.5), fullRes, 2, 'float'), 2, 'float'), rt.swizzle(fullRes, "y"), 2))
-        ro = rt.construct(3, rt.binary("*", _u_cameraPosition, rt.f(3.5), 3, 'float'))
-        forward = rt.construct(3, 0.0)
-        if rt.binary("<", rt.length(ro), rt.f(0.001)):
-            (forward.__setitem__(0, rt.f(0.0)), forward.__setitem__(1, rt.f(0.0)), forward.__setitem__(2, rt.unary("-", rt.f(1.0))), forward)[-1]
-        else:
-            forward[:] = rt.normalize(rt.unary("-", ro))
-        worldUp = rt.construct(3, rt.f(0.0), rt.f(1.0), rt.f(0.0))
-        if rt.binary(">", rt.component_wise("abs", rt.dot(forward, worldUp), width=1), rt.f(0.999)):
-            (worldUp.__setitem__(0, rt.f(0.0)), worldUp.__setitem__(1, rt.f(0.0)), worldUp.__setitem__(2, rt.component_wise("sign", rt.swizzle(forward, "y"), width=1)), worldUp)[-1]
-        right = rt.normalize(rt.cross(forward, worldUp))
-        up = rt.cross(right, forward)
-        rd = rt.normalize(rt.binary("+", rt.binary("+", forward, rt.binary("*", rt.swizzle(uv, "x"), right, 3, 'float'), 3, 'float'), rt.binary("*", rt.swizzle(uv, "y"), up, 3, 'float'), 3, 'float'))
-        worldLightDir = rt.normalize(_u_lightDirection)
+        scale = rt.component_wise("max", _u_zoom, rt.f(0.0001), width=1)
+        framed = rt.construct(2, rt.fdiv(uv, scale, 2))
+        viewRay = rt.construct(3, rt.binary("*", framed, rt.binary("*", rt.f(2.0), _u_viewTanHalfFov, 1, "float"), 2, 'float'), rt.unary("-", rt.f(1.0)))
+        worldRay = rt.normalize(viewToWorld__vec3(viewRay))
+        worldOrigin = rt.copy_decl(_u_viewPosition, "float")
+        ro = inverseRotation__vec3(rt.construct(3, rt.binary("-", worldOrigin, _u_translation, 3, 'float')))
+        rd = inverseRotation__vec3(worldRay)
+        worldLightDir = rt.construct(3, (rt.normalize(_u_lightDirection) if rt.binary(">", rt.dot(_u_lightDirection, _u_lightDirection), rt.f(1e-06)) else rt.construct(3, rt.f(0.0), rt.f(1.0), rt.f(0.0))))
         angle = rt.binary("*", rt.binary("*", rt.unary("-", _u_time), g.TAU, 1, "float"), rt.construct(1, _u_orbitSpeed), 1, "float")
         c = rt.component_wise("cos", angle, width=1)
         s = rt.component_wise("sin", angle, width=1)
@@ -260,15 +308,15 @@ def run_pixel(ctx, out):
         depth = rt.f(1.0)
         alpha = rt.f(1.0)
         hit = raymarch__vec3_vec3(roVol, rdVol)
-        cpu_vector_assignment_0 = rt.construct(3, 0.0)
+        modelNormal = rt.construct(3, 0.0)
         if hit[2]:
             if hit[3]:
                 normal[:] = calcBoundaryNormal__vec3(hit[1])
             else:
                 normal[:] = calcNormal__vec3(hit[1])
-            cpu_vector_assignment_0 = rt.construct(3, rt.binary("-", rt.binary("*", rt.swizzle(normal, "x"), c, 1, "float"), rt.binary("*", rt.swizzle(normal, "z"), s, 1, "float"), 1, "float"), rt.swizzle(normal, "y"), rt.binary("+", rt.binary("*", rt.swizzle(normal, "x"), s, 1, "float"), rt.binary("*", rt.swizzle(normal, "z"), c, 1, "float"), 1, "float"))
-            normal[:] = cpu_vector_assignment_0
-            color[:] = shade__vec3_vec3_vec3_vec3(hit[1], normal, rd, worldLightDir)
+            modelNormal = rt.construct(3, rt.binary("-", rt.binary("*", rt.swizzle(normal, "x"), c, 1, "float"), rt.binary("*", rt.swizzle(normal, "z"), s, 1, "float"), 1, "float"), rt.swizzle(normal, "y"), rt.binary("+", rt.binary("*", rt.swizzle(normal, "x"), s, 1, "float"), rt.binary("*", rt.swizzle(normal, "z"), c, 1, "float"), 1, "float"))
+            normal[:] = forwardRotation__vec3(modelNormal)
+            color[:] = shade__vec3_vec3_vec3_vec3(hit[1], normal, worldRay, worldLightDir)
             depth = rt.binary("/", hit[0], g.MAX_DIST, 1, "float")
         else:
             color[:] = _u_bgColor

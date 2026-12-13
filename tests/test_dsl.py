@@ -47,7 +47,7 @@ def test_compile_resolves_effect_and_splits_surface_params():
     plan = compile_dsl("search synth, mixer\nnoise().cellSplit(tex: o1).write(o0)\nrender(o0)", _effects())
     effect_step = plan["chains"][0]["steps"][1]
     assert effect_step["effect_id"] == "mixer/cellSplit"
-    assert effect_step["surfaces"]["tex"] == ("surface", "o1")
+    assert effect_step["surfaces"]["blendTex"] == ("surface", "o1")
 
 
 def test_compile_render_surface_defaults_to_last_write():

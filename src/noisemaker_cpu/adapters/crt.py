@@ -7,6 +7,9 @@ import struct
 
 import numpy as np
 
+from .. import legacy_1x as _legacy_1x
+from ..automation import _js_round
+from ..js_trig import js_sin
 from . import register
 
 
@@ -117,9 +120,84 @@ def _dot3(ax, ay, az, bx, by, bz):
 
 
 _INV_TAU = _f(1 / (2 * math.pi))
+_TAU = _f(6.28318530717958647692)
+_PI = _f(3.14159265358979323846)
 _INV_THREE = _f(1 / 3)
 _HASH = _f(43758.5453123)
 _HASH3 = _f(43758.5453)
+_TWO_OVER_PI = 2.0 / math.pi
+_HALF_PI = math.pi / 2.0
+_TWO_OVER_PI_HI = _f(_TWO_OVER_PI)
+_TWO_OVER_PI_LO = _f(_TWO_OVER_PI - _TWO_OVER_PI_HI)
+_TWO_OVER_PI_LO2 = _f((_TWO_OVER_PI - _TWO_OVER_PI_HI) - _TWO_OVER_PI_LO)
+_UQ0_23_SCALE = 8388608.0
+_SIN_PT2_BIAS = 2.0**-26
+
+
+def _metal_sin_pt2_unrounded(y):
+    if y == 0:
+        return 0.0
+    yq = _floor(y * _UQ0_23_SCALE) / _UQ0_23_SCALE
+    quotient = _HALF_PI if yq == 0 else js_sin(yq * _HALF_PI) / yq
+    return y * _f(quotient - _SIN_PT2_BIAS)
+
+
+def _metal_sin_pt2_product(y):
+    return _f(_metal_sin_pt2_unrounded(y))
+
+
+def _metal_reduce_quarter_turn(value):
+    x = _f(value)
+    q = _js_round(x * _TWO_OVER_PI)
+    if abs(q) <= _UQ0_23_SCALE:
+        t = fma32(x, _TWO_OVER_PI_LO2, fma32(x, _TWO_OVER_PI_LO, fma32(x, _TWO_OVER_PI_HI, -q)))
+    else:
+        t = _f(x * _TWO_OVER_PI - q)
+    return q, t
+
+
+def _metal_quarter_turn_sin(value):
+    if not math.isfinite(value):
+        return math.nan
+    if value == 0:
+        return value
+    q, t = _metal_reduce_quarter_turn(value)
+    quad = int(q) % 4
+    ys = abs(t)
+    t_neg = t < 0 or (t == 0 and math.copysign(1.0, t) < 0)
+    if quad & 1:
+        mag = _metal_sin_pt2_product(_f(1.0 - ys))
+        neg = quad == 3
+    else:
+        mag = _metal_sin_pt2_product(ys)
+        neg = (quad == 2) != t_neg
+    return -mag if neg else mag
+
+
+def _metal_cos_product(value):
+    if not math.isfinite(value):
+        return math.nan
+    if value == 0:
+        return 1.0
+    q, t = _metal_reduce_quarter_turn(value)
+    quad = int(q) % 4
+    ys = abs(t)
+    t_neg = t < 0 or (t == 0 and math.copysign(1.0, t) < 0)
+    if quad & 1:
+        mag = _metal_sin_pt2_unrounded(ys)
+        neg = (quad == 1) != t_neg
+    else:
+        mag = _metal_sin_pt2_unrounded(_f(1.0 - ys))
+        neg = quad == 2
+    return -mag if neg else mag
+
+
+def _metal_quarter_turn_cos(value):
+    return _f(_metal_cos_product(value))
+
+
+def _metal_cosine_weight(value):
+    return _f(0.5 - 0.5 * _metal_cos_product(value))
 
 
 def _quadrant_sine(r):
@@ -139,24 +217,20 @@ def _quadrant_of_turns(turns):
     return _f(4 * (turns - _floor(turns)))
 
 
-def _sin(x):
+def _legacy_sin(x):
     return _quadrant_sine(_quadrant_of_turns(_f(x * _INV_TAU)))
 
 
-def _sin_turns(turns):
+def _legacy_sin_turns(turns):
     return _quadrant_sine(_quadrant_of_turns(turns))
 
 
-def _cos_turns(turns):
+def _legacy_cos_turns(turns):
     return _quadrant_sine(_quadrant_of_turns(_add(turns, 0.25)))
 
 
-def _cos_half_turns(turns):
+def _legacy_cos_half_turns(turns):
     return _quadrant_sine(_quadrant_of_turns(fma32(turns, 0.5, 0.25)))
-
-
-def _periodic_value(time, value):
-    return fma32(_sin_turns(_sub(time, value)), 0.5, 0.5)
 
 
 _C289 = _f(1 / 289)
@@ -265,9 +339,9 @@ def _freq_for_shape(base_freq, width, height):
     return _maximum(_floor(_div(_mul(freq, height), width)), 1), freq
 
 
-def _value_noise_hash(cx, cy, cz, seed):
+def _value_noise_hash(cx, cy, cz, seed, sin_fn):
     value = fma32(seed, _f(0.001), _dot3(cx, cy, cz, _f(12.9898), _f(78.233), _f(37.719)))
-    return _fract(_mul(_sin(value), _HASH3))
+    return _fract(_mul(sin_fn(value), _HASH3))
 
 
 def _fade(value):
@@ -278,12 +352,12 @@ def _lerp(a, b, t):
     return fma32(_sub(b, a), t, a)
 
 
-def _value_noise_3d(x, y, z, seed):
+def _value_noise_3d(x, y, z, seed, sin_fn):
     cx, cy, cz = _floor(x), _floor(y), _floor(z)
     tx, ty, tz = _fade(_sub(x, cx)), _fade(_sub(y, cy)), _fade(_sub(z, cz))
 
     def h(dx, dy, dz):
-        return _value_noise_hash(cx + dx, cy + dy, cz + dz, seed)
+        return _value_noise_hash(cx + dx, cy + dy, cz + dz, seed, sin_fn)
 
     x00 = _lerp(h(0, 0, 0), h(1, 0, 0), tx)
     x10 = _lerp(h(0, 1, 0), h(1, 1, 0), tx)
@@ -361,9 +435,17 @@ def crt_factory(rt, base_kernel):
             out[:] = [base_r, base_g, base_b, base_a]
             return
 
+        legacy = _legacy_1x.current_edition() is not None
+        sin_fn = _legacy_sin if legacy else _metal_quarter_turn_sin
+        sin_turns_fn = _legacy_sin_turns if legacy else (lambda turns: sin_fn(_mul(turns, _TAU)))
+        cos_turns_fn = _legacy_cos_turns if legacy else (lambda turns: _metal_quarter_turn_cos(_mul(turns, _TAU)))
+
+        def periodic_value(t, value):
+            return fma32(sin_turns_fn(_sub(t, value)), 0.5, 0.5)
+
         freq = _freq_for_shape(2, width, height)
         freq_x, freq_y = _maximum(freq[1], 1), _maximum(freq[0], 1)
-        z_base = _mul(_cos_turns(time), speed)
+        z_base = _mul(cos_turns_fn(time), speed)
         s = _mul(seed, 73)
         base_seed_x, base_seed_y, base_seed_z = _add(17, s), fma32(s, _f(1.1), 29), fma32(s, _f(0.7), 47)
         time_seed_x, time_seed_y, time_seed_z = _add(base_seed_x, 54), _add(base_seed_y, 82), _add(base_seed_z, 124)
@@ -374,7 +456,7 @@ def crt_factory(rt, base_kernel):
             if speed != 0 and time != 0:
                 time_noise = _simplex_noise(_add(u, time_seed_x), _add(v, time_seed_y), time_seed_z)
                 time_value = _clamp01(fma32(time_noise, 0.5, 0.5))
-                value = _clamp01(_periodic_value(_mul(_periodic_value(time, time_value), speed), value))
+                value = _clamp01(periodic_value(_mul(periodic_value(time, time_value), speed), value))
             return _clamp01(value)
 
         aspect = _div(width, height)
@@ -392,12 +474,12 @@ def crt_factory(rt, base_kernel):
                 squared = _mul(masked, masked)
                 mask = _mul(_mul(squared, squared), masked)
             distortion = _mul(fma32(noise, 2, -1), mask)
-            return _mul(_mul(_cos_turns(distortion), 0.0625), width), _mul(_mul(_sin_turns(distortion), 0.0625), height)
+            return _mul(_mul(cos_turns_fn(distortion), 0.0625), width), _mul(_mul(sin_turns_fn(distortion), 0.0625), height)
 
         time_scaled = _mul(_mul(time, speed), _f(0.1))
         noise_seed = fma32(seed, 31, _f(19.37))
-        scan_base0 = _value_noise_3d(0, 0, time_scaled, noise_seed)
-        scan_base1 = _value_noise_3d(1, 0, time_scaled, noise_seed)
+        scan_base0 = _value_noise_3d(0, 0, time_scaled, noise_seed, sin_fn)
+        scan_base1 = _value_noise_3d(1, 0, time_scaled, noise_seed, sin_fn)
 
         def scan_row(row):
             return scan_base0 if _trunc(_floor(_div(row, 2.5))) % 2 == 0 else scan_base1
@@ -417,8 +499,12 @@ def crt_factory(rt, base_kernel):
             return _mix(_mix(top, top, xf), _mix(bottom, bottom, xf), yf)
 
         def seed_hash(offset):
-            turns = fma32(seed, _f(73 * _INV_TAU), _f(_f(17 + _f(offset)) * _INV_TAU))
-            return _fract(_mul(_quadrant_sine(_quadrant_of_turns(turns)), _HASH))
+            base = _add(17, _f(offset))
+            if legacy:
+                value = _quadrant_sine(_quadrant_of_turns(fma32(seed, _f(73 * _INV_TAU), _mul(base, _INV_TAU))))
+            else:
+                value = sin_fn(_add(s, base))
+            return _fract(_mul(value, _HASH))
 
         displacement_base = fma32(seed_hash(0.37), _f(0.00625), _f(0.0125))
         displacement_pixels = _mul(_mul(displacement_base, width), seed_hash(0.73))
@@ -426,9 +512,12 @@ def crt_factory(rt, base_kernel):
         vignette_alpha = _mul(seed_hash(3.17), _f(0.175))
 
         def blend_cosine(a, b, value):
-            c = _cos_half_turns(_clamp01(value))
-            weight = _mul(_sub(1, c), 0.5)
-            return fma32(b, weight, _mul(a, fma32(0.5, c, 0.5)))
+            if legacy:
+                c = _legacy_cos_half_turns(_clamp01(value))
+                weight = _mul(_sub(1, c), 0.5)
+                return fma32(b, weight, _mul(a, fma32(0.5, c, 0.5)))
+            weight = _metal_cosine_weight(_mul(_clamp01(value), _PI))
+            return fma32(b, weight, fma32(-a, weight, a))
 
         def blend_scan(value, scan):
             return _mix(value, _mul(_add(value, scan), scan), 0.5)

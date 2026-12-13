@@ -37,7 +37,7 @@ def _tree_snapshot(root):
 def test_bundled_catalog_preserves_scientific_notation_enum_value():
     metadata = json.loads((Path(build_module.BUNDLE) / "metadata.json").read_text())
 
-    choices = metadata["effects"]["classicNoisedeck/coalesce"]["params"]["blendMode"]["choices"]
+    choices = metadata["effects"]["mixer/coalesce"]["params"]["blendMode"]["choices"]
 
     assert choices["hueAB"] == 1000
 
@@ -45,9 +45,9 @@ def test_bundled_catalog_preserves_scientific_notation_enum_value():
 def test_bundled_catalog_has_complete_cpu_domain_partition():
     effects = json.loads((Path(build_module.BUNDLE) / "metadata.json").read_text())["effects"]
 
-    assert len(effects) == 210
+    assert len(effects) == 203
     assert Counter(definition["domain"] for definition in effects.values()) == {
-        "image": 193,
+        "image": 186,
         "loop-begin": 1,
         "loop-end": 1,
         "volume-filter": 2,
@@ -474,7 +474,8 @@ def test_bundled_render3d_kernel_carries_right_handed_camera():
     ).read_text()
 
     # The light comes from world -X at both shade sites.
-    assert 'rt.normalize(rt.construct(3, rt.unary("-", rt.f(1.0)), rt.f(1.0), rt.unary("-", rt.f(1.0))))' in kernel
+    assert 'g.MARCHER_LIGHT_X = rt.unary("-", rt.f(1.0))' in kernel
+    assert 'rt.normalize(rt.construct(3, g.MARCHER_LIGHT_X, rt.f(1.0), rt.unary("-", rt.f(1.0))))' in kernel
     assert 'rt.normalize(rt.construct(3, rt.f(1.0), rt.f(1.0), rt.unary("-", rt.f(1.0))))' not in kernel
     # The orbit angle is negated and the basis is right-handed.
     assert 'rt.binary("*", rt.binary("*", rt.unary("-", _u_time), g.TAU, 1, "float"), rt.construct(1, _u_orbitSpeed), 1, "float")' in kernel
@@ -584,7 +585,21 @@ def test_bundled_kernels_wrap_the_hue_through_hsv2rgb_last_sector():
         "(rgb.__setitem__(0, rt.f(0.0)), rgb.__setitem__(1, rt.f(0.0)),"
         " rgb.__setitem__(2, rt.f(0.0)), rgb)[-1]"
     )
-    for key in sorted(build_module._HSV2RGB_LAST_SECTOR_WRAP_KEYS):
+    bundled_keys = sorted(
+        key
+        for key in (
+            build_module._HSV2RGB_LAST_SECTOR_WRAP_KEYS
+            | {
+                "filter/cellRefract:cellRefract",
+                "filter/kaleido:kaleido",
+                "mixer/coalesce:coalesce",
+                "mixer/composite:composite",
+            }
+        )
+        if (Path(build_module.BUNDLE) / "kernels" / "python" / build_module._file(key)).is_file()
+    )
+    assert bundled_keys
+    for key in bundled_keys:
         kernel = (
             Path(build_module.BUNDLE) / "kernels" / "python" / build_module._file(key)
         ).read_text()
@@ -905,23 +920,18 @@ def test_bundled_landscape_kernel_breaks_edge_ties_by_exposure():
         Path(build_module.BUNDLE) / "kernels" / "python" / "render__renderLandscape3d__landscape.py"
     ).read_text()
 
-    # Upstream 7f3721e9: a voxel edge tie shows the exposed face, not the
-    # fixed y/x/z priority, in both landscape raymarch passes.
+    # Upstream 7f3721e9 (unified into the 2.x camera raymarch): a voxel edge
+    # tie shows the exposed face, not the fixed y/x/z priority.
     assert "def voxelOccupied__ivec3(" in kernel
     assert "def exposedFace__ivec3_bvec3_ivec3_vec3(" in kernel
     assert (
         "worldNormal = forwardRotation__vec3(exposedFace__ivec3_bvec3_ivec3_vec3(cell, crossed, stepDir, normal))"
         in kernel
     )
-    assert (
-        'normal[:] = exposedFace__ivec3_bvec3_ivec3_vec3(cell, crossed,'
-        ' rt.construct(3, rt.unary("-", rt.i(1)), base="int"), normal)'
-        in kernel
-    )
-    # crossed lives across each loop so the hit branch sees the previous
+    # crossed lives across the loop so the hit branch sees the previous
     # step's crossing flags, and the loop updates it in place.
-    assert kernel.count("crossed = rt.construct(3, False)") == 2
-    assert kernel.count('crossed[:] = rt.component_wise("lessThanEqual", nextT') == 2
+    assert kernel.count("crossed = rt.construct(3, False)") >= 1
+    assert kernel.count('crossed[:] = rt.component_wise("lessThanEqual", nextT') >= 1
 
 
 def test_bundled_artifact_sets_match():
@@ -1150,7 +1160,7 @@ def test_export_kit_config_is_valid_and_matches_catalog():
 
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     effects = metadata.get("effects", {})
-    assert len(effects) == 210, "expected 210 catalog effects"
+    assert len(effects) == 203, "expected 203 catalog effects"
     for effect_id, effect in effects.items():
         assert effect.get("func"), f"effect {effect_id} should declare non-empty func"
         assert effect.get("domain"), f"effect {effect_id} should declare non-empty domain"
@@ -1165,7 +1175,7 @@ def test_export_kit_config_is_valid_and_matches_catalog():
     lock_path = metadata_path.parent / "bundle-lock.json"
     assert lock_path.is_file(), "missing bundle-lock.json"
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
-    assert len(lock.get("hashes", {})) == 300, "expected 300 locked program hashes"
+    assert len(lock.get("hashes", {})) == 294, "expected 294 locked program hashes"
     assert set(lock.get("hashes", {}).keys()) == pass_keys
 
 
@@ -1303,14 +1313,14 @@ def test_bundled_points_agent_kernels_carry_base_color_memory():
     lenia = (kernel_dir / "points__lenia__agentField.py").read_text()
     assert '_u_fieldTex = T["fieldTex"]' in lenia
     life = (kernel_dir / "points__life__agent.py").read_text()
-    assert "_u_baseColorTex" not in life
+    assert '_u_baseColorTex = T["baseColorTex"]' in life
 
 
 def test_bundled_points_catalog_carries_base_color_memory_contract():
-    """The 12751c78 catalog contract: each base-color behavior declares its
-    global_<behavior>_base_color memory (stateSize, inherit: true, rgba8),
-    binds it through baseColorTex/outBaseColor, and the agent pass draws to
-    four buffers."""
+    """The 2.x per-behavior base-color memory contract: each base-color
+    behavior declares its global_<behavior>_base_color memory (sized by
+    stateSize, rgba8), binds it through baseColorTex/outBaseColor, and the
+    agent pass draws to four buffers."""
     effects = json.loads((Path(build_module.BUNDLE) / "metadata.json").read_text())["effects"]
     for eid in (
         "points/attractor",
@@ -1327,25 +1337,30 @@ def test_bundled_points_catalog_carries_base_color_memory_contract():
         memory = f"global_{behavior}_base_color"
         effect = effects[eid]
         assert effect["textures"][memory] == {
-            "width": {"param": "stateSize", "inherit": True, "default": 256},
-            "height": {"param": "stateSize", "inherit": True, "default": 256},
+            "width": {"param": "stateSize", "default": 256},
+            "height": {"param": "stateSize", "default": 256},
             "format": "rgba8",
         }, eid
         agent = next(p for p in effect["passes"] if p["program"].startswith("agent"))
         assert agent["inputs"]["baseColorTex"] == memory, eid
         assert agent["outputs"]["outBaseColor"] == memory, eid
         assert agent["drawBuffers"] == 4, eid
-    life = next(
-        p for p in effects["points/life"]["passes"] if p["program"] == "agent"
-    )
-    assert life["drawBuffers"] == 4 and "baseColorTex" not in life["inputs"]
+    life_eff = effects["points/life"]
+    assert life_eff["textures"]["global_life_base_color"] == {
+        "width": {"param": "stateSize", "default": 256},
+        "height": {"param": "stateSize", "default": 256},
+        "format": "rgba8",
+    }
+    life = next(p for p in life_eff["passes"] if p["program"] == "agent")
+    assert life["drawBuffers"] == 4 and life["inputs"]["baseColorTex"] == "global_life_base_color"
 
 
 def test_bundled_points_catalog_carries_published_texture_param_contract():
-    """The published c4f7cdd7 parameter contract: the points behaviors expose
-    their diffuse/field surface params with the colorModeUniform fallback, the
+    """The published 2.x parameter contract: the points behaviors expose their
+    diffuse/field surface params with the colorModeUniform fallback, the
     field/height maps default to none (the kernel gates on fieldActive), and
-    pointsEmit no longer carries its dead diffuse-map param."""
+    pointsEmit declares heightTex and diffuseTex for particle pipeline
+    forwarding."""
     effects = json.loads((Path(build_module.BUNDLE) / "metadata.json").read_text())["effects"]
     for eid in (
         "points/attractor",
@@ -1370,7 +1385,8 @@ def test_bundled_points_catalog_carries_published_texture_param_contract():
     spec = effects["points/life"]["params"]["diffuseTex"]
     assert spec["default"] == "none" and spec["colorModeUniform"] == "diffuseActive"
     emit = effects["render/pointsEmit"]
-    assert "diffuseTex" not in emit["params"]
+    assert emit["params"]["diffuseTex"]["type"] == "surface"
+    assert emit["params"]["heightTex"]["type"] == "surface"
     init = next(p for p in emit["passes"] if p["program"] == "init")
     assert init["inputs"]["inputTex"] == "inputTex"
 

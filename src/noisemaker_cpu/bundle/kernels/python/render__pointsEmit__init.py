@@ -12,10 +12,12 @@ def run_pixel(ctx, out):
     _u_layoutMode = U.get("layoutMode", 0)
     _u_attrition = U.get("attrition", rt.f(0.0))
     _u_resetState = U.get("resetState", False)
+    _u_diffuseActive = U.get("diffuseActive", rt.f(0.0))
     _u_xyzTex = T["xyzTex"]
     _u_velTex = T["velTex"]
     _u_rgbaTex = T["rgbaTex"]
     _u_inputTex = T["inputTex"]
+    _u_diffuseTex = T["diffuseTex"]
     g.outXYZ = rt.construct(4, 0.0)
     g.outVel = rt.construct(4, 0.0)
     g.outRGBA = rt.construct(4, 0.0)
@@ -88,20 +90,30 @@ def run_pixel(ctx, out):
                                 a = rt.binary("*", t, rt.f(6.28318), 1, "float")
                                 newPos[:] = rt.construct(3, rt.binary("+", rt.f(0.5), rt.binary("*", rt.construct_raw(2, rt.component_wise("cos", a, width=1), rt.component_wise("sin", a, width=1)), r, 2, 'float'), 2, 'float'), rt.f(0.0))
                                 newPos = rt.assign_swizzle(newPos, "xy", rt.component_wise("clamp", rt.swizzle(newPos, "xy"), rt.f(0.0), rt.f(1.0), width=2))
-        texDims = rt.texture_size(_u_inputTex)
-        texCoord = rt.construct(2, rt.binary("*", rt.swizzle(newPos, "xy"), rt.construct_raw(2, rt.construct(2, texDims)), 2, 'float'), base="int")
-        sampledCol = rt.texel_fetch(_u_inputTex, texCoord, rt.i(0))
-        newCol = rt.construct(4, (sampledCol if rt.binary(">", rt.swizzle(sampledCol, "a"), rt.f(0.0)) else rt.construct(4, rt.f(1.0))))
+        sampledCol = rt.construct(4, 0.0)
+        dDims = rt.construct(2, 0.0, base="int")
+        dCoord = rt.construct(2, 0.0, base="int")
+        texDims = rt.construct(2, 0.0, base="int")
+        texCoord = rt.construct(2, 0.0, base="int")
+        if rt.binary(">", _u_diffuseActive, rt.f(0.5)):
+            dDims = rt.texture_size(_u_diffuseTex)
+            dCoord = rt.component_wise("clamp", rt.construct(2, rt.binary("*", rt.swizzle(newPos, "xy"), rt.construct_raw(2, rt.construct(2, dDims)), 2, 'float'), base="int"), rt.construct(2, rt.i(0), base="int"), rt.binary("-", dDims, rt.i(1), 2, "int"), width=2)
+            sampledCol[:] = rt.texel_fetch(_u_diffuseTex, dCoord, rt.i(0))
+        else:
+            texDims = rt.texture_size(_u_inputTex)
+            texCoord = rt.construct(2, rt.binary("*", rt.swizzle(newPos, "xy"), rt.construct_raw(2, rt.construct(2, texDims)), 2, 'float'), base="int")
+            sampledCol[:] = rt.texel_fetch(_u_inputTex, texCoord, rt.i(0))
+        newCol = rt.construct(4, (sampledCol if (bool(rt.binary(">", _u_diffuseActive, rt.f(0.5))) or bool(rt.binary(">", rt.swizzle(sampledCol, "a"), rt.f(0.0)))) else rt.construct(4, rt.f(1.0))))
         rotRand = rt.f(0.0)
         strideRand = rt.f(0.0)
         if needsRespawn:
             rotRand = hash__uint(rt.binary("+", agentSeed, rt.i(100), 1, "uint"))
             strideRand = rt.binary("-", hash__uint(rt.binary("+", agentSeed, rt.i(101), 1, "uint")), rt.f(0.5), 1, "float")
-            g.outXYZ[:] = rt.construct(4, newPos, rt.f(1.0))
+            g.outXYZ[:] = rt.construct(4, newPos, rt.f(2.0))
             g.outVel[:] = rt.construct(4, rt.f(0.0), rt.f(0.0), rotRand, strideRand)
             g.outRGBA[:] = newCol
         else:
-            g.outXYZ[:] = pPos
+            g.outXYZ[:] = rt.construct(4, rt.swizzle(pPos, "xyz"), rt.f(1.0))
             g.outVel[:] = pVel
             g.outRGBA[:] = pCol
     main__void()

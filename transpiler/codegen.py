@@ -1150,15 +1150,6 @@ class CodeGen:
         base_op = None if op == "=" else op[:-1]
         tcode, tt = self.expr(target, scope)
         value = node["value"]
-        # Match glsl-transpiler's indexed-vector ternary emission: the true arm
-        # evaluates but does not copy, while the false arm reduces into the slot.
-        # temporalAberration's empty delay history observes this CPU quirk.
-        if op == "=" and target["k"] == "index" and width_of(tt) > 1 and value["k"] == "cond":
-            condition, _condition_type = self.expr(value["c"], scope)
-            true_value, _true_type = self.expr(value["a"], scope)
-            false_value, _false_type = self.expr(value["b"], scope)
-            false_assignment = f"({tcode}.__setitem__(slice(None), {false_value}), {tcode})[-1]"
-            return (f"({true_value} if {condition} else {false_assignment})", tt)
         # The oracle stages hazardous whole-vector writes before assigning
         # components. Scalar temporaries preserve each expression's float64
         # precision until the final Float32Array store.

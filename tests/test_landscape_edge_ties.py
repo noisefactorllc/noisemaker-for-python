@@ -19,7 +19,7 @@ _CHAIN = (
     "solid(color: #ffffff).write(o2)\n"
     "heightmap3d(heightTex: read(o1), tex: read(o2), volumeSize: x16,"
     " heightScale: 1, baseHeight: 0)"
-    ".renderLandscape3d(lightDirection: vec3(0, 0, 1), ambient: 0,"
+    ".renderLandscape3d(lightDirection: vec3(-0.707107, -0.408248, 0.57735), ambient: 0,"
     " diffuseIntensity: 1, specularIntensity: 0, bgAlpha: 0).write(o0)\n"
     "render(o0)"
 )

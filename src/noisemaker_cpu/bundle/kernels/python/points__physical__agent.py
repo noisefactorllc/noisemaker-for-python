@@ -13,7 +13,6 @@ def run_pixel(ctx, out):
     _u_drag = U.get("drag", rt.f(0.0))
     _u_deviation = U.get("deviation", rt.f(0.0))
     _u_wander = U.get("wander", rt.f(0.0))
-    _u_inputTex = T["inputTex"]
     _u_xyzTex = T["xyzTex"]
     _u_velTex = T["velTex"]
     _u_rgbaTex = T["rgbaTex"]
@@ -29,23 +28,16 @@ def run_pixel(ctx, out):
         size = rt.texture_size(_u_diffuseTex)
         pixel = rt.component_wise("clamp", rt.construct(2, rt.construct(2, rt.binary("*", rt.component_wise("clamp", uv, rt.construct(2, rt.f(0.0)), rt.construct(2, rt.f(0.999999)), width=2), rt.construct(2, size), 2, 'float')), base="int"), rt.construct(2, rt.i(0), base="int"), rt.binary("-", size, rt.i(1), 2, "int"), width=2)
         return rt.texel_fetch(_u_diffuseTex, pixel, rt.i(0))
-    def spawnColor__vec2(pos):
-        pos = rt.copy(pos, "float")
-        dims = rt.texture_size(_u_inputTex)
-        sampled = rt.texel_fetch(_u_inputTex, rt.construct(2, rt.binary("*", pos, rt.construct_raw(2, rt.construct(2, dims)), 2, 'float'), base="int"), rt.i(0))
-        return rt.construct(4, (sampled if rt.binary(">", rt.swizzle(sampled, "a"), rt.f(0.0)) else rt.construct(4, rt.f(1.0), rt.f(1.0), rt.f(1.0), rt.f(1.0))))
-    def baseColor__ivec2_vec4_vec2(coord, rgba, pos):
+    def baseColor__ivec2_vec4_float(coord, rgba, alive):
         coord = rt.copy(coord, "int")
         rgba = rt.copy(rgba, "float")
-        pos = rt.copy(pos, "float")
-        kept = rt.texel_fetch(_u_baseColorTex, coord, rt.i(0))
-        if rt.binary("==", rt.swizzle(kept, "a"), rt.f(0.0)):
+        if rt.binary(">", alive, rt.f(1.5)):
             return rgba
-        spawnDelta = rt.component_wise("abs", rt.construct(4, rt.binary("-", rt.component_wise("round", rt.binary("*", rgba, rt.f(255.0), 4, 'float'), width=4), rt.component_wise("round", rt.construct(4, rt.binary("*", rt.component_wise("clamp", spawnColor__vec2(pos), rt.f(0.0), rt.f(1.0), width=4), rt.f(255.0), 4, 'float')), width=4), 4, 'float')), width=4)
-        return rt.construct(4, (rgba if rt.component_wise("all", rt.component_wise("lessThanEqual", spawnDelta, rt.construct(4, rt.f(1.0)), width=4), width=4) else kept))
+        kept = rt.texel_fetch(_u_baseColorTex, coord, rt.i(0))
+        return rt.construct(4, (rgba if rt.binary("==", rt.swizzle(kept, "a"), rt.f(0.0)) else kept))
     def keptBaseColor__vec4(base):
         base = rt.copy(base, "float")
-        return rt.construct(4, (rt.construct(4, rt.swizzle(base, "rgb"), rt.component_wise("max", rt.swizzle(base, "a"), rt.f(0.003921568859368563), width=1)) if rt.binary(">", _u_diffuseActive, rt.f(0.5)) else rt.construct(4, rt.f(0.0), rt.f(0.0), rt.f(0.0), rt.f(0.0))))
+        return rt.construct(4, (rt.construct(4, rt.swizzle(base, "rgb"), rt.component_wise("max", rt.swizzle(base, "a"), rt.f(0.00392156862745098), width=1)) if rt.binary(">", _u_diffuseActive, rt.f(0.5)) else rt.construct(4, rt.f(0.0))))
     def hash_uint__uint(seed):
         state = rt.binary("+", rt.binary("*", seed, rt.i(747796405), 1, "uint"), rt.i(2891336453), 1, "uint")
         word = rt.binary("*", rt.binary("^", rt.binary(">>", state, rt.binary("+", rt.binary(">>", state, rt.i(28), 1, "uint"), rt.i(4), 1, "uint"), 1, "uint"), state, 1, "uint"), rt.i(277803737), 1, "uint")
@@ -57,6 +49,7 @@ def run_pixel(ctx, out):
         i = rt.component_wise("floor", p, width=2)
         f = rt.component_wise("fract", p, width=2)
         ((_vector_write_0_0 := rt.swizzle(rt.binary("*", rt.binary("*", f, f, 2, 'float'), rt.binary("-", rt.f(3.0), rt.binary("*", rt.f(2.0), f, 2, 'float'), 2, 'float'), 2, 'float'), "x")), (_vector_write_0_1 := rt.swizzle(rt.binary("*", rt.binary("*", f, f, 2, 'float'), rt.binary("-", rt.f(3.0), rt.binary("*", rt.f(2.0), f, 2, 'float'), 2, 'float'), 2, 'float'), "y")), f.__setitem__(0, _vector_write_0_0), f.__setitem__(1, _vector_write_0_1), f)[-1]
+        i[:] = rt.component_wise("max", i, rt.construct(2, rt.f(0.0)), width=2)
         n = rt.binary("+", rt.construct(1, rt.swizzle(i, "x"), base="uint"), rt.binary("*", rt.construct(1, rt.swizzle(i, "y"), base="uint"), rt.i(57), 1, "uint"), 1, "uint")
         a = hash__uint(n)
         b = hash__uint(rt.binary("+", n, rt.i(1), 1, "uint"))
@@ -85,7 +78,7 @@ def run_pixel(ctx, out):
         xyz = rt.texel_fetch(_u_xyzTex, coord, rt.i(0))
         vel = rt.texel_fetch(_u_velTex, coord, rt.i(0))
         rgba = rt.texel_fetch(_u_rgbaTex, coord, rt.i(0))
-        base = baseColor__ivec2_vec4_vec2(coord, rgba, rt.swizzle(xyz, "xy"))
+        base = baseColor__ivec2_vec4_float(coord, rgba, rt.swizzle(xyz, "w"))
         px = rt.swizzle(xyz, "x")
         py = rt.swizzle(xyz, "y")
         pz = rt.swizzle(xyz, "z")
@@ -102,7 +95,8 @@ def run_pixel(ctx, out):
             return
         deviationMultiplier = rt.binary("+", rt.f(1.0), rt.binary("*", rt.binary("*", rt.binary("-", seed_f, rt.f(0.5), 1, "float"), _u_deviation, 1, "float"), rt.f(2.0), 1, "float"), 1, "float")
         noiseScale = rt.f(2.0)
-        wanderAngle = rt.binary("*", rt.binary("*", fbm__vec2(rt.construct(2, rt.binary("+", rt.binary("*", rt.construct_raw(2, px, py), noiseScale, 2, 'float'), rt.binary("*", _u_time, rt.f(0.5), 1, "float"), 2, 'float'))), rt.f(6.283185), 1, "float"), rt.f(2.0), 1, "float")
+        wanderPhase = rt.binary("*", _u_time, rt.f(6.28318530718), 1, "float")
+        wanderAngle = rt.binary("*", rt.binary("*", fbm__vec2(rt.construct(2, rt.binary("+", rt.binary("*", rt.construct_raw(2, px, py), noiseScale, 2, 'float'), rt.binary("*", rt.construct_raw(2, rt.binary("-", rt.component_wise("cos", wanderPhase, width=1), rt.f(1.0), 1, "float"), rt.component_wise("sin", wanderPhase, width=1)), rt.f(0.5), 2, 'float'), 2, 'float'))), rt.f(6.283185), 1, "float"), rt.f(2.0), 1, "float")
         wanderStrength = rt.binary("*", _u_wander, rt.f(0.002), 1, "float")
         wanderX = rt.binary("*", rt.component_wise("cos", wanderAngle, width=1), wanderStrength, 1, "float")
         wanderY = rt.binary("*", rt.component_wise("sin", wanderAngle, width=1), wanderStrength, 1, "float")
@@ -124,7 +118,7 @@ def run_pixel(ctx, out):
             g.outRGBA[:] = rgba
             g.outBaseColor[:] = keptBaseColor__vec4(base)
         else:
-            g.outXYZ[:] = rt.construct(4, px, py, pz, rt.f(1.0))
+            g.outXYZ[:] = rt.construct(4, px, py, pz, alive)
             g.outVel[:] = rt.construct(4, vx, vy, vz, seed_f)
             g.outRGBA[:] = (selectedDiffuse__vec2(rt.swizzle(g.outXYZ, "xy")) if rt.binary(">", _u_diffuseActive, rt.f(0.5)) else base)
             g.outBaseColor[:] = keptBaseColor__vec4(base)

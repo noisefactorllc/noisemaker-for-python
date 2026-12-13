@@ -340,20 +340,18 @@ def _find_value_start(text: str, key: str) -> int | None:
     """Locate `key`'s value in `text`. Handles both bundle conventions seen
     on the CDN: the common object-literal `key: value` and the class-field
     -call convention esbuild emits for effects with custom instance methods
-    (`"key", value`, e.g. `f(this,"key",value)` from lowered TS class
-    fields). Returns the index of the first character of the value, or None
-    if `key` isn't present."""
-    pattern = rf"(?:\b{re.escape(key)}\b\s*:|[\"']{re.escape(key)}[\"']\s*,)\s*"
+    (`f(this,"key",value)` from lowered TS class fields). Returns the index
+    of the first character of the value, or None if `key` isn't present."""
+    pattern = rf"(?:\b{re.escape(key)}\b\s*:|\bthis\s*,\s*[\"']{re.escape(key)}[\"']\s*,)\s*"
     m = re.search(pattern, text)
     return m.end() if m else None
 
 
 def _read_literal(text: str, start: int | None, sanitize: bool = False) -> Any:
-    """Read the single JS value (string, object, or array literal) at
-    `start` and return it as a Python value via json5. Returns None if
+    """Read the single JS value (string, object, array, bool, or number literal)
+    at `start` and return it as a Python value via json5. Returns None if
     `start` is None, or doesn't point at a literal this function
-    recognizes (e.g. a bare identifier referencing a module-scope
-    variable -- see the module docstring's "Known limitation").
+    recognizes (e.g. a bare identifier or IIFE referencing module-scope code).
 
     ``sanitize`` replaces value-position bare identifiers with 0 (for the
     ``globals`` object, whose UI-metadata fields may reference minified
@@ -369,6 +367,14 @@ def _read_literal(text: str, start: int | None, sanitize: bool = False) -> Any:
     if c in "\"'":
         end = _skip_string(text, start)
         return json5.loads(text[start:end])
+    m = re.match(r"(!0|!1|true|false|-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?![\w$])", text[start:])
+    if m:
+        tok = m.group(1)
+        if tok in ("!0", "true"):
+            return True
+        if tok in ("!1", "false"):
+            return False
+        return float(tok) if ("." in tok or "e" in tok.lower()) else int(tok)
     return None
 
 
@@ -380,6 +386,89 @@ def _definition_region(bundle: str) -> str:
     matching prose in the help text or code inside GLSL/WGSL strings."""
     m = _GLSL_PROGRAM_RE.search(bundle)
     return bundle[: m.start()] if m else bundle
+
+
+def _extract_top_level_def_fields(region: str) -> dict[str, str] | None:
+    """Extract top-level `{key: raw_value_js}` from the effect definition object
+    or esbuild class-field constructor inside `region`, ignoring any preceding
+    bundled helper code (such as Portable capability validation tables)."""
+    # 1. Esbuild class-field convention: `class extends X { constructor(){ ...; f(this,"key",val); } }`
+    cls_matches = list(re.finditer(r"\bclass\s+(?:\w+\s+)?extends\s+\w+\s*\{", region))
+    for m in reversed(cls_matches):
+        body = _extract_balanced(region, m.end() - 1)
+        if not re.search(r"\bthis\s*,\s*[\"'](?:globals|passes|func|namespace)[\"']\s*,", body):
+            continue
+        fields: dict[str, str] = {}
+        for fm in re.finditer(r"\bthis\s*,\s*([\"'])(\w+)\1\s*,\s*", body):
+            key = fm.group(2)
+            i = fm.end()
+            n = len(body)
+            depth = 0
+            while i < n:
+                ch = body[i]
+                if ch in "\"'`":
+                    i = _skip_string(body, i)
+                    continue
+                if ch in "{[(":
+                    depth += 1
+                elif ch in "}])":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif ch == "," and depth == 0:
+                    break
+                i += 1
+            fields[key] = body[fm.end() : i].strip()
+        if fields:
+            return fields
+
+    # 2. Object-literal convention: `{name:"...", ..., globals:{...}, passes:[...]}`
+    obj_matches = list(re.finditer(r"\{[^{}]*\b(?:name|namespace|func)\s*:\s*[\"'][^\"']+[\"']", region))
+    for m in reversed(obj_matches):
+        obj_text = _extract_balanced(region, m.start())
+        fields = {}
+        i = 1
+        n = len(obj_text) - 1
+        while i < n:
+            while i < n and obj_text[i] in " \t\n\r,":
+                i += 1
+            if i >= n:
+                break
+            if obj_text[i] in "\"'":
+                end = _skip_string(obj_text, i)
+                key = json5.loads(obj_text[i:end])
+                i = end
+            else:
+                start = i
+                while i < n and (obj_text[i].isalnum() or obj_text[i] in "_$"):
+                    i += 1
+                key = obj_text[start:i]
+            while i < n and obj_text[i] in " \t\n\r":
+                i += 1
+            if i >= n or obj_text[i] != ":":
+                break
+            i += 1
+            while i < n and obj_text[i] in " \t\n\r":
+                i += 1
+            val_start = i
+            depth = 0
+            while i < n:
+                ch = obj_text[i]
+                if ch in "\"'`":
+                    i = _skip_string(obj_text, i)
+                    continue
+                if ch in "{[(":
+                    depth += 1
+                elif ch in "}])":
+                    depth -= 1
+                elif ch == "," and depth == 0:
+                    break
+                i += 1
+            fields[key] = obj_text[val_start:i].strip()
+        if "globals" in fields or "passes" in fields or "func" in fields:
+            return fields
+
+    return None
 
 
 def _extract_programs(bundle: str) -> dict[str, str]:
@@ -394,7 +483,22 @@ def _extract_programs(bundle: str) -> dict[str, str]:
     return programs
 
 
-def _parse_field(region: str, effect_id: str, key: str, default: Any) -> Any:
+def _parse_field(region: str, effect_id: str, key: str, default: Any, fields: dict[str, str] | None = None) -> Any:
+    if fields is not None:
+        raw = fields.get(key)
+        if raw is None:
+            return default
+        try:
+            value = _read_literal(raw, 0, sanitize=(key == "globals"))
+        except Exception as exc:
+            raise ValueError(
+                f"CDN effect {effect_id!r}: could not parse {key!r} as a JSON5 "
+                f"literal. This usually means the bundle references a "
+                f"module-scope variable computed by real JS logic (e.g. a "
+                f"palette `choices` map built with a loop) instead of writing "
+                f"a literal -- see the cdn module docstring's Known Limitation."
+            ) from exc
+        return default if value is None else value
     start = _find_value_start(region, key)
     if start is None:
         return default
@@ -409,6 +513,17 @@ def _parse_field(region: str, effect_id: str, key: str, default: Any) -> Any:
             f"a literal -- see the cdn module docstring's Known Limitation."
         ) from exc
     return default if value is None else value
+
+
+_EXTRA_DEF_FIELDS = (
+    "tiling",
+    "tilingReason",
+    "samplingRadius",
+    "loopLevel",
+    "paramAliases",
+    "cooperatingGroups",
+    "starter",
+)
 
 
 def fetch_effect(effect_id: str, version: str = CDN_VERSION) -> dict:
@@ -431,42 +546,45 @@ def fetch_effect(effect_id: str, version: str = CDN_VERSION) -> dict:
     cache_file = _cache_dir(version) / "effects" / f"{effect_id}.json"
     if cache_file.exists():
         cached = _normalize_effect(effect_id, json.loads(cache_file.read_text(encoding="utf-8")))
-        if cached["domain"] in {"image", "loop-begin", "loop-end"} or cached.get("outputTex3d"):
+        if cached.get("_cdnSchema") == 2 and (
+            cached["domain"] in {"image", "loop-begin", "loop-end"} or cached.get("outputTex3d")
+        ):
             return cached
 
     bundle = _fetch_text(f"{CDN_BASE}/{version}/effects/{effect_id}.js")
     region = _definition_region(bundle)
+    fields = _extract_top_level_def_fields(region)
     override = COMPUTED_DEFS.get(effect_id)
-    if override is not None:
-        # Definition is JS-computed (loops/spreads) and unreadable statically;
-        # use the hand-ported params/passes but keep the GLSL from the CDN.
-        result = {
-            "id": effect_id,
-            "namespace": override["namespace"],
-            "func": override["func"],
-            "params": override["params"],
-            "passes": override["passes"],
-            "textures": override.get("textures", {}),
-            "externalTexture": override.get("externalTexture"),
-            "outputTex": override.get("outputTex"),
-            "outputTex3d": override.get("outputTex3d"),
-            "outputGeo": override.get("outputGeo"),
-            "programs": _extract_programs(bundle),
-        }
-    else:
-        result = {
-            "id": effect_id,
-            "namespace": _parse_field(region, effect_id, "namespace", None),
-            "func": _parse_field(region, effect_id, "func", None),
-            "params": _parse_field(region, effect_id, "globals", {}),
-            "passes": _parse_field(region, effect_id, "passes", []),
-            "textures": _parse_field(region, effect_id, "textures", {}),
-            "externalTexture": _parse_field(region, effect_id, "externalTexture", None),
-            "outputTex": _parse_field(region, effect_id, "outputTex", None),
-            "outputTex3d": _parse_field(region, effect_id, "outputTex3d", None),
-            "outputGeo": _parse_field(region, effect_id, "outputGeo", None),
-            "programs": _extract_programs(bundle),
-        }
+
+    def _get(cdn_key: str, override_key: str, default: Any) -> Any:
+        try:
+            val = _parse_field(region, effect_id, cdn_key, None, fields=fields)
+        except ValueError:
+            val = None
+        if val is not None:
+            return val
+        if override is not None and override.get(override_key) is not None:
+            return override[override_key]
+        return default
+
+    result = {
+        "_cdnSchema": 2,
+        "id": effect_id,
+        "namespace": _get("namespace", "namespace", None),
+        "func": _get("func", "func", None),
+        "params": _get("globals", "params", {}),
+        "passes": _get("passes", "passes", []),
+        "textures": _get("textures", "textures", {}),
+        "externalTexture": _get("externalTexture", "externalTexture", None),
+        "outputTex": _get("outputTex", "outputTex", None),
+        "outputTex3d": _get("outputTex3d", "outputTex3d", None),
+        "outputGeo": _get("outputGeo", "outputGeo", None),
+        "programs": _extract_programs(bundle),
+    }
+    for extra in _EXTRA_DEF_FIELDS:
+        val = _get(extra, extra, None)
+        if val is not None:
+            result[extra] = val
     _normalize_effect(effect_id, result)
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     cache_file.write_text(json.dumps(result), encoding="utf-8")

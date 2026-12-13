@@ -407,7 +407,7 @@ def test_base_color_memory_textures_read_the_inherited_state_size():
     # shared stateSize through `inherit: true`, so a joining behavior sizes
     # them from pointsEmit's stateSize even when it declares no stateSize
     # global of its own.
-    for eid in ("points/attractor", "points/flock", "points/hydraulic", "points/lenia", "points/physarum"):
+    for eid in ("points/attractor", "points/flock", "points/hydraulic", "points/lenia", "points/life", "points/physarum"):
         assert _declares_inherited_state_size_textures(effects[eid]), eid
-    assert not _declares_inherited_state_size_textures(effects["points/life"])
+    assert not _declares_inherited_state_size_textures(effects["synth/noise"])
     assert not _declares_inherited_state_size_textures(effects["render/pointsEmit"])

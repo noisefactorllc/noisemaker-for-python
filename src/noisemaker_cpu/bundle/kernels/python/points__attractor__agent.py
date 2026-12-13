@@ -32,7 +32,7 @@ def run_pixel(ctx, out):
         return rt.construct(4, (col if rt.binary("==", rt.swizzle(kept, "a"), rt.f(0.0)) else kept))
     def keptBaseColor__vec4(base):
         base = rt.copy(base, "float")
-        return rt.construct(4, (rt.construct(4, rt.swizzle(base, "rgb"), rt.component_wise("max", rt.swizzle(base, "a"), rt.f(0.003921568859368563), width=1)) if rt.binary(">", _u_diffuseActive, rt.f(0.5)) else rt.construct(4, rt.f(0.0), rt.f(0.0), rt.f(0.0), rt.f(0.0))))
+        return rt.construct(4, (rt.construct(4, rt.swizzle(base, "rgb"), rt.component_wise("max", rt.swizzle(base, "a"), rt.f(0.00392156862745098), width=1)) if rt.binary(">", _u_diffuseActive, rt.f(0.5)) else rt.construct(4, rt.f(0.0))))
     def hash_uint__uint(seed):
         state = rt.binary("+", rt.binary("*", seed, rt.i(747796405), 1, "uint"), rt.i(2891336453), 1, "uint")
         word = rt.binary("*", rt.binary("^", rt.binary(">>", state, rt.binary("+", rt.binary(">>", state, rt.i(28), 1, "uint"), rt.i(4), 1, "uint"), 1, "uint"), state, 1, "uint"), rt.i(277803737), 1, "uint")
@@ -139,9 +139,9 @@ def run_pixel(ctx, out):
             newPos = rt.assign_swizzle(newPos, "x", rt.binary("*", rt.binary("-", hash__uint(respawnSeed), rt.f(0.5), 1, "float"), rt.f(20.0), 1, "float"))
             newPos = rt.assign_swizzle(newPos, "y", rt.binary("*", rt.binary("-", hash__uint(rt.binary("+", respawnSeed, rt.i(1), 1, "uint")), rt.f(0.5), 1, "float"), rt.f(20.0), 1, "float"))
             newPos = rt.assign_swizzle(newPos, "z", rt.binary("+", rt.binary("*", hash__uint(rt.binary("+", respawnSeed, rt.i(2), 1, "uint")), rt.f(30.0), 1, "float"), rt.f(10.0), 1, "float"))
+        base = baseColor__ivec2_vec4(coord, col)
         g.outXYZ[:] = rt.construct(4, newPos, rt.f(1.0))
         g.outVel[:] = vel
-        base = baseColor__ivec2_vec4(coord, col)
         g.outRGBA[:] = (selectedDiffuse__vec2(rt.component_wise("fract", rt.swizzle(g.outXYZ, "xy"), width=2)) if rt.binary(">", _u_diffuseActive, rt.f(0.5)) else base)
         g.outBaseColor[:] = keptBaseColor__vec4(base)
     main__void()

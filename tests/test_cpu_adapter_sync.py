@@ -1,4 +1,4 @@
-"""Direct adapter captures from noisemaker-for-cpu d7deb06e03a8.
+"""Direct adapter captures from noisemaker-for-cpu 38b5fe1070c2.
 
 The 8x8/8x6 fixtures run the source factories with GlslCpuRuntime against
 procedural RGBA input, without the generator or texture quantization stages.
@@ -109,7 +109,7 @@ def test_crt_fragment_coordinates_use_js_int32_wrap(offset):
 
 
 def test_crt_single_row_retains_finite_cpu_output():
-    # Source crtFactory + GlslCpuRuntime at d7deb06e03a8, solid RGBA input.
+    # Source crtFactory + GlslCpuRuntime at 38b5fe1070c2, solid RGBA input.
     case = {"width": 4, "height": 1, "alpha": 1, "time": 0.25}
     rt = Runtime()
     ctx = _context(case, rt)
@@ -117,10 +117,10 @@ def test_crt_single_row_retains_finite_cpu_output():
     actual = run_pass(_kernel("crt", rt), ctx, 4, 1)
     expected = np.float32(
         [
-            [0.07058824598789215, 0.22352942824363708, 0.3803921937942505, 0.75],
-            [0.07058824598789215, 0.22745099663734436, 0.38823533058166504, 0.75],
-            [0.07058824598789215, 0.23137256503105164, 0.38823533058166504, 0.75],
-            [0.07058824598789215, 0.22745099663734436, 0.38823533058166504, 0.75],
+            [0.06666667759418488, 0.2196078598499298, 0.37254902720451355, 0.75],
+            [0.06666667759418488, 0.22352942824363708, 0.3803921937942505, 0.75],
+            [0.07058824598789215, 0.22745099663734436, 0.38431376218795776, 0.75],
+            [0.06666667759418488, 0.22352942824363708, 0.3803921937942505, 0.75],
         ]
     )
     np.testing.assert_array_equal(actual.data.reshape(-1, 4), expected)

@@ -209,6 +209,121 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
         r"(\1 - 2.0 * floor((\1 + 1.0) * 0.5))",
         source,
     )
+    if effect_id == "points/physical" and "float noise2D(" in source:
+        lattice_uint = "uint n = uint(i.x) + uint(i.y) * 57u;"
+        lattice_int = "int n = int(i.x) + int(i.y) * 57;"
+        lattice = lattice_uint if lattice_uint in source else (lattice_int if lattice_int in source else None)
+        if lattice is None:
+            raise ValueError("points/physical noise lattice changed")
+        clamped = f"i = max(i, vec2(0.0));\n    {lattice}"
+        if clamped not in source:
+            source = source.replace(lattice, clamped, 1)
+    if effect_id == "synth/noise" and program == "noise":
+        simplex_x0 = "vec2 x0 = uv - i + dot(i, C.xx);"
+        periodic_legacy = "return map(cos(p * 6.28318530718), -1.0, 1.0, 0.0, 1.0);"
+        periodic_fma = "return cos(p * 6.28318530718) * 0.5 + 0.5;"
+        periodic_fma_tau = "return cos(p * TAU) * 0.5 + 0.5;"
+        if periodic_legacy in source:
+            periodic_src = periodic_legacy
+            periodic_dst = "return map(cos(float(p * 6.28318530718)), -1.0, 1.0, 0.0, 1.0);"
+        elif periodic_fma in source:
+            periodic_src = periodic_fma
+            periodic_dst = "return cos(float(p * 6.28318530718)) * 0.5 + 0.5;"
+        elif periodic_fma_tau in source:
+            periodic_src = periodic_fma_tau
+            periodic_dst = "return cos(float(p * 6.28318530718)) * 0.5 + 0.5;"
+        else:
+            periodic_src = None
+            periodic_dst = None
+        octave = (
+            "vec3 generate_octave(vec2 st, vec2 freq, float s, float blend, float layer) {\n"
+            "    vec3 color = vec3(0.0);\n"
+            "    color.r = value(st, freq, s, blend);\n"
+            "    color.g = value(st, freq, s + 10.0, blend);\n"
+            "    color.b = value(st, freq, s + 20.0, blend);\n"
+            "    return color;\n"
+            "}"
+        )
+        simplex_match = re.search(r"float simplexValue\(vec2 st, vec2 freq, float s, float blend\) \{[\s\S]*?\n\}", source)
+        simplex_raw_match = re.search(r"float simplexRaw\(vec2 st, vec2 freq, float s\) \{[\s\S]*?\n\}", source)
+        simplex_uv = "    vec2 uv = st * freq;\n    uv.x += s;"
+        legacy_simplex = bool(simplex_match and simplex_x0 in simplex_match.group(0) and simplex_uv in simplex_match.group(0))
+        raw_simplex = bool(simplex_raw_match and simplex_x0 in simplex_raw_match.group(0) and simplex_uv in simplex_raw_match.group(0) and simplex_match)
+        if not ("simplexValueWithUvX(" in source):
+            if (not legacy_simplex and not raw_simplex) or periodic_src is None or octave not in source:
+                raise ValueError("synth/noise simplex/octave source changed")
+            if legacy_simplex:
+                simplex_body = simplex_match.group(0)
+                simplex_with_uvx = (
+                    simplex_body
+                    .replace("float simplexValue(vec2 st, vec2 freq, float s, float blend) {", "float simplexValueWithUvX(vec2 st, vec2 freq, float uvX, float blend) {")
+                    .replace(simplex_uv, "    vec2 uv = vec2(uvX, float(st.y * freq.y));")
+                    .replace(simplex_x0, "vec2 x0 = vec2(float(uv.x - i.x), float(uv.y - i.y)) + dot(i, C.xx);")
+                )
+                simplex_wrapper = (
+                    "float simplexValue(vec2 st, vec2 freq, float s, float blend) {\n"
+                    "    return simplexValueWithUvX(st, freq, float(float(st.x * freq.x) + s), blend);\n"
+                    "}"
+                )
+                source = source.replace(simplex_body, f"{simplex_with_uvx}\n{simplex_wrapper}")
+            else:
+                simplex_raw_body = simplex_raw_match.group(0)
+                simplex_raw_with_uvx = (
+                    simplex_raw_body
+                    .replace("float simplexRaw(vec2 st, vec2 freq, float s) {", "float simplexRawWithUvX(vec2 st, vec2 freq, float uvX) {")
+                    .replace(simplex_uv, "    vec2 uv = vec2(uvX, float(st.y * freq.y));")
+                    .replace(simplex_x0, "vec2 x0 = vec2(float(uv.x - i.x), float(uv.y - i.y)) + dot(i, C.xx);")
+                )
+                simplex_raw_wrapper = (
+                    "float simplexRaw(vec2 st, vec2 freq, float s) {\n"
+                    "    return simplexRawWithUvX(st, freq, float(float(st.x * freq.x) + s));\n"
+                    "}\n"
+                    "float simplexValueWithUvX(vec2 st, vec2 freq, float uvX, float blend) {\n"
+                    "    return periodicFunction(map(simplexRawWithUvX(st, freq, uvX), -1.0, 1.0, 0.0, 1.0) - blend);\n"
+                    "}"
+                )
+                source = source.replace(simplex_raw_body, f"{simplex_raw_with_uvx}\n{simplex_raw_wrapper}")
+                layer = (
+                    "        vec3 layer = vec3(\n"
+                    "            simplexRaw(st, baseFreq, octSeed),\n"
+                    "            simplexRaw(st, baseFreq, octSeed + 10.0),\n"
+                    "            simplexRaw(st, baseFreq, octSeed + 20.0)\n"
+                    "        );"
+                )
+                if "vec3 multires(" in source and layer not in source:
+                    raise ValueError("synth/noise raw octave source changed")
+                source = source.replace(
+                    layer,
+                    "        float baseX = float(float(st.x * baseFreq.x) + octSeed);\n"
+                    "        vec3 layer = vec3(\n"
+                    "            simplexRawWithUvX(st, baseFreq, baseX),\n"
+                    "            simplexRawWithUvX(st, baseFreq, float(baseX + 10.0)),\n"
+                    "            simplexRawWithUvX(st, baseFreq, float(baseX + 20.0))\n"
+                    "        );",
+                )
+            source = (
+                source.replace(periodic_src, periodic_dst)
+                .replace(
+                    octave,
+                    "vec3 generate_octave(vec2 st, vec2 freq, float s, float blend, float layer) {\n"
+                    "    vec3 color = vec3(0.0);\n"
+                    "    if (NOISE_TYPE == 10) {\n"
+                    "        float baseX = float(float(st.x * freq.x) + s);\n"
+                    "        color.r = simplexValueWithUvX(st, freq, baseX, blend);\n"
+                    "        color.g = simplexValueWithUvX(st, freq, float(baseX + 10.0), blend);\n"
+                    "        color.b = simplexValueWithUvX(st, freq, float(baseX + 20.0), blend);\n"
+                    "        return color;\n"
+                    "    }\n"
+                    "    color.r = value(st, freq, s, blend);\n"
+                    "    color.g = value(st, freq, s + 10.0, blend);\n"
+                    "    color.b = value(st, freq, s + 20.0, blend);\n"
+                    "    return color;\n"
+                    "}",
+                )
+                .replace("float base = map(75.0, 1.0, 100.0, 40.0, 1.0);", "float base = 10.84848403930664;")
+                .replace("float base = map(75.0, 1.0, 100.0, 6.0, 0.5);", "float base = 1.8888888359069824;")
+                .replace("float base = map(75.0, 1.0, 100.0, 20.0, 3.0);", "float base = 7.292929649353027;")
+            )
     if effect_id == "synth/navierStokes" and program == "nsSplat":
         old = "return fract(sin(x * 12.9898) * 43758.5453);"
         if source.count(old) == 1:
@@ -953,7 +1068,19 @@ def build(ids, out_dir=BUNDLE, update_lock=False):
             }
             if eff["params"].get("iterationCount", {}).get("cpuOnly"):
                 bundle["effects"][eid]["iterated"] = True
-            for field in ("outputTex", "outputTex3d", "outputGeo", "loopRole"):
+            for field in (
+                "outputTex",
+                "outputTex3d",
+                "outputGeo",
+                "loopRole",
+                "tiling",
+                "tilingReason",
+                "samplingRadius",
+                "loopLevel",
+                "paramAliases",
+                "cooperatingGroups",
+                "starter",
+            ):
                 if eff.get(field) is not None:
                     bundle["effects"][eid][field] = eff[field]
             if eff.get("externalTexture"):

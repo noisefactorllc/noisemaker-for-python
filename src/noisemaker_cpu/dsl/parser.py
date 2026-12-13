@@ -15,6 +15,23 @@ from .error import DslError
 from .tokenizer import tokenize_dsl
 
 _SHADERS_VERSION_RE = re.compile(r"^1(?:\.(?:0|[1-9][0-9]*)){0,2}$")
+_MIGRATION_REV_RE = re.compile(r"^[0-9]+$")
+_MAX_MIGRATION_REV = 4294967295
+
+
+def is_program_camera_statement(chain):
+    return (
+        isinstance(chain, dict)
+        and chain.get("kind") == "Chain"
+        and len(chain.get("calls") or ()) == 1
+        and chain["calls"][0].get("kind") == "Call"
+        and chain["calls"][0].get("name") == "camera"
+        and not chain["calls"][0].get("namespace")
+    )
+
+
+class _CameraChainNode(dict):
+    """A top-level camera(...) statement stamped with planIndex and varsBefore."""
 
 
 class _BindingNode(dict):
@@ -93,6 +110,36 @@ class _Parser:
         nxt = self.peek(1)
         return not (nxt["type"] == "punctuation" and nxt["lexeme"] in ("(", "."))
 
+    def _is_migration_directive_start(self):
+        start = self.peek()
+        if start["type"] != "identifier" or start["lexeme"] != "migration":
+            return False
+        nxt = self.peek(1)
+        return not (nxt["type"] == "punctuation" and nxt["lexeme"] in ("(", "."))
+
+    def parse_migration_directive(self, ast):
+        start = self.peek()
+        if not self._is_migration_directive_start():
+            return None
+        self.current += 1
+        if ast["migration"] is not None:
+            raise DslError("Only one migration directive is allowed per program", _location(start))
+        if ast["chains"] or ast["bindings"] or ast["cameraStatements"] or ast["render"] is not None:
+            raise DslError("'migration' directive must appear before other statements", _location(start))
+        if not ast["search"]:
+            raise DslError("'migration' directive must follow the search directive", _location(start))
+        value = self.peek()
+        if (
+            value["type"] != "number"
+            or not _MIGRATION_REV_RE.match(value["lexeme"])
+            or not (1 <= int(value["lexeme"]) <= _MAX_MIGRATION_REV)
+        ):
+            raise DslError("The migration revision must be a whole number from 1 to 4294967295", _location(value))
+        self.current += 1
+        while self.match(";"):
+            continue
+        return {"value": int(value["lexeme"]), "loc": _location(start)}
+
     def parse_shaders_pragma(self, ast):
         start = self.peek()
         if not self._is_shaders_directive_start():
@@ -100,7 +147,7 @@ class _Parser:
         self.current += 1
         if ast["shaders"] is not None:
             raise DslError("Only one shaders directive is allowed per program", _location(start))
-        if ast["chains"] or ast["bindings"] or ast["render"] is not None:
+        if ast["chains"] or ast["bindings"] or ast["cameraStatements"] or ast["render"] is not None:
             raise DslError("'shaders' directive must appear before other statements", _location(start))
         if not ast["search"]:
             raise DslError("'shaders' directive must follow the search directive", _location(start))
@@ -148,13 +195,17 @@ class _Parser:
             "kind": "DslProgram",
             "search": [],
             "shaders": None,
+            "migration": None,
             "bindings": [],
+            "cameraStatements": [],
             "chains": [],
             "render": None,
             "loc": _location(self.peek()),
         }
         if self._is_shaders_directive_start():
             self.parse_shaders_pragma(ast)
+        if self._is_migration_directive_start():
+            self.parse_migration_directive(ast)
         if self.match("search"):
             while True:
                 namespace = self.peek()
@@ -173,6 +224,9 @@ class _Parser:
             if self._is_shaders_directive_start():
                 ast["shaders"] = self.parse_shaders_pragma(ast)
                 continue
+            if self._is_migration_directive_start():
+                ast["migration"] = self.parse_migration_directive(ast)
+                continue
             if self.match("let"):
                 binding = self.parse_binding(self.previous())
                 binding.planIndex = len(ast["chains"])
@@ -187,8 +241,15 @@ class _Parser:
                 self.consume(")")
                 self.match(";")
             else:
-                ast["chains"].append(self.parse_chain())
+                chain = self.parse_chain()
                 self.match(";")
+                if is_program_camera_statement(chain):
+                    cam_node = _CameraChainNode(chain)
+                    cam_node.planIndex = len(ast["chains"])
+                    cam_node.varsBefore = len(ast["bindings"])
+                    ast["cameraStatements"].append(cam_node)
+                else:
+                    ast["chains"].append(chain)
         return ast
 
     def parse_binding(self, start):

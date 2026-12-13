@@ -5,6 +5,7 @@ def run_pixel(ctx, out):
     class _G:
         pass
     g = _G()
+    _u_VIEW_MODE = U.get("VIEW_MODE", 0)
     _u_sourceTex = T["sourceTex"]
     _u_resolution = U.get("resolution", rt.construct(2, 0.0))
     g.fragColor = rt.construct(4, 0.0)

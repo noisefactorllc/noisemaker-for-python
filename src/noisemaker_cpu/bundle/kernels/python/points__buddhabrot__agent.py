@@ -35,7 +35,7 @@ def run_pixel(ctx, out):
         return rt.construct(4, (col if rt.binary("==", rt.swizzle(kept, "a"), rt.f(0.0)) else kept))
     def keptBaseColor__vec4(base):
         base = rt.copy(base, "float")
-        return rt.construct(4, (rt.construct(4, rt.swizzle(base, "rgb"), rt.component_wise("max", rt.swizzle(base, "a"), rt.f(0.003921568859368563), width=1)) if rt.binary(">", _u_diffuseActive, rt.f(0.5)) else rt.construct(4, rt.f(0.0), rt.f(0.0), rt.f(0.0), rt.f(0.0))))
+        return rt.construct(4, (rt.construct(4, rt.swizzle(base, "rgb"), rt.component_wise("max", rt.swizzle(base, "a"), rt.f(0.00392156862745098), width=1)) if rt.binary(">", _u_diffuseActive, rt.f(0.5)) else rt.construct(4, rt.f(0.0))))
     def hash_uint__uint(s):
         state = rt.binary("+", rt.binary("*", s, rt.i(747796405), 1, "uint"), rt.i(2891336453), 1, "uint")
         word = rt.binary("*", rt.binary("^", rt.binary(">>", state, rt.binary("+", rt.binary(">>", state, rt.i(28), 1, "uint"), rt.i(4), 1, "uint"), 1, "uint"), state, 1, "uint"), rt.i(277803737), 1, "uint")
@@ -83,7 +83,7 @@ def run_pixel(ctx, out):
                 g.outXYZ[:] = rt.construct(4, rt.swizzle(pos, "xy"), rt.f(0.0), rt.f(0.0))
                 g.outVel[:] = vel
                 g.outRGBA[:] = rt.construct(4, rt.f(0.0), rt.f(0.0), rt.f(0.0), rt.f(0.0))
-                g.outBaseColor[:] = rt.construct(4, rt.f(0.0), rt.f(0.0), rt.f(0.0), rt.f(0.0))
+                g.outBaseColor[:] = rt.construct(4, rt.f(0.0))
                 return
             z = rt.construct(2, rt.f(0.0))
             escapeAt = rt.i(0)
@@ -119,7 +119,7 @@ def run_pixel(ctx, out):
                 g.outXYZ[:] = rt.construct(4, rt.swizzle(pos, "xy"), rt.f(0.0), rt.f(0.0))
                 g.outVel[:] = vel
                 g.outRGBA[:] = rt.construct(4, rt.f(0.0), rt.f(0.0), rt.f(0.0), rt.f(0.0))
-                g.outBaseColor[:] = rt.construct(4, rt.f(0.0), rt.f(0.0), rt.f(0.0), rt.f(0.0))
+                g.outBaseColor[:] = rt.construct(4, rt.f(0.0))
                 return
             screen = complexToScreen__vec2(rt.construct(2, cRe, cIm))
             g.outXYZ[:] = rt.construct(4, screen, rt.f(0.5), rt.f(1.0))
@@ -159,7 +159,7 @@ def run_pixel(ctx, out):
                 g.outXYZ[:] = rt.construct(4, rt.swizzle(pos, "xy"), rt.f(0.0), rt.f(0.0))
                 g.outVel[:] = rt.construct(4, rt.f(0.0), rt.f(0.0), step, rt.f(0.0))
                 g.outRGBA[:] = rt.construct(4, rt.f(0.0), rt.f(0.0), rt.f(0.0), rt.f(0.0))
-                g.outBaseColor[:] = rt.construct(4, rt.f(0.0), rt.f(0.0), rt.f(0.0), rt.f(0.0))
+                g.outBaseColor[:] = rt.construct(4, rt.f(0.0))
                 return
             zr = rt.binary("+", rt.binary("-", rt.binary("*", rt.swizzle(z, "x"), rt.swizzle(z, "x"), 1, "float"), rt.binary("*", rt.swizzle(z, "y"), rt.swizzle(z, "y"), 1, "float"), 1, "float"), cRe, 1, "float")
             zi = rt.binary("+", rt.binary("*", rt.binary("*", rt.f(2.0), rt.swizzle(z, "x"), 1, "float"), rt.swizzle(z, "y"), 1, "float"), cIm, 1, "float")

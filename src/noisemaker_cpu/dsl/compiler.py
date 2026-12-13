@@ -17,6 +17,8 @@ import sys
 
 from .. import legacy_1x as _legacy_1x
 from ..automation import MAX_AUTOMATION_DEPTH, is_automation_value
+from ..camera_contract import CAMERA_FIELDS, default_program_camera
+from ..runtime import f32
 from .error import DslError
 from .migration_entries import is_valid_draw_origin
 from .parser import parse_dsl
@@ -188,8 +190,15 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None):
         return name
     if kind == "vector":
         components = [_evaluate_value(item, bindings, 0, resolving) for item in value["values"]]
-        if len(components) != value["width"] or any(not _is_number(item) for item in components):
-            raise DslError(f"vec{value['width']} requires {value['width']} numeric values", value.get("loc"))
+        width = value["width"]
+        if len(components) != width:
+            raise DslError(f"vec{width} requires {width} numeric values", value.get("loc"))
+        for item in components:
+            if _is_number(item):
+                continue
+            if width == 3 and (is_automation_value(item) or item is _UNSUPPORTED_INPUT):
+                continue
+            raise DslError(f"vec{width} requires {width} numeric values", value.get("loc"))
         return components
     if kind == "unary":
         operand = _evaluate_value(value["argument"], bindings, 0, resolving)
@@ -399,6 +408,16 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
                 surfaces[name] = marker
         else:
             value = arg["value"]
+            if pspec.get("type") == "vec3" and isinstance(value, list) and any(
+                item is _UNSUPPORTED_INPUT for item in value
+            ):
+                default_vec = pspec.get("default")
+                value = [
+                    (default_vec[idx] if isinstance(default_vec, (list, tuple)) and idx < len(default_vec) else 0)
+                    if item is _UNSUPPORTED_INPUT
+                    else item
+                    for idx, item in enumerate(value)
+                ]
             if pspec.get("type") == "member" and bindings is not None and isinstance(value, str):
                 enum_root = _member_enum_root(pspec)
                 raw_val = raw_args[index]["value"] if raw_args is not None and index < len(raw_args) else None
@@ -625,6 +644,95 @@ def _overlay_user_effects(edition_effects, caller_effects):
     return merged
 
 
+def _default_compiled_camera():
+    return {"source": "default", "fields": default_program_camera(), "bound": []}
+
+
+def _compile_program_camera_call(call, bindings):
+    for arg in call["args"]:
+        if arg["name"] is None:
+            raise DslError("camera() takes keyword arguments only", arg.get("loc") or call.get("loc"))
+        if arg["name"] not in CAMERA_FIELDS:
+            raise DslError(
+                f"camera() has no keyword '{arg['name']}'; valid: {', '.join(CAMERA_FIELDS)}",
+                arg.get("loc") or call.get("loc"),
+            )
+    kwargs = {arg["name"]: arg for arg in call["args"]}
+    fields = {}
+    bound = []
+
+    def loc_of(name):
+        arg = kwargs.get(name)
+        if not arg:
+            return call.get("loc")
+        val = arg.get("value")
+        return (val.get("loc") if isinstance(val, dict) else None) or arg.get("loc") or call.get("loc")
+
+    for name, spec in CAMERA_FIELDS.items():
+        arg = kwargs.get(name)
+        if arg is None:
+            fields[name] = list(spec["default"]) if spec["type"] == "vec3" else spec["default"]
+            continue
+        loc = loc_of(name)
+        if spec["type"] == "vec3":
+            value = _evaluate_value(arg["value"], bindings, 0)
+            if value is _UNSUPPORTED_INPUT or is_automation_value(value):
+                raise DslError(
+                    f"camera() {name} takes three components; bind a component, as in vec3(0, osc(), 0)",
+                    loc,
+                )
+            if not isinstance(value, list) or len(value) != 3:
+                raise DslError(f"{name} must contain exactly 3 values", loc)
+            components = []
+            for idx, comp in enumerate(value):
+                if comp is _UNSUPPORTED_INPUT:
+                    components.append(spec["default"][idx])
+                elif (_is_number(comp) and math.isfinite(comp)) or is_automation_value(comp):
+                    components.append(comp)
+                else:
+                    raise DslError(
+                        f"{name} must contain finite numbers, or osc(), midi() or audio() components",
+                        loc,
+                    )
+            fields[name] = components
+            if any(is_automation_value(c) for c in components):
+                bound.append(name)
+        else:
+            value = _evaluate_value(arg["value"], bindings, 0)
+            if value is _UNSUPPORTED_INPUT:
+                fields[name] = spec["default"]
+                continue
+            if is_automation_value(value):
+                fields[name] = value
+                bound.append(name)
+                continue
+            if not _is_number(value) or not math.isfinite(value):
+                raise DslError(f"{name} must be a finite number", loc)
+            fields[name] = value
+
+    def is_literal(name):
+        return name not in bound
+
+    if is_literal("fov") and not (0 < fields["fov"] <= 179):
+        raise DslError("fov must be between 0 and 179 degrees", loc_of("fov"))
+    if is_literal("height") and not (fields["height"] > 0):
+        raise DslError("height must be greater than zero", loc_of("height"))
+    if is_literal("near") and not (fields["near"] > 0):
+        raise DslError("near must be greater than zero", loc_of("near"))
+    if is_literal("far") and not (fields["far"] > 0):
+        raise DslError("far must be greater than zero", loc_of("far"))
+    if is_literal("near") and is_literal("far") and not (fields["far"] > fields["near"]):
+        raise DslError("far must be greater than near", loc_of("far" if "far" in kwargs else "near"))
+    if is_literal("pos") and is_literal("target") and all(
+        f32(fields["pos"][i]) == f32(fields["target"][i]) for i in range(3)
+    ):
+        raise DslError(
+            "camera() pos must not equal its target",
+            loc_of("pos" if "pos" in kwargs else "target"),
+        )
+    return {"source": "statement", "fields": fields, "bound": bound}
+
+
 def compile_dsl(source, effects, options=None):
     opts = options or {}
     ast = parse_dsl(source, opts)
@@ -654,7 +762,17 @@ def compile_dsl(source, effects, options=None):
         }
 
     bindings = _CompileScope(active_effects, ast["search"], legacy_1x=legacy_1x)
+    camera_statements = ast.get("cameraStatements") or []
     next_binding = 0
+    next_camera = 0
+    compiled_camera = None
+    first_camera_loc = None
+
+    def declare_bindings_count(count):
+        nonlocal next_binding
+        while next_binding < len(ast["bindings"]) and next_binding < count:
+            _declare_binding(ast["bindings"][next_binding], bindings)
+            next_binding += 1
 
     def declare_through(chain_index):
         nonlocal next_binding
@@ -662,8 +780,29 @@ def compile_dsl(source, effects, options=None):
             _declare_binding(ast["bindings"][next_binding], bindings)
             next_binding += 1
 
+    def declare_cameras_before(chain_index):
+        nonlocal next_camera, compiled_camera, first_camera_loc
+        while next_camera < len(camera_statements) and getattr(camera_statements[next_camera], "planIndex", 0) <= chain_index:
+            stmt = camera_statements[next_camera]
+            next_camera += 1
+            declare_bindings_count(getattr(stmt, "varsBefore", 0))
+            bindings.pending_names = {binding["name"] for binding in ast["bindings"][next_binding:]}
+            try:
+                call = stmt["calls"][0]
+                if first_camera_loc is not None:
+                    where = f" (line {first_camera_loc['line']}, column {first_camera_loc['column']})"
+                    raise DslError(
+                        f"A program has one camera: this camera() is a second declaration; the first is earlier{where}",
+                        call.get("loc"),
+                    )
+                first_camera_loc = call.get("loc")
+                compiled_camera = _compile_program_camera_call(call, bindings)
+            finally:
+                bindings.pending_names = None
+
     chains = []
     for chain_index, chain in enumerate(ast["chains"]):
+        declare_cameras_before(chain_index)
         declare_through(chain_index)
         # pendingNames covers the whole chain compile, including inline chains:
         # every argument position reports a pending read, as upstream does.
@@ -672,6 +811,7 @@ def compile_dsl(source, effects, options=None):
             chains.append(_compile_chain(chain, bindings, ast["search"], active_effects, legacy_1x=legacy_1x))
         finally:
             bindings.pending_names = None
+    declare_cameras_before(float("inf"))
     declare_through(float("inf"))
 
     last_written = None
@@ -686,6 +826,8 @@ def compile_dsl(source, effects, options=None):
     plan = {
         "search": list(ast["search"]),
         "shaders": shaders,
+        "migration": ast["migration"]["value"] if ast.get("migration") else None,
+        "camera": compiled_camera if compiled_camera is not None else _default_compiled_camera(),
         "legacy_1x": legacy_1x,
         "chains": chains,
         "render_surface": render_surface,

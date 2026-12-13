@@ -76,6 +76,25 @@ def is_automation_value(value):
     return isinstance(value, dict) and value.get("type") == "Oscillator"
 
 
+def is_bound_vector(value):
+    """True for a vector list containing at least one automation value."""
+    return isinstance(value, list) and any(is_automation_value(item) for item in value)
+
+
+def is_bound_value(value):
+    return is_automation_value(value) or is_bound_vector(value)
+
+
+def _component_range(spec, index):
+    if not isinstance(spec, dict):
+        return None
+    raw_min = spec.get("min")
+    raw_max = spec.get("max")
+    cmin = raw_min[index] if isinstance(raw_min, (list, tuple)) and index < len(raw_min) else raw_min
+    cmax = raw_max[index] if isinstance(raw_max, (list, tuple)) and index < len(raw_max) else raw_max
+    return {"min": cmin, "max": cmax} if is_finite_number(cmin) and is_finite_number(cmax) else None
+
+
 def is_finite_number(value):
     """JS Number.isFinite: booleans and non-numbers are not finite numbers."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
@@ -275,9 +294,16 @@ def evaluate_automation(config, normalized_time, range_=None, depth=0, stack=Non
 
 def resolve_automation_uniform(value, normalized_time, spec):
     """Port of upstream Pipeline.resolveUniformValue: resolve an automation value
-    for the current frame, scaled into the consumer parameter's declared range,
-    with the upstream integer rounding for `type: 'int'` consumers. Non-automation
-    values pass through unchanged."""
+    (or vector with bound components) for the current frame, scaled into the
+    consumer parameter's declared range, with the upstream integer rounding for
+    `type: 'int'` consumers. Non-automation values pass through unchanged."""
+    if is_bound_vector(value):
+        return [
+            evaluate_automation(component, normalized_time, _component_range(spec, index))
+            if is_automation_value(component)
+            else component
+            for index, component in enumerate(value)
+        ]
     if not is_automation_value(value):
         return value
     resolved = evaluate_automation(value, normalized_time, spec)

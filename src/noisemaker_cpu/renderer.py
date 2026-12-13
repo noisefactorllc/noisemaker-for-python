@@ -18,6 +18,8 @@ from .adapters import get_adapter
 from .adapters._palette_data import PALETTE_DATA
 from .automation import _js_round
 from .automation import is_automation_value as _is_automation_value
+from .automation import is_bound_value as _is_bound_value
+from .automation import is_bound_vector as _is_bound_vector
 from .automation import is_finite_number as _is_finite_number
 from .automation import resolve_automation_uniform as _resolve_automation_uniform
 from .draw_ops import get_draw_op
@@ -40,9 +42,28 @@ from .runtime import F32, Runtime, f32, _oracle_pass_repeat_clamp
 from .sink import SinkManager
 from .surface import Surface
 from .texture_format import quantize_texture
+from .view_context import default_view_bindings, evaluate_program_view_globals, normalize_view_bindings
 
 _META = None
 _CACHE = KernelCache()
+_RADIAN_ROTATION_RENDERERS = frozenset(
+    {
+        "render/renderLandscape3d",
+        "render/pointsRender",
+        "render/pointsBillboardRender",
+    }
+)
+
+
+def _with_rotation_radians(effect_id, uniforms):
+    if not effect_id or effect_id not in _RADIAN_ROTATION_RENDERERS:
+        return uniforms
+    degrees = uniforms.get("rotation")
+    if isinstance(degrees, (int, float, np.integer, np.floating)) and not isinstance(degrees, bool):
+        uniforms["rotation"] = float(degrees) * math.pi / 180.0
+    elif isinstance(degrees, (list, tuple, np.ndarray)):
+        uniforms["rotation"] = [float(d) * math.pi / 180.0 for d in degrees]
+    return uniforms
 _PARTICLE_STATE_FALLBACK_SIZE = 256
 _PARTICLE_STATE_FORMATS = {
     "global_xyz": "rgba32f",
@@ -120,25 +141,21 @@ def _automation_param_spec(param):
 
 
 def _resolve_effect_automation(effect, params, time):
-    """Resolves `osc(...)` automation values in a step's params to concrete numbers
-    for this render, using `time` (the normalized 0..1 loop time the canonical
-    kernels receive). Returns the params object unchanged when no param carries
-    automation, so every pre-existing program keeps its exact identity and
-    byte-identical render path. Only float/int params resolve (the JS engine
-    accepts automation on those types alone); other types keep the raw value so
-    coercion rejects the program."""
-    has_automation = any(_is_automation_value(value) for value in params.values())
+    """Resolves `osc(...)` automation values (including bound vector components)
+    in a step's params to concrete numbers for this render, using `time`."""
+    has_automation = any(_is_bound_value(value) for value in params.values())
     if not has_automation:
         return params
     effect_params = (effect or {}).get("params", {})
     resolved = {}
     for name, value in params.items():
         spec = effect_params.get(name) or {}
-        resolved[name] = (
-            _resolve_automation_uniform(value, time, _automation_param_spec(spec))
-            if spec.get("type") in ("float", "int")
-            else value
-        )
+        if (_is_automation_value(value) and spec.get("type") in ("float", "int")) or (
+            _is_bound_vector(value) and spec.get("type") in ("vec2", "vec3", "vec4")
+        ):
+            resolved[name] = _resolve_automation_uniform(value, time, _automation_param_spec(spec))
+        else:
+            resolved[name] = value
     return resolved
 
 
@@ -520,16 +537,16 @@ def _particle_state_dimensions(params):
 
 
 def _declares_inherited_state_size_textures(effect):
-    # A texture dimension spec reading the group's shared `stateSize` through the
-    # `inherit: true` flag (upstream's inherited texture dimension): it resolves
-    # against the scope's stateSize — `pointsEmit`'s value — and never the
-    # behavior's own default over it. Every particle behavior's
-    # `global_<behavior>_base_color` memory is sized this way, and several
-    # behaviors (flock, hydraulic, lenia, physarum) declare no `stateSize` global
-    # of their own.
-    for texture in (effect.get("textures") or {}).values():
+    # The particle emitter owns global_xyz and its own stateSize. Downstream
+    # particle effects always inherit `stateSize` from the group owner (2.x
+    # omits redundant `inherit: true`, while 1.x definitions may set it
+    # explicitly).
+    textures = effect.get("textures") or {}
+    if "global_xyz" in textures:
+        return False
+    for texture in textures.values():
         for spec in (texture.get("width"), texture.get("height")):
-            if isinstance(spec, dict) and spec.get("inherit") is True and spec.get("param") == "stateSize":
+            if isinstance(spec, dict) and spec.get("param") == "stateSize":
                 return True
     return False
 
@@ -561,7 +578,7 @@ def _repeat_count(render_pass, uniforms):
     return max(0, int(repeat))
 
 
-def _canonical_uniforms(width, height, time, seed, effect_uniforms, frame=0, delta_time=0):
+def _canonical_uniforms(width, height, time, seed, effect_uniforms, frame=0, delta_time=0, view_globals=None):
     """Match noisemaker-cpu src/csl/glsl-kernel.js createCanonicalBindings."""
     res = np.array([float(width), float(height)], dtype=F32)
     # createCanonicalBindings computes the aspect and its reciprocal from
@@ -574,6 +591,11 @@ def _canonical_uniforms(width, height, time, seed, effect_uniforms, frame=0, del
     # double quotient, each value rounds once.
     aspect_value = float(width) / float(height)
     aspect = f32(aspect_value)
+    resolved_view = (
+        normalize_view_bindings(view_globals)
+        if view_globals is not None
+        else default_view_bindings(width, height)
+    )
     u = {
         "renderScale": f32(1.0),
         "speed": 0,
@@ -601,6 +623,7 @@ def _canonical_uniforms(width, height, time, seed, effect_uniforms, frame=0, del
             "deltaTime": f32(delta_time),
         }
     )
+    u.update(resolved_view)
     return u
 
 
@@ -619,6 +642,7 @@ def _render_effect_once(
     delta_time=0,
     external_inputs=None,
     validate_implicit_seed=True,
+    view_globals=None,
 ) -> Surface:
     params = params or {}
     inputs = inputs or {}
@@ -691,7 +715,9 @@ def _render_effect_once(
                 effect_uniforms["palettePhase"] = np.array(e[12:15], dtype=F32)
                 effect_uniforms["paletteMode"] = 3 if e[3] == 0 else int(e[3])
 
-    uniforms = _canonical_uniforms(width, height, time, seed, effect_uniforms, frame=frame, delta_time=delta_time)
+    uniforms = _canonical_uniforms(
+        width, height, time, seed, effect_uniforms, frame=frame, delta_time=delta_time, view_globals=view_globals
+    )
     # synth/remap's std140 `data` block is packed from the bound uniforms.
     if effect_id == "synth/remap":
         uniforms["data"] = _remap_uniform_data(uniforms, width, height)
@@ -788,6 +814,7 @@ def _render_effect_once(
         # were an ordinary uniform, matching how build.py's runtime_defines
         # lowered the identifier to a `uniform int NAME` runtime branch.
         pass_uniforms.update(p.get("defines") or {})
+        _with_rotation_radians(effect_id, pass_uniforms)
         if not _pass_enabled(p, pass_uniforms):
             continue
         for _ in range(_repeat_count(p, pass_uniforms)):
@@ -915,7 +942,7 @@ def _render_effect_once(
 
 def render_effect(
     effect_id, params=None, inputs=None, width=256, height=256, seed=1, time=0.0, external_inputs=None,
-    *, validate_implicit_seed=True,
+    *, validate_implicit_seed=True, view_globals=None,
 ):
     params = params or {}
     inputs = inputs or {}
@@ -930,7 +957,7 @@ def render_effect(
     if not effect.get("iterated"):
         return _render_effect_once(
             effect_id, params, inputs, width, height, seed, time, external_inputs=external_inputs,
-            validate_implicit_seed=validate_implicit_seed,
+            validate_implicit_seed=validate_implicit_seed, view_globals=view_globals,
         )
 
     # Pass-repeat rule (see _run_iterated_group): when any pass of the definition
@@ -988,7 +1015,8 @@ def render_effect(
     attachments = {}
     previous_output = None
     result = None
-    for tick in iteration_schedule(time, iteration_count):
+    legacy_1x = _legacy_1x.current_edition() is not None
+    for tick in iteration_schedule(time, iteration_count, legacy_1x=legacy_1x):
         result = _render_effect_once(
             effect_id,
             params,
@@ -1002,6 +1030,7 @@ def render_effect(
             frame=tick["frame"],
             delta_time=tick["delta_time"],
             validate_implicit_seed=validate_implicit_seed,
+            view_globals=view_globals,
         )
         previous_output = _chain_bundle(result)["image"]
     return result
@@ -1047,7 +1076,9 @@ def _effect_step_inputs(step, current, surfaces, external_textures, particle_sur
     return inputs
 
 
-def _run_effect_step(step, current, surfaces, external_textures, width, height, seed, time, external_inputs=None):
+def _run_effect_step(
+    step, current, surfaces, external_textures, width, height, seed, time, external_inputs=None, view_globals=None
+):
     inputs = _effect_step_inputs(step, current, surfaces, external_textures)
     effect = _meta()["effects"][step["effect_id"]]
     params = _inherit_volume_size(effect, step["params"], _chain_bundle(current))
@@ -1056,11 +1087,24 @@ def _run_effect_step(step, current, surfaces, external_textures, width, height, 
     # check inside render_effect).
     return render_effect(
         step["effect_id"], params, inputs, width=width, height=height, seed=seed, time=time,
-        external_inputs=external_inputs, validate_implicit_seed=False,
+        external_inputs=external_inputs, validate_implicit_seed=False, view_globals=view_globals,
     )
 
 
-def _run_iterated_group(group, current, surfaces, external_textures, effects, width, height, seed, time, external_inputs=None, chain_attachments=None):
+def _run_iterated_group(
+    group,
+    current,
+    surfaces,
+    external_textures,
+    effects,
+    width,
+    height,
+    seed,
+    time,
+    external_inputs=None,
+    chain_attachments=None,
+    view_globals=None,
+):
     # The group's iteration count comes from its owner step (the authority picks
     # the first `iterated` definition in the group; a joined non-iterated step
     # only owns a group alone — the flow3d/noise3d pairing — where the rule falls
@@ -1136,7 +1180,7 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
     legacy_1x = _legacy_1x.current_edition() is not None
     step_attachments = [{} for _ in group["steps"]]
     previous_outputs = [None] * len(group["steps"])
-    for tick in iteration_schedule(time, iteration_count):
+    for tick in iteration_schedule(time, iteration_count, legacy_1x=legacy_1x):
         iteration_current = group_input
         particle_surfaces = {}
         for index, step in enumerate(group["steps"]):
@@ -1188,6 +1232,7 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
                 frame=tick["frame"],
                 delta_time=tick["delta_time"],
                 validate_implicit_seed=False,
+                view_globals=view_globals,
             )
             step_attachments[index] = {
                 name: surface
@@ -1284,6 +1329,23 @@ def _render_dsl_with_effects(
     plan = compile_dsl(source, effects) if compile_options is None else compile_dsl(source, effects, compile_options)
     surfaces = dict(seed_surfaces or {})
 
+    legacy_1x = _legacy_1x.current_edition() is not None
+    view_globals = evaluate_program_view_globals(plan.get("camera"), width, height, time)
+
+    def _group_iteration_count(step):
+        if step.get("kind") != "effect":
+            return 0
+        eff = effects[step["effect_id"]]
+        if "iterationCount" not in (eff.get("params") or {}):
+            return 0
+        resolved = _resolve_effect_automation(eff, step["params"], time)
+        raw = step["params"].get("iterationCount")
+        return _coerce(
+            eff["params"]["iterationCount"],
+            resolved.get("iterationCount"),
+            None if _is_automation_value(raw) else "iterationCount",
+        )
+
     def run_chain(chain):
         # Chain-scoped attachment map: the loop accumulator is a chain-scoped
         # global, so the chain's next loop region continues the previous
@@ -1291,7 +1353,9 @@ def _render_dsl_with_effects(
         # chain scope (fresh map inside the recursive call).
         chain_attachments = {}
         current = None
-        for group in compute_iteration_groups(chain["steps"], effects):
+        for group in compute_iteration_groups(
+            chain["steps"], effects, legacy_1x=legacy_1x, iteration_count=_group_iteration_count
+        ):
             for step in group["steps"]:
                 for inline in step.get("inlineChains", []):
                     surfaces[inline["surface"]] = _chain_bundle(run_chain(inline["chain"]))["image"]
@@ -1308,6 +1372,7 @@ def _render_dsl_with_effects(
                     time,
                     external_inputs,
                     chain_attachments,
+                    view_globals,
                 )
                 continue
             for step in group["steps"]:
@@ -1335,7 +1400,16 @@ def _render_dsl_with_effects(
                     }
                 else:
                     current = _run_effect_step(
-                        step, current, surfaces, external_textures, width, height, seed, time, external_inputs
+                        step,
+                        current,
+                        surfaces,
+                        external_textures,
+                        width,
+                        height,
+                        seed,
+                        time,
+                        external_inputs,
+                        view_globals,
                     )
         return current
 

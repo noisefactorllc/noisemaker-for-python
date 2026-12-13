@@ -5,6 +5,7 @@ def run_pixel(ctx, out):
     class _G:
         pass
     g = _G()
+    _u_VIEW_MODE = U.get("VIEW_MODE", 0)
     _u_trailTex = T["trailTex"]
     _u_resolution = U.get("resolution", rt.construct(2, 0.0))
     _u_intensity = U.get("intensity", rt.f(0.0))

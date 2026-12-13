@@ -492,10 +492,12 @@ def test_2x_isolates_private_particle_globals_per_step_instance():
     loop_end_def = effects["render/loopEnd"]
     mesh_render_def = effects["render/meshRender"]
 
-    # Pre-metadata built-in points/render definitions share only their family resources.
+    # Native 2.x cooperatingGroups: points/flow shares xyz/vel/rgba; pointsRender reads xyz/rgba.
     for shared_name in ("global_xyz", "global_vel", "global_rgba"):
         assert is_shared_global_texture(flow_def, shared_name, legacy_1x=False) is True
+    for shared_name in ("global_xyz", "global_rgba"):
         assert is_shared_global_texture(render_def, shared_name, legacy_1x=False) is True
+    assert is_shared_global_texture(render_def, "global_vel", legacy_1x=False) is False
     assert is_shared_global_texture(loop_begin_def, "global_accum", legacy_1x=False) is True
     assert is_shared_global_texture(loop_end_def, "global_accum", legacy_1x=False) is True
     assert is_shared_global_texture(flow_def, "global_accum", legacy_1x=False) is False
@@ -677,3 +679,69 @@ def test_particle_surface_forwarding_and_explicit_overrides():
     # Sibling after override still inherits emitter's original heightTex.
     beh3 = _effect_step_inputs(steps[5], s_cur, surfaces, None, particle_surfaces=forwarded, effect=behave_def)
     assert beh3["heightTex"] is s_o1 and beh3["diffuseTex"] is s_o2
+
+
+def test_2x_program_camera_statement_and_migration_directive():
+    effects = _meta()["effects"]
+    plan = compile_dsl(
+        "search synth, synth3d, render\n"
+        "migration 9\n"
+        "camera(pos: [0, 0, 2], target: [0, 0, 0], up: [0, 1, 0], fov: 60, height: 2)\n"
+        "solid().write(o0)\n"
+        "render(o0)\n",
+        effects,
+    )
+    assert plan["migration"] == 9
+    assert plan["camera"]["source"] == "statement"
+    assert plan["camera"]["fields"]["pos"] == [0, 0, 2]
+    assert plan["camera"]["fields"]["fov"] == 60
+    assert plan["camera"]["bound"] == []
+
+    # Bound vec3 component and bound scalar field in camera().
+    bound_plan = compile_dsl(
+        "search synth\n"
+        "camera(pos: vec3(0, osc(), 4), fov: osc())\n"
+        "solid().write(o0)\n"
+        "render(o0)\n",
+        effects,
+    )
+    assert set(bound_plan["camera"]["bound"]) == {"pos", "fov"}
+
+    # Duplicate camera() declarations, positional args, unknown keys, and degenerate poses fail closed.
+    for bad in (
+        "search synth\ncamera(fov: 50)\ncamera(fov: 60)\nsolid().write(o0)\nrender(o0)\n",
+        "search synth\ncamera(60)\nsolid().write(o0)\nrender(o0)\n",
+        "search synth\ncamera(bogus: 1)\nsolid().write(o0)\nrender(o0)\n",
+        "search synth\ncamera(pos: [1, 2, 3], target: [1, 2, 3])\nsolid().write(o0)\nrender(o0)\n",
+        "search synth\ncamera(fov: 180)\nsolid().write(o0)\nrender(o0)\n",
+        "search synth\ncamera(near: 10, far: 5)\nsolid().write(o0)\nrender(o0)\n",
+        "search synth\nmigration 0\nsolid().write(o0)\nrender(o0)\n",
+    ):
+        with pytest.raises(DslError):
+            compile_dsl(bad, effects)
+
+
+def test_2x_fixed_step_iteration_time_and_animated_image_grouping():
+    from noisemaker_cpu.iteration import compute_iteration_groups, iteration_time
+
+    # 2.x snaps to the 600-tick grid; legacy 1.x subtracts directly.
+    assert iteration_time(0.25, 0, legacy_1x=False) == 150 / 600
+    assert iteration_time(0.25, 1, legacy_1x=False) == 149 / 600
+    assert iteration_time(0.0, 1, legacy_1x=False) == 599 / 600
+    assert abs(iteration_time(0.2505, 0, legacy_1x=False) - 150 / 600) < 1e-12
+    assert abs(iteration_time(0.2505, 0, legacy_1x=True) - 0.2505) < 1e-12
+
+    effects = _meta()["effects"]
+    plan = compile_dsl(
+        "search synth, filter\nnoise(seed: 1).motionBlur(iterationCount: 2).write(o0)\nrender(o0)\n",
+        effects,
+    )
+    steps = plan["chains"][0]["steps"]
+    groups_2x = compute_iteration_groups(steps, effects, legacy_1x=False)
+    assert groups_2x[0]["iterated"] is True
+    assert [s["effect_id"] for s in groups_2x[0]["steps"]] == ["synth/noise", "filter/motionBlur"]
+    groups_1x = compute_iteration_groups(steps, effects, legacy_1x=True)
+    assert groups_1x[0]["iterated"] is False
+    assert [s["effect_id"] for s in groups_1x[0]["steps"]] == ["synth/noise"]
+    assert groups_1x[1]["iterated"] is True
+    assert [s["effect_id"] for s in groups_1x[1]["steps"]] == ["filter/motionBlur"]

@@ -14,6 +14,7 @@ import numpy as np
 from .automation import _js_round
 from .sampler import sample_bilinear, sample_nearest_bottom_left
 from .texture_format import _float16_truncate
+from .view_context import ViewContext
 
 F32 = np.float32
 _TAU = 6.28318530717959
@@ -146,63 +147,144 @@ def scatter_point_pixel(clip_x, clip_y, clip_w, dest_width, dest_height):
     return (storage_row * dest_width + gl_col) * 4
 
 
-def _compute_clip_center(x, y, z, uniforms):
-    """Port of deposit.wgsl's vertex-stage world->clip projection, shared by
-    pointsRender and pointsBillboardRender. Returns (clip_x, clip_y,
-    camera_depth, camera_distance, projected_scale), or None if the point is
-    behind the near plane in perspective view (viewMode 2) -- the caller must
-    cull on None the same way the reference culls before emitting a vertex.
-    camera_depth/camera_distance/projected_scale are only meaningful when
-    viewMode != 0 (ortho/perspective); flat view returns the reference's
-    fixed camera_depth=80, camera_distance=0, projected_scale=1.
-    """
-    # NOTE on Y orientation: the WGSL reference flips clip_y (`1.0 - pos.y*2.0` in
-    # flat mode; an explicit `clipPos.y = -clipPos.y` for ortho/perspective) but
-    # this CPU port's pre-existing flat/ortho code never did (see
-    # noisemaker-for-cpu's sibling computeClipCenter, same "no flip" convention,
-    # predating this change) -- some other stage of this CPU pipeline already
-    # compensates. Preserve that established "never flip here" convention into
-    # the new perspective branch below for consistency, rather than matching the
-    # WGSL literally and risking a double-flip regression in flat/ortho.
+def resolve_scatter_view(uniforms, dest_width, dest_height):
+    full_res = uniforms.get("fullResolution")
+    if full_res is not None and float(full_res[0]) > 0 and float(full_res[1]) > 0:
+        full_width, full_height = float(full_res[0]), float(full_res[1])
+    else:
+        full_width, full_height = float(dest_width), float(dest_height)
+    tile_offset = uniforms.get("tileOffset")
+    tile_x = float(tile_offset[0]) if tile_offset is not None else 0.0
+    tile_y = float(tile_offset[1]) if tile_offset is not None else 0.0
+    aspect = float(uniforms["aspect"]) if uniforms.get("aspect") is not None else (full_width / full_height)
+    if uniforms.get("viewMatrix") is not None and uniforms.get("projectionMatrix") is not None:
+        vg = uniforms
+    else:
+        ctx = ViewContext()
+        ctx.latch(max(1, int(round(full_width))), max(1, int(round(full_height))), None)
+        vg = ctx.write_globals({}, "webgl2")
+    return {
+        "viewMatrix": vg["viewMatrix"],
+        "projectionMatrix": vg["projectionMatrix"],
+        "viewTanHalfFov": float(vg["viewTanHalfFov"]),
+        "viewOrthoHeight": float(vg["viewOrthoHeight"]),
+        "viewNear": float(vg.get("viewNear", 0.1)),
+        "viewFar": float(vg.get("viewFar", 1000.0)),
+        "aspect": aspect,
+        "fullWidth": full_width,
+        "fullHeight": full_height,
+        "tileOffsetX": tile_x,
+        "tileOffsetY": tile_y,
+    }
+
+
+def image_to_clip(ndc_x, ndc_y, view):
+    m = view["projectionMatrix"]
+    vx = ndc_x * view["aspect"] * view["viewTanHalfFov"]
+    vy = ndc_y * view["viewTanHalfFov"]
+    x = float(m[0]) * vx + float(m[4]) * vy - float(m[8]) + float(m[12])
+    y = float(m[1]) * vx + float(m[5]) * vy - float(m[9]) + float(m[13])
+    w = float(m[3]) * vx + float(m[7]) * vy - float(m[11]) + float(m[15])
+    return x, y, w
+
+
+def _is_legacy_scatter_camera(uniforms):
+    return "rotateX" in uniforms and "rotation" not in uniforms
+
+
+def _compute_clip_center(x, y, z, uniforms, dest_width=1, dest_height=1):
+    """Port of deposit.vert world->clip projection, supporting both the 2.x
+    ViewContext camera contract (rotation/translation/zoom) and the legacy 1.x
+    scalar-transform contract (rotateX/Y/Z, posX/Y/Z, fieldOfView, viewScale)."""
     view_mode = int(uniforms["viewMode"])
+    if _is_legacy_scatter_camera(uniforms):
+        if view_mode == 0:
+            return x * 2 - 1, y * 2 - 1, 80.0, 0.0, 1.0
+        is_2d = view_mode == 1 and abs(z) < 1 and 0 <= x <= 1 and 0 <= y <= 1
+        px, py, pz = (x - 0.5, y - 0.5, 0.0) if is_2d else (x, y, z)
+        cos_x = math.cos(uniforms["rotateX"])
+        sin_x = math.sin(uniforms["rotateX"])
+        x1 = px
+        y1 = py * cos_x - pz * sin_x
+        z1 = py * sin_x + pz * cos_x
+        cos_y = math.cos(uniforms["rotateY"])
+        sin_y = math.sin(uniforms["rotateY"])
+        x2 = x1 * cos_y + z1 * sin_y
+        y2 = y1
+        z2 = -x1 * sin_y + z1 * cos_y
+        cos_z = math.cos(uniforms["rotateZ"])
+        sin_z = math.sin(uniforms["rotateZ"])
+        fx = x2 * cos_z - y2 * sin_z + uniforms["posX"]
+        fy = x2 * sin_z + y2 * cos_z + uniforms["posY"]
+        fz = z2 + uniforms.get("posZ", 0.0)
+        camera_depth = 80.0 - fz
+        camera_distance = math.sqrt(fx * fx + fy * fy + camera_depth * camera_depth)
+        projected_scale = 1.0
+        if view_mode == 2:
+            if camera_depth <= 0.1:
+                return None
+            focal_length = 1.0 / math.tan(_clamp(uniforms["fieldOfView"], 10.0, 150.0) * 0.00872664626)
+            view_scale = uniforms["viewScale"]
+            clip_x = fx * focal_length * view_scale / camera_depth
+            clip_x *= uniforms["resolution"][1] / uniforms["resolution"][0]
+            clip_y = fy * focal_length * view_scale / camera_depth
+            projected_scale = 80.0 * focal_length * view_scale / (1.732050808 * camera_depth)
+        elif is_2d:
+            clip_x = fx * 3.5 * uniforms["viewScale"]
+            clip_y = fy * 3.5 * uniforms["viewScale"]
+        else:
+            clip_x = fx / 40 * uniforms["viewScale"]
+            clip_y = fy / 40 * uniforms["viewScale"]
+        return clip_x, clip_y, camera_depth, camera_distance, projected_scale
+
     if view_mode == 0:
-        return x * 2 - 1, y * 2 - 1, 80.0, 0.0, 1.0
-    is_2d = view_mode == 1 and abs(z) < 1 and 0 <= x <= 1 and 0 <= y <= 1
+        return x * 2 - 1, y * 2 - 1, 0.0, 0.0, 1.0
+    view = resolve_scatter_view(uniforms, dest_width, dest_height)
+    is_2d = view_mode == 1 and abs(z) < 1.0 and 0.0 <= x <= 1.0 and 0.0 <= y <= 1.0
     px, py, pz = (x - 0.5, y - 0.5, 0.0) if is_2d else (x, y, z)
-    cos_x = math.cos(uniforms["rotateX"])
-    sin_x = math.sin(uniforms["rotateX"])
-    x1 = px
-    y1 = py * cos_x - pz * sin_x
-    z1 = py * sin_x + pz * cos_x
-    cos_y = math.cos(uniforms["rotateY"])
-    sin_y = math.sin(uniforms["rotateY"])
+    sx, sy, sz = px / 40.0, py / 40.0, pz / 40.0
+    rot = uniforms.get("rotation")
+    rx = float(rot[0]) if rot is not None else 0.0
+    ry = float(rot[1]) if rot is not None else 0.0
+    rz = float(rot[2]) if rot is not None else 0.0
+
+    cos_x, sin_x = math.cos(rx), math.sin(rx)
+    x1 = sx
+    y1 = sy * cos_x - sz * sin_x
+    z1 = sy * sin_x + sz * cos_x
+
+    cos_y, sin_y = math.cos(ry), math.sin(ry)
     x2 = x1 * cos_y + z1 * sin_y
     y2 = y1
     z2 = -x1 * sin_y + z1 * cos_y
-    cos_z = math.cos(uniforms["rotateZ"])
-    sin_z = math.sin(uniforms["rotateZ"])
-    fx = x2 * cos_z - y2 * sin_z + uniforms["posX"]
-    fy = x2 * sin_z + y2 * cos_z + uniforms["posY"]
-    fz = z2 + uniforms.get("posZ", 0.0)
-    camera_depth = 80.0 - fz
-    camera_distance = math.sqrt(fx * fx + fy * fy + camera_depth * camera_depth)
+
+    cos_z, sin_z = math.cos(rz), math.sin(rz)
+    trans = uniforms.get("translation")
+    wx = x2 * cos_z - y2 * sin_z + (float(trans[0]) if trans is not None else 0.0)
+    wy = x2 * sin_z + y2 * cos_z + (float(trans[1]) if trans is not None else 0.0)
+    wz = z2 + (float(trans[2]) if trans is not None else 0.0)
+
+    vm = view["viewMatrix"]
+    vx = float(vm[0]) * wx + float(vm[4]) * wy + float(vm[8]) * wz + float(vm[12])
+    vy = float(vm[1]) * wx + float(vm[5]) * wy + float(vm[9]) * wz + float(vm[13])
+    vz = float(vm[2]) * wx + float(vm[6]) * wy + float(vm[10]) * wz + float(vm[14])
+
+    camera_depth = -vz
+    camera_distance = math.sqrt(vx * vx + vy * vy + vz * vz)
+    zoom = float(uniforms.get("zoom", 1.0))
     projected_scale = 1.0
     if view_mode == 2:
-        if camera_depth <= 0.1:
+        if camera_depth <= 0.0025:
             return None
-        focal_length = 1.0 / math.tan(_clamp(uniforms["fieldOfView"], 10.0, 150.0) * 0.00872664626)
-        view_scale = uniforms["viewScale"]
-        clip_x = fx * focal_length * view_scale / camera_depth
-        clip_x *= uniforms["resolution"][1] / uniforms["resolution"][0]
-        clip_y = fy * focal_length * view_scale / camera_depth
-        projected_scale = 80.0 * focal_length * view_scale / (1.732050808 * camera_depth)
-    elif is_2d:
-        clip_x = fx * 3.5 * uniforms["viewScale"]
-        clip_y = fy * 3.5 * uniforms["viewScale"]
+        ndc_x = vx / (camera_depth * view["viewTanHalfFov"] * view["aspect"])
+        ndc_y = vy / (camera_depth * view["viewTanHalfFov"])
+        projected_scale = (2.0 * zoom) / (view["viewTanHalfFov"] * 1.732050808 * camera_depth)
     else:
-        clip_x = fx / 40 * uniforms["viewScale"]
-        clip_y = fy / 40 * uniforms["viewScale"]
-    return clip_x, clip_y, camera_depth, camera_distance, projected_scale
+        view_x = vx * 140.0 if is_2d else vx
+        view_y = vy * 140.0 if is_2d else vy
+        ndc_x = (2.0 * view_x) / (view["viewOrthoHeight"] * view["aspect"])
+        ndc_y = (2.0 * view_y) / view["viewOrthoHeight"]
+    return ndc_x * zoom, ndc_y * zoom, camera_depth, camera_distance, projected_scale
 
 
 def dla_deposit_grid(inputs, destination, uniforms, _render_pass):
@@ -288,6 +370,8 @@ def points_render_deposit(inputs, destination, uniforms, _render_pass):
     xyz_tex = inputs["xyzTex"]
     rgba_tex = inputs["rgbaTex"]
     threshold = uniforms["density"] / 100
+    legacy_cam = _is_legacy_scatter_camera(uniforms)
+    view = None if legacy_cam else resolve_scatter_view(uniforms, destination.width, destination.height)
     for vertex in range(xyz_tex.width * xyz_tex.height):
         # Math.fround on the golden-ratio cull value: the sibling's adapter
         # rounds the product to f32 (highp float) before the fract
@@ -299,14 +383,18 @@ def points_render_deposit(inputs, destination, uniforms, _render_pass):
         xyz = texel_fetch_agent(xyz_tex, sx, sy)
         if xyz[3] < 0.5:
             continue
-        clip = _compute_clip_center(xyz[0], xyz[1], xyz[2], uniforms)
+        clip = _compute_clip_center(xyz[0], xyz[1], xyz[2], uniforms, destination.width, destination.height)
         if clip is None:
             continue
         clip_x, clip_y, _camera_depth, _camera_distance, _projected_scale = clip
-        offset = scatter_point_pixel(clip_x, clip_y, 1, destination.width, destination.height)
+        if legacy_cam:
+            offset = scatter_point_pixel(clip_x, clip_y, 1, destination.width, destination.height)
+        else:
+            cx, cy, cw = image_to_clip(clip_x, clip_y, view)
+            offset = scatter_point_pixel(cx, cy, cw, destination.width, destination.height)
         if offset is None:
             continue
-        destination.data[offset : offset + 4] += np.asarray(texel_fetch_agent(rgba_tex, sx, sy), dtype=F32)
+        _accumulate(destination.data, offset, texel_fetch_agent(rgba_tex, sx, sy))
 
 
 def flow3d_deposit(inputs, destination, uniforms, render_pass):
@@ -478,10 +566,11 @@ def points_billboard_render_deposit(inputs, destination, uniforms, render_pass):
     opacity = uniforms["depositOpacity"] / 100
     size_variation = uniforms["sizeVariation"] / 100
     rotation_variation = uniforms["rotationVar"] / 100
+    legacy_cam = _is_legacy_scatter_camera(uniforms)
     size_distance = uniforms.get("sizeDistance", 0.0)
     brightness_distance = uniforms.get("brightnessDistance", 0.0)
     aperture = uniforms.get("aperture", 0.0)
-    focal_distance = uniforms.get("focalDistance", 80.0)
+    focal_distance = uniforms.get("focalDistance", 80.0 if legacy_cam else 2.0)
     blend = render_pass.get("blend")
     premultiplied = isinstance(blend, list) and [str(value).upper() for value in blend] == [
         "ONE",
@@ -489,6 +578,34 @@ def points_billboard_render_deposit(inputs, destination, uniforms, render_pass):
     ]
     state_size = xyz_tex.width
     total_agents = xyz_tex.width * xyz_tex.height
+    dest_width = destination.width
+    dest_height = destination.height
+
+    if legacy_cam:
+        full_width = float(dest_width)
+        full_height = float(dest_height)
+        target_scale_x = 1.0
+        target_scale_y = 1.0
+        target_shift_x = 0.0
+        target_shift_y = 0.0
+    else:
+        view = resolve_scatter_view(uniforms, dest_width, dest_height)
+        full_width = view["fullWidth"]
+        full_height = view["fullHeight"]
+        if view_mode == 0:
+            target_scale_x = full_width / dest_width
+            target_scale_y = full_height / dest_height
+            target_shift_x = (full_width - 2.0 * view["tileOffsetX"] - dest_width) / dest_width
+            target_shift_y = (full_height - 2.0 * view["tileOffsetY"] - dest_height) / dest_height
+        else:
+            m = view["projectionMatrix"]
+            clip_w = -float(m[11]) + float(m[15])
+            if not (clip_w > 0):
+                return
+            target_scale_x = (float(m[0]) * view["aspect"] * view["viewTanHalfFov"]) / clip_w
+            target_scale_y = (float(m[5]) * view["viewTanHalfFov"]) / clip_w
+            target_shift_x = (-float(m[8]) + float(m[12])) / clip_w
+            target_shift_y = (-float(m[9]) + float(m[13])) / clip_w
 
     # Whole-draw gate for the BLUR_LAYER==1 (additive defocus contribution) clone:
     # a uniform-only condition, so it is equivalent to skipping the entire pass
@@ -496,6 +613,7 @@ def points_billboard_render_deposit(inputs, destination, uniforms, render_pass):
     if blur_layer == 1 and (view_mode == 0 or aperture <= 0.0 or blend_mode != 0):
         return
 
+    depth_floor = 0.1 if legacy_cam else 0.0025
     for vertex in range(total_agents):
         particle_id = vertex
         if blend_mode == 1 and view_mode != 0:
@@ -511,10 +629,12 @@ def points_billboard_render_deposit(inputs, destination, uniforms, render_pass):
         if xyz[3] < 0.5:
             continue
         color = texel_fetch_agent(rgba_tex, sx, sy)
-        clip = _compute_clip_center(xyz[0], xyz[1], xyz[2], uniforms)
+        clip = _compute_clip_center(xyz[0], xyz[1], xyz[2], uniforms, dest_width, dest_height)
         if clip is None:
             continue
-        center_x, center_y, camera_depth, camera_distance, projected_scale = clip
+        ndc_x, ndc_y, camera_depth, camera_distance, projected_scale = clip
+        center_x = ndc_x * target_scale_x + target_shift_x
+        center_y = ndc_y * target_scale_y + target_shift_y
 
         size_noise = _hash(particle_id, uniforms["seed"])
         size_multiplier = 1 - size_variation * (size_noise - 0.5)
@@ -526,7 +646,7 @@ def points_billboard_render_deposit(inputs, destination, uniforms, render_pass):
                 size_fade = 1 - _smoothstep(0.0, size_distance, camera_distance)
             if brightness_distance > 0:
                 brightness_fade = 1 - _smoothstep(0.0, brightness_distance, camera_distance)
-            blur_pixels = min(32.0, aperture * abs(camera_depth - focal_distance) / max(abs(camera_depth), 0.1))
+            blur_pixels = min(32.0, aperture * abs(camera_depth - focal_distance) / max(abs(camera_depth), depth_floor))
 
         base_size = uniforms["pointSize"] * size_multiplier * projected_scale
         blur_radius = blur_pixels / max(base_size, 0.001)
@@ -548,8 +668,9 @@ def points_billboard_render_deposit(inputs, destination, uniforms, render_pass):
         rotation_noise = _hash(particle_id + 1234.5, uniforms["seed"])
         rotation = rotation_variation * rotation_noise * _TAU_APPROX
         cos_rotation, sin_rotation = math.cos(rotation), math.sin(rotation)
-        size_clip_x = final_size / destination.width
-        size_clip_y = final_size / destination.height
+        half_size = final_size * 0.5
+        size_clip_x = half_size * (2.0 / full_width) * target_scale_x
+        size_clip_y = half_size * (2.0 / full_height) * target_scale_y
         uv_scale = 0.5 + blur_padding + support_radius
         corners = []
         for ox, oy in _QUAD_CORNERS:

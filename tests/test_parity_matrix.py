@@ -220,7 +220,7 @@ def test_resume_fingerprint_binds_case_definition(monkeypatch):
 _MATRIX_SAMPLE = (
     "filter/spookyTicker",
     "filter/osd",
-    "classicNoisedeck/composite",
+    "classicNoisedeck/colorLab",
     "filter3d/palette3d",
     "mixer/alphaMask",
     "points/attractor",

@@ -300,7 +300,7 @@ def test_default_compile_inlines_chain_arguments_as_temps():
     chain = compiled["plans"][0]["chain"]
     assert [step["op"] for step in chain] == ["synth/noise", "synth/solid", "mixer/blendMode", "_write"]
     assert chain[1]["args"] == {"color": [1.0, 0.0, 0.0]}
-    assert chain[2]["args"] == {"tex": {"kind": "temp", "index": 1}}
+    assert chain[2]["args"] == {"blendTex": {"kind": "temp", "index": 1}}
     assert chain[3]["args"] == {"tex": {"kind": "output", "name": "o0"}}
     assert compiled["plans"][0]["final"] == 3
 
@@ -310,7 +310,7 @@ def test_default_compile_binds_surface_args_like_authority_plan():
 
     source = "search synth, mixer\nnoise(seed: 1).write(o0)\nnoise(seed: 2).blendMode(tex: o0).write(o1)\nrender(o1)\n"
     compiled = _default_compile(source)
-    binding = compiled["plans"][1]["chain"][1]["args"]["tex"]
+    binding = compiled["plans"][1]["chain"][1]["args"]["blendTex"]
     assert binding == {"kind": "output", "name": "o0"}
     authority_shaped = {
         "render": "o1",
