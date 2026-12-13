@@ -22,7 +22,7 @@ Effect kernels are **transpiled directly from the upstream GLSL** served by the
 - Screen-space derivatives.
 - Bit-exact uint32/PCG hashing.
 
-**The bundle covers the full catalog**, transpiled from published engine `2.0.0-pre.22` (Noisemaker `74aae7c5`). `scripts/parity-summary` renders every catalog effect and compares it with the pinned `noisemaker-for-cpu` oracle at zero byte tolerance: every catalog effect is byte-identical (8×8, seed 1, time 0.25). Single-frame effects render through the `effect` CLI path; iterated, typed-chain, volume and loop effects through DSL programs; and the reactive/mesh effects (`synth/roll`, `synth/scope`, `synth/spectrum`, `render/meshLoader`, `render/meshRender`) through deterministic MIDI, audio and mesh fixtures synced from the oracle's own parity fixtures. These cases cover the catalog, not every parameter, resolution or animation.
+**The bundle covers the full catalog**, transpiled from published engine `2.0.0-pre.23` (Noisemaker `50d8877f`). `scripts/parity-summary` renders every catalog effect and compares it with the pinned `noisemaker-for-cpu` oracle at zero byte tolerance: every catalog effect is byte-identical (8×8, seed 1, time 0.25). Single-frame effects render through the `effect` CLI path; iterated, typed-chain, volume and loop effects through DSL programs; and the reactive/mesh effects (`synth/roll`, `synth/scope`, `synth/spectrum`, `render/meshLoader`, `render/meshRender`) through deterministic MIDI, audio and mesh fixtures synced from the oracle's own parity fixtures. These cases cover the catalog, not every parameter, resolution or animation.
 Iterated effects default to `iterationCount: 60`. Particle pipelines share state from `pointsEmit()` through their point and render steps.
 
 ## Install
@@ -78,7 +78,7 @@ python -m transpiler.build --all
 ```
 
 To move the bundle to a newer engine release, name it and update the lock:
-`NM_SHADER_VERSION=2.0.0-pre.22 python -m transpiler.build --all --update-lock`.
+`NM_SHADER_VERSION=2.0.0-pre.23 python -m transpiler.build --all --update-lock`.
 
 ## Tests
 

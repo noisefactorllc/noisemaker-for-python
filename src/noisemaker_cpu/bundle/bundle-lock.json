@@ -1,6 +1,6 @@
 {
   "source": "https://shaders.noisedeck.app",
-  "version": "2.0.0-pre.22",
+  "version": "2.0.0-pre.23",
   "hashes": {
     "classicNoisedeck/bitEffects:bitEffects": "b8b0cbb7bdcc7ebdfadb54643cd1107d6849f46aa76f08f3361a734cbe8b6778",
     "classicNoisedeck/colorLab:colorLab": "b489b8fb6e2be44e31a7cceda7530215f109c914ba84ead628efc23772bfe950",
