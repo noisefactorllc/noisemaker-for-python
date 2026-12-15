@@ -70,10 +70,19 @@ class Surface:
         return self
 
     def to_rgba8(self) -> bytes:
-        d = self.data
-        v = np.where(np.isfinite(d), d, 0.0)
-        v = np.clip(v, 0.0, 1.0)
+        # One float64 scratch buffer, refined in place: the value-identical
+        # float32/np.where/np.clip chain this replaces held several full-size
+        # temporaries at once, which dominated peak memory for large surfaces.
+        # Widening float32 to float64 is exact, so zeroing the non-finite
+        # entries before or after the widening gives the same bytes.
+        v = self.data.astype(np.float64)
+        non_finite = np.isfinite(v)
+        np.logical_not(non_finite, out=non_finite)
+        v[non_finite] = 0.0
+        np.clip(v, 0.0, 1.0, out=v)
         # Scale in float64 like the oracle's Math.round(value * 255): a float32
         # multiply can sit a hair below the exact product and flip the byte.
-        out = np.floor(v.astype(np.float64) * 255.0 + 0.5).astype(np.uint8)
-        return out.tobytes()
+        v *= 255.0
+        v += 0.5
+        np.floor(v, out=v)
+        return v.astype(np.uint8).tobytes()

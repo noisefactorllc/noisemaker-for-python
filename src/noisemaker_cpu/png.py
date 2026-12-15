@@ -50,13 +50,13 @@ def encode_png(surface: Surface) -> bytes:
 
     rgba = surface.to_rgba8()
     stride = width * 4
-    scanlines = bytearray((stride + 1) * height)
-    for y in range(height):
-        target = y * (stride + 1)
-        scanlines[target] = 0  # filter type 0 (None) for every row
-        scanlines[target + 1 : target + 1 + stride] = rgba[y * stride : (y + 1) * stride]
+    # Filter type 0 (None) on every row: column 0 stays zero and the pixel bytes
+    # fill the rest. One scanline array (no per-row Python loop, no second
+    # full-size bytes copy for zlib.compress, which reads the array's buffer).
+    scanlines = np.zeros((height, stride + 1), dtype=np.uint8)
+    scanlines[:, 1:] = np.frombuffer(rgba, dtype=np.uint8).reshape(height, stride)
 
-    idat = zlib.compress(bytes(scanlines), 9)
+    idat = zlib.compress(scanlines, 9)
 
     return SIGNATURE + _chunk("IHDR", bytes(ihdr)) + _chunk("IDAT", idat) + _chunk("IEND")
 
@@ -262,7 +262,9 @@ def decode_png(data: bytes) -> Surface:
 
     decoded = _decode_scanlines(b"".join(idat_chunks), width, height, components)
     count = width * height
-    dec = np.frombuffer(bytes(decoded), np.uint8).reshape(count, components)
+    # Read the decoded buffer in place: copying it to bytes first held a second
+    # full-size scanline buffer alive through the RGBA expansion below.
+    dec = np.frombuffer(decoded, np.uint8).reshape(count, components)
     rgba = np.empty((count, 4), dtype=np.uint8)
     if color_type == 0:
         value = dec[:, 0]
@@ -296,4 +298,8 @@ def decode_png(data: bytes) -> Surface:
     else:
         rgba[:] = dec
 
-    return Surface.from_rgba8(width, height, rgba.tobytes())
+    # Same value path as Surface.from_rgba8 — float64 product of the 8-bit
+    # sample, then float32 — without the intermediate bytes copy the round trip
+    # through tobytes()/frombuffer() needed.
+    data = (rgba.astype(np.float64) * (1.0 / 255.0)).astype(np.float32).reshape(-1)
+    return Surface(width, height, data)

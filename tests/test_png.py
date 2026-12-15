@@ -226,6 +226,42 @@ def test_encode_png_has_signature_and_chunk_markers():
     assert b"IEND" in output
 
 
+def _idat_payload(png_bytes: bytes) -> bytes:
+    """Concatenate the IDAT payloads of an encoded PNG (no zlib inflation)."""
+    payloads = []
+    offset = len(SIGNATURE)
+    while offset + 12 <= len(png_bytes):
+        length = int.from_bytes(png_bytes[offset : offset + 4], "big")
+        chunk_type = png_bytes[offset + 4 : offset + 8]
+        body = png_bytes[offset + 8 : offset + 8 + length]
+        if chunk_type == b"IDAT":
+            payloads.append(body)
+        offset += 12 + length
+        if chunk_type == b"IEND":
+            break
+    return b"".join(payloads)
+
+
+def test_encode_png_writes_unfiltered_scanlines_in_row_order():
+    """Encode emits one filter-0 byte per row, then that row's pixels top-down.
+
+    The scanline buffer is assembled as a single array, so a transposed or
+    offset fill would still round-trip through this port's own decoder but is
+    caught here against the raw inflated scanline stream.
+    """
+    width, height = 3, 4
+    stride = width * 4
+    raw = bytes(range(1, stride * height + 1))
+    encoded = encode_png(Surface.from_rgba8(width, height, raw))
+
+    scanlines = zlib.decompress(_idat_payload(encoded))
+    assert len(scanlines) == (stride + 1) * height
+    for y in range(height):
+        row_start = y * (stride + 1)
+        assert scanlines[row_start] == 0  # filter type None
+        assert scanlines[row_start + 1 : row_start + 1 + stride] == raw[y * stride : (y + 1) * stride]
+
+
 def test_round_trip_3x2_surface():
     raw = bytes(
         [
