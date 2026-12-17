@@ -55,25 +55,66 @@ def test_nested_part_use_and_in_chain_use_scope_element_keys():
     source = (
         "search synth, filter\n"
         "part inner {\n"
-        '  noise(_id: "rd").write(o1)\n'
+        '  noise(_id: "rd")\n'
         "}\n"
         "part outer {\n"
-        '  use(inner, _id: "mid")\n'
+        '  use(inner, _id: "mid").write(o1)\n'
         "}\n"
         "part post {\n"
         '  .invert(_id: "flip")\n'
         "}\n"
+        "part post_wrap {\n"
+        '  .use(post, _id: "fx")\n'
+        "}\n"
         'use(outer, _id: "top")\n'
-        'read(o1).use(post, _id: "fx").write(o0)\n'
+        'read(o1).use(post_wrap, _id: "wrap").write(o0)\n'
         "render(o0)\n"
     )
     plan = compile_dsl(source, _effects())
     assert plan["elementKeys"] == {
         "top/mid/rd": {"op": "synth.noise", "key": "id_top/mid/rd@synth.noise"},
-        "fx/flip": {"op": "filter.invert", "key": "id_fx/flip@filter.invert"},
+        "wrap/fx/flip": {"op": "filter.invert", "key": "id_wrap/fx/flip@filter.invert"},
     }
     assert plan["chains"][0]["steps"][0]["idScope"] == "top/mid"
-    assert plan["chains"][1]["steps"][1]["idScope"] == "fx"
+    assert plan["chains"][1]["steps"][1]["idScope"] == "wrap/fx"
+
+
+def test_part_use_rejects_mismatched_statement_and_chain_forms():
+    bare_nested = (
+        "search synth\n"
+        "part inner {\n"
+        '  noise(_id: "rd").write(o1)\n'
+        "}\n"
+        "part outer {\n"
+        '  use(inner, _id: "mid")\n'
+        "}\n"
+        'use(outer, _id: "top")\n'
+        "render(o1)\n"
+    )
+    with pytest.raises(DslError, match="part 'outer' continues a chain; use it in a chain"):
+        compile_dsl(bare_nested, _effects())
+
+    in_chain_after_read = (
+        "search synth\n"
+        "part p {\n"
+        '  noise(_id: "n").write(o0)\n'
+        "}\n"
+        'read(o1).use(p, _id: "a").write(o2)\n'
+        "render(o2)\n"
+    )
+    with pytest.raises(DslError, match="part 'p' holds statements; use it on its own, as use\\(p\\)"):
+        compile_dsl(in_chain_after_read, _effects())
+
+    in_chain_starter = (
+        "search synth, filter\n"
+        "part p {\n"
+        '  noise(_id: "n").write(o0)\n'
+        "}\n"
+        'use(p, _id: "a").invert().write(o1)\n'
+        "render(o1)\n"
+    )
+    with pytest.raises(DslError, match="part 'p' holds statements; use it on its own, as use\\(p\\)"):
+        compile_dsl(in_chain_starter, _effects())
 
 
 def test_part_inner_id_requires_id_on_enclosing_use():

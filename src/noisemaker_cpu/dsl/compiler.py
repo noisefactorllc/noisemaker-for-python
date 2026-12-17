@@ -672,6 +672,11 @@ def _first_unset_input(spec, provided, kinds):
     return None
 
 
+def _writes(chain_node):
+    calls = chain_node.get("calls") or ()
+    return bool(calls) and calls[-1].get("kind") == "Call" and calls[-1].get("name") in {"write", "write3d"}
+
+
 def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=False):
     steps = []
     has_image = False
@@ -691,11 +696,14 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
                     kind = item.get("kind")
                     if kind == "Binding":
                         declare_item(item)
-                    elif kind in {"ChainTail", "Chain"}:
+                    elif kind == "ChainTail" or (kind == "Chain" and not _writes(item)):
                         for sub in item["calls"]:
                             process_call(sub)
                     else:
-                        raise DslError(f"Unsupported statement '{kind}' in part '{part['name']}'", raw_call["loc"])
+                        raise DslError(
+                            f"part '{part['name']}' holds statements; use it on its own, as use({part['name']})",
+                            raw_call["loc"],
+                        )
 
             bindings.with_use(raw_call, expand_in_chain)
             return
@@ -1112,10 +1120,6 @@ def compile_dsl(source, effects, options=None):
             finally:
                 bindings.pending_names = None
 
-    def _writes(chain_node):
-        calls = chain_node.get("calls") or ()
-        return bool(calls) and calls[-1].get("kind") == "Call" and calls[-1].get("name") in {"write", "write3d"}
-
     def _compile_statement(statement):
         calls = statement.get("calls") or ()
         if len(calls) == 1 and calls[0].get("kind") == "Use":
@@ -1139,7 +1143,7 @@ def compile_dsl(source, effects, options=None):
                                 "camera() is a program statement: write it in the program body, not inside a block",
                                 sub_calls[0]["loc"],
                             )
-                        if (len(sub_calls) == 1 and sub_calls[0].get("kind") == "Use") or _writes(item):
+                        if _writes(item):
                             out_chains.extend(_compile_statement(item))
                         else:
                             raise DslError(
