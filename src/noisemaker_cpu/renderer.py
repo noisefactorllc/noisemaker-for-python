@@ -1498,6 +1498,16 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
     return current
 
 
+def _refuse_control_flow(plan):
+    """The reference expander refuses control flow before any passes execute."""
+    for entry in plan["chains"]:
+        kind = entry.get("kind")
+        if not kind:
+            continue
+        keyword = "if" if kind == "branch" else kind
+        raise ValueError(f"The runtime does not yet execute control flow ('{keyword}')")
+
+
 def render_dsl(source, width=512, height=512, seed=1, time=0.0, external_textures=None, seed_surfaces=None, external_inputs=None) -> Surface:
     """Render a Polymorphic DSL program on the CPU — the Python counterpart of
     noisemaker-cpu's CpuRenderer.render(). Compiles the program to a plan, then
@@ -1506,6 +1516,7 @@ def render_dsl(source, width=512, height=512, seed=1, time=0.0, external_texture
     groups so their attachments persist across frames and joining effects."""
     effects = _meta()["effects"]
     plan = compile_dsl(source, effects)
+    _refuse_control_flow(plan)
     surfaces = dict(seed_surfaces or {})
 
     def run_chain(chain):

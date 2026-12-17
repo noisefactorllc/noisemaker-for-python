@@ -33,6 +33,11 @@ def _location(token):
     }
 
 
+# The keywords that start a control-flow statement. `elif` and `else` only
+# continue an `if`.
+_CONTROL_KEYWORDS = {"if", "break", "continue", "return"}
+
+
 # Upstream's parser evaluates arithmetic at parse time and requires numeric
 # operands (toNumber in shaders/src/lang/parser.js).
 def _to_number(node, loc):
@@ -143,9 +148,71 @@ class _Parser:
                 self.consume(")")
                 self.match(";")
             else:
-                ast["chains"].append(self.parse_chain())
+                ast["chains"].append(self.parse_statement())
                 self.match(";")
         return ast
+
+    def parse_statement(self):
+        token = self.peek()
+        if token["type"] == "keyword" and token["lexeme"] in _CONTROL_KEYWORDS:
+            return self.parse_control()
+        return self.parse_chain()
+
+    def parse_control(self):
+        start = self.tokens[self.current]
+        self.current += 1
+        loc = _location(start)
+        if start["lexeme"] == "if":
+            self.consume("(")
+            condition = self.parse_value_expression()
+            self.consume(")")
+            then = self.parse_block()
+            elif_ = []
+            while self.match("elif"):
+                branch_loc = _location(self.previous())
+                self.consume("(")
+                branch_condition = self.parse_value_expression()
+                self.consume(")")
+                elif_.append({"condition": branch_condition, "then": self.parse_block(), "loc": branch_loc})
+            otherwise = self.parse_block() if self.match("else") else None
+            return {
+                "kind": "If", "condition": condition, "then": then, "elif": elif_,
+                "else": otherwise, "loc": loc,
+            }
+        if start["lexeme"] == "break":
+            return {"kind": "Break", "loc": loc}
+        if start["lexeme"] == "continue":
+            return {"kind": "Continue", "loc": loc}
+        if self.at_expression_start():
+            return {"kind": "Return", "value": self.parse_value_expression(), "loc": loc}
+        return {"kind": "Return", "loc": loc}
+
+    # Upstream's Block ::= '{' ( Statement ';'* )* '}'. A block holds lets, chains
+    # and control flow, and no render directive.
+    def parse_block(self):
+        self.consume("{")
+        body = []
+        while not self.check("}"):
+            if self.at_end():
+                raise DslError("Expected '}'", _location(self.peek()))
+            if self.match("let"):
+                body.append(self.parse_binding(self.previous()))
+            else:
+                body.append(self.parse_statement())
+            while self.match(";"):
+                continue
+        self.consume("}")
+        return body
+
+    # The tokens that can begin an expression (upstream exprStartTokens), so a
+    # bare `return` takes no value.
+    def at_expression_start(self):
+        token = self.peek()
+        if token["type"] in ("number", "string", "color", "surface", "identifier"):
+            return True
+        if token["type"] == "keyword":
+            return token["lexeme"] in ("true", "false")
+        return token["lexeme"] in ("(", "[", "+", "-")
 
     def parse_binding(self, start):
         name = self.identifier("Expected binding name after let")
@@ -417,9 +484,19 @@ class _Parser:
                 return self.parse_expression_chain(self.parse_call())
             path = name
             while self.match("."):
-                path += f".{self.identifier('Expected enum member')['lexeme']}"
+                path += f".{self.enum_segment()['lexeme']}"
             return {"kind": "identifier", "name": path, "loc": _location(token)}
         raise DslError("Expected DSL value", _location(token))
+
+    # Upstream's Segment ::= Ident | SurfaceRef | ( Keyword - 'search' ): a member
+    # path may name a keyword, so reserving the control-flow words leaves
+    # `x.return` a path.
+    def enum_segment(self):
+        token = self.peek()
+        if token["type"] == "surface" or (token["type"] == "keyword" and token["lexeme"] != "search"):
+            self.current += 1
+            return token
+        return self.identifier("Expected enum member")
 
     def parse_surface(self):
         token = self.peek()

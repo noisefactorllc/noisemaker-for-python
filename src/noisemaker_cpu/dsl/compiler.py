@@ -987,8 +987,121 @@ def _declare_binding(binding, bindings):
     }
 
 
+# Upstream validator.js stateValues: names a condition reads from the runtime
+# state when no let binds them.
+_CONDITION_STATE_NAMES = {
+    "time", "frame", "mouse", "resolution", "seed", "a", "u1", "u2", "u3", "u4",
+    "s1", "s2", "b1", "b2", "a1", "a2", "deltaTime",
+}
+
+_MISSING = object()
+
+
+# Upstream resolveEnum for a condition's member path. A path headed by a value
+# binding follows the binding's own expression.
+def _resolve_condition_enum(segments, bindings, seen):
+    head, rest = segments[0], segments[1:]
+    if head in bindings:
+        binding = bindings[head]
+        if binding["kind"] != "value" or head in seen:
+            return None
+        expr = binding["expr"]
+        if isinstance(expr, dict) and expr.get("kind") == "identifier":
+            return _resolve_condition_enum([*expr["name"].split("."), *rest], bindings, {*seen, head})
+        return None
+    return _resolve_enum_path(segments, bindings)
+
+
+# Upstream reportReadsBeforeLet: a condition or return value that reads a name
+# a later let declares reports S003.
+def _check_pending_reads(value, bindings):
+    if not bindings.pending_names or not isinstance(value, (dict, list)):
+        return
+    if isinstance(value, list):
+        for child in value:
+            _check_pending_reads(child, bindings)
+        return
+    name = value.get("name")
+    if value.get("kind") == "identifier" and name not in bindings and name in bindings.pending_names:
+        raise DslError(f"Variable used before assignment: '{name}'", value.get("loc"), "S003")
+    for child in value.values():
+        _check_pending_reads(child, bindings)
+
+
+# Upstream evalCondition's checks. A number, a boolean, a string, a chain or a
+# call is a condition without a diagnostic. A bare name must be a let or a
+# runtime state name (S003), and a member path must resolve as an enum (S001).
+def _check_condition(value, bindings, seen=None):
+    if not isinstance(value, dict) or value.get("kind") != "identifier":
+        return
+    if seen is None:
+        seen = set()
+    name = value["name"]
+    if "." in name:
+        if _resolve_condition_enum(name.split("."), bindings, seen) is None:
+            raise DslError(f"Unknown enum path: '{name}'", value.get("loc"), "S001")
+        return
+    if name in bindings:
+        binding = bindings[name]
+        if name in seen:
+            return
+        seen.add(name)
+        if binding["kind"] == "alias":
+            _check_condition({**value, "name": binding["name"]}, bindings, seen)
+        if binding["kind"] == "value":
+            _check_condition(binding["expr"], bindings, seen)
+        return
+    if name in _CONDITION_STATE_NAMES:
+        return
+    raise DslError(f"Variable used before assignment: '{name}'", value.get("loc"), "S003")
+
+
+# Upstream compileBlock: a let inside a block applies to the rest of that block
+# only, so a block cannot change how statements outside it compile.
+def _compile_block(body, bindings):
+    shadowed = {}
+    result = []
+    for statement in body or []:
+        if statement.get("kind") == "Binding":
+            name = statement["name"]
+            if name not in shadowed:
+                shadowed[name] = bindings.get(name, _MISSING)
+            _declare_binding(statement, bindings)
+            continue
+        result.append(_compile_statement(statement, bindings))
+    for name, previous in shadowed.items():
+        if previous is _MISSING:
+            bindings.pop(name, None)
+        else:
+            bindings[name] = previous
+    return result
+
+
+# Upstream compileStmt for control flow. The plans keep their conditions and
+# return values as written: the runtime does not execute control flow.
+def _compile_statement(statement, bindings):
+    if statement["kind"] == "Chain":
+        return _compile_chain(statement, bindings, bindings.search, bindings.effects)
+    if statement["kind"] == "If":
+        def branch(condition, body, loc):
+            _check_pending_reads(condition, bindings)
+            _check_condition(condition, bindings)
+            return {"condition": condition, "then": _compile_block(body, bindings), "loc": loc}
+
+        first = branch(statement["condition"], statement["then"], statement["loc"])
+        elif_ = [branch(entry["condition"], entry["then"], entry["loc"]) for entry in statement["elif"]]
+        otherwise = _compile_block(statement["else"], bindings)
+        return {"kind": "branch", **first, "elif": elif_, "else": otherwise}
+    if statement["kind"] == "Return":
+        if "value" in statement:
+            _check_pending_reads(statement["value"], bindings)
+        return {"kind": "return", "value": statement.get("value"), "loc": statement["loc"]}
+    return {"kind": "break" if statement["kind"] == "Break" else "continue", "loc": statement["loc"]}
+
+
 def compile_dsl(source, effects, options=None):
     ast = parse_dsl(source, options or {})
+
     if len(ast["search"]) == 0:
         raise DslError("Missing required search directive", ast["loc"])
 
@@ -1008,18 +1121,30 @@ def compile_dsl(source, effects, options=None):
         # every argument position reports a pending read, as upstream does.
         bindings.pending_names = {binding["name"] for binding in ast["bindings"][next_binding:]}
         try:
-            chains.append(_compile_chain(chain, bindings, ast["search"], effects))
+            chains.append(_compile_statement(chain, bindings))
         finally:
             bindings.pending_names = None
     declare_through(float("inf"))
 
     last_written = None
-    for chain in chains:
-        for step in chain["steps"]:
-            if step["kind"] == "write":
-                last_written = step["surface"]
+
+    def visit(entries):
+        nonlocal last_written
+        for entry in entries:
+            if entry.get("kind") == "branch":
+                visit(entry["then"])
+                for alternative in entry["elif"]:
+                    visit(alternative["then"])
+                visit(entry["else"])
+            elif "steps" in entry:
+                for step in entry["steps"]:
+                    if step["kind"] == "write":
+                        last_written = step["surface"]
+
+    visit(chains)
     render_surface = ast["render"]["name"] if ast["render"] else last_written
-    if not render_surface:
+    # Control flow reaches the expander's refusal even without an output.
+    if not render_surface and not any(entry.get("kind") for entry in chains):
         raise DslError("No render surface specified and no write() found - add render(oN) or write(oN)", ast["loc"])
 
     return {

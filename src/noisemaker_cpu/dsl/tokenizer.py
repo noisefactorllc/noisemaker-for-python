@@ -13,7 +13,13 @@ import re
 
 from .error import DslError
 
-KEYWORDS = {"search", "let", "render", "true", "false", "subchain"}
+# `subchain` is reserved as in upstream's lexer (RESERVED_KEYWORDS), so it can
+# only open a subchain block after a '.' in a chain. The control-flow words are
+# reserved too: they start statements and never name an effect or a binding.
+KEYWORDS = {
+    "search", "let", "render", "true", "false", "subchain",
+    "if", "elif", "else", "break", "continue", "return",
+}
 PUNCTUATION = set("()[]{},.:=;")
 OPERATORS = set("+-*/")
 
