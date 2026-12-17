@@ -24,6 +24,78 @@ from .migration_entries import is_valid_draw_origin
 from .parser import parse_dsl
 
 _ELEMENT_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+ELEMENT_IDENTITY = r"[A-Za-z][A-Za-z0-9_]*'*(?:/[A-Za-z][A-Za-z0-9_]*'*)*"
+_ELEMENT_IDENTITY_RE = re.compile(f"^{ELEMENT_IDENTITY}$")
+
+
+def element_identity(step):
+    """Return the instance identity of a step with an element_id (ELEMENT_IDENTITY)."""
+    element_id = step.get("element_id")
+    if element_id is None:
+        return None
+    id_scope = step.get("idScope")
+    return f"{id_scope}/{element_id}" if id_scope else element_id
+
+
+def element_state_key(identity, op):
+    """Return the upstream state key for a keyed element: id_<identity>@<op>."""
+    return f"id_{identity}@{op}"
+
+
+def _mark_let_ids(value):
+    """Mark every `_id:` written inside a `let` value so reuse raises S011."""
+    if isinstance(value, list):
+        for item in value:
+            _mark_let_ids(item)
+        return
+    if not isinstance(value, dict):
+        return
+    kind = value.get("kind")
+    if kind == "Chain":
+        for call in value.get("calls") or ():
+            _mark_let_ids(call["body"] if call.get("kind") == "Subchain" else call)
+    elif kind == "Call":
+        for arg in value.get("args") or ():
+            if arg.get("name") == "_id" and "_id_origin" not in arg:
+                arg["_id_origin"] = {"taken": False}
+            _mark_let_ids(arg.get("value"))
+    elif kind == "binary":
+        _mark_let_ids(value.get("left"))
+        _mark_let_ids(value.get("right"))
+    elif kind == "unary":
+        _mark_let_ids(value.get("argument"))
+    elif kind == "vector":
+        _mark_let_ids(value.get("values"))
+
+
+def _collect_ids(node, out):
+    """Collect every written `_id:` literal in a naming body."""
+    if isinstance(node, list):
+        for item in node:
+            _collect_ids(item, out)
+        return
+    if not isinstance(node, dict):
+        return
+    kind = node.get("kind")
+    if kind in {"Chain", "ChainTail"}:
+        _collect_ids(node.get("calls"), out)
+    elif kind == "Subchain":
+        _collect_ids(node.get("body"), out)
+    elif kind in {"Call", "Use"}:
+        for arg in node.get("args") or ():
+            if arg.get("name") == "_id" and isinstance(arg.get("value"), str) and _ELEMENT_ID_RE.match(arg["value"]):
+                out.add(arg["value"])
+            else:
+                _collect_ids(arg.get("value"), out)
+    elif kind == "Binding":
+        _collect_ids(node.get("value"), out)
+    elif kind == "vector":
+        _collect_ids(node.get("values"), out)
+    elif kind == "binary":
+        _collect_ids(node.get("left"), out)
+        _collect_ids(node.get("right"), out)
+    elif kind == "unary":
+        _collect_ids(node.get("argument"), out)
 
 
 def _is_number(value):
@@ -140,6 +212,141 @@ class _CompileScope(dict):
         # Names of the program's lets that a later statement declares. Reading one
         # before its let reports S003, as upstream's validator does.
         self.pending_names = None
+        self.parts = {}
+        self.part_stack = []
+        self.use_path = []
+        self.statement_index = 0
+        self.occurrences = {}
+        self.body_ids = set()
+        self.claimed_ids = set()
+        self.given_names = set()
+
+    def id_scope(self):
+        return "/".join(entry["name"] for entry in self.use_path)
+
+    def take_id(self, arg, loc):
+        origin = arg.get("_id_origin") if isinstance(arg, dict) else None
+        if origin is None:
+            return
+        if origin["taken"]:
+            raise DslError(
+                f'_id: "{arg["value"]}" is in a \'let\' value used more than once, so its uses would share one id',
+                loc,
+            )
+        origin["taken"] = True
+
+    def next_occurrence(self, kind):
+        count = self.occurrences.get(kind, 0) + 1
+        self.occurrences[kind] = count
+        return f"{kind}_{count}"
+
+    def key_name_for(self, occurrence, id_val):
+        if id_val is not None and id_val not in self.claimed_ids:
+            self.claimed_ids.add(id_val)
+            self.given_names.add(id_val)
+            return id_val
+        name = occurrence
+        while name in self.body_ids or name in self.given_names:
+            name += "'"
+        self.given_names.add(name)
+        if name != occurrence:
+            self.diagnostics.append(
+                {
+                    "code": "S014",
+                    "severity": "warning",
+                    "message": f"'{occurrence}' is another element's _id:, so this element draws as '{name}'",
+                }
+            )
+        return name
+
+    def resolve_part(self, use):
+        arg_names = [arg["name"] for arg in use["args"] if not arg["name"].startswith("_")]
+        target = use.get("target")
+        if not isinstance(target, dict) or target.get("kind") != "identifier":
+            raise DslError("use() takes a part name", use["loc"])
+        name = target["name"]
+        part = self.parts.get(name)
+        if part is None:
+            known = ", ".join(self.parts.keys()) or "none"
+            raise DslError(f"No part named '{name}'. Parts: {known}", use["loc"])
+        if getattr(part, "planIndex", 0) > self.statement_index:
+            raise DslError(f"part '{name}' is used before it is declared", use["loc"])
+        lets = {item["name"] for item in part["body"] if item.get("kind") == "Binding"}
+        for arg_name in arg_names:
+            if arg_name not in lets:
+                raise DslError(f"part '{name}' has no let '{arg_name}'", use["loc"])
+        if part["name"] in self.part_stack:
+            cycle = " -> ".join([*self.part_stack, part["name"]])
+            raise DslError(f"part nesting is circular: {cycle}", use["loc"])
+        return part
+
+    def with_use(self, use, body_fn):
+        id_args = [arg for arg in use["args"] if arg["name"] == "_id"]
+        id_arg = id_args[-1] if id_args else None
+        id_val = None
+        if id_arg is not None:
+            val = id_arg["value"]
+            if not isinstance(val, str) or not _ELEMENT_ID_RE.match(val):
+                raise DslError(
+                    "_id: takes a string literal of letters, digits and '_' that starts with a letter",
+                    use["loc"],
+                )
+            self.take_id(id_arg, use["loc"])
+            id_val = val
+        use_name = self.key_name_for(self.next_occurrence("use"), id_val)
+        part = self.resolve_part(use)
+
+        overrides = {}
+        non_meta = [arg for arg in use["args"] if not arg["name"].startswith("_")]
+        last_by_name = {}
+        for arg in non_meta:
+            last_by_name[arg["name"]] = arg
+        for arg_name, arg in last_by_name.items():
+            val_node = arg["value"]
+            if isinstance(val_node, dict) and val_node.get("kind") == "identifier" and val_node["name"] in self:
+                named = self[val_node["name"]]
+                if named["kind"] in {"partial", "alias"}:
+                    overrides[arg_name] = {"binding": named}
+                    continue
+            overrides[arg_name] = {"value": _evaluate_value(val_node, self)}
+
+        saved = (self.occurrences, self.body_ids, self.claimed_ids, self.given_names)
+        self.occurrences = {}
+        self.body_ids = set()
+        _collect_ids(part["body"], self.body_ids)
+        self.claimed_ids = set()
+        self.given_names = set()
+        shadowed = {}
+        for item in part["body"]:
+            if item.get("kind") == "Binding" and item["name"] not in shadowed:
+                shadowed[item["name"]] = (True, self[item["name"]]) if item["name"] in self else (False, None)
+        self.part_stack.append(part["name"])
+        self.use_path.append({"name": use_name, "has_id": id_val is not None})
+        try:
+            def declare_item(item):
+                _declare_binding(item, self)
+                if item["name"] in overrides:
+                    override = overrides[item["name"]]
+                    if "binding" in override:
+                        self[item["name"]] = override["binding"]
+                    else:
+                        self[item["name"]] = {
+                            "kind": "value",
+                            "expr": override["value"],
+                            "resolved": True,
+                            "value": override["value"],
+                        }
+
+            return body_fn(part, declare_item)
+        finally:
+            self.part_stack.pop()
+            self.use_path.pop()
+            for name, (had_prev, prev_val) in shadowed.items():
+                if had_prev:
+                    self[name] = prev_val
+                else:
+                    self.pop(name, None)
+            self.occurrences, self.body_ids, self.claimed_ids, self.given_names = saved
 
     def compile_inline_chain(self, chain):
         compiled = _compile_chain(chain, self, self.search, self.effects, inline=True, legacy_1x=self.legacy_1x)
@@ -349,14 +556,31 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
     element_id = None
     if named:
         canonical_supplied = {arg["name"] for arg in args if arg["value"] is not _UNSUPPORTED_INPUT and arg["name"] is not None}
+    last_id_index = None
+    if named:
+        for index, arg in enumerate(args):
+            if arg["name"] == "_id":
+                last_id_index = index
     for index, arg in enumerate(args):
         supplied = arg["name"] if named else (param_names[index] if index < len(param_names) else None)
         if named and supplied == "_id":
+            if index != last_id_index:
+                continue
             value = arg["value"]
             if not isinstance(value, str) or not _ELEMENT_ID_RE.match(value):
                 raise DslError('S001: Parameter "_id" must match ^[A-Za-z][A-Za-z0-9_]*$', arg["loc"])
+            if bindings is not None and hasattr(bindings, "take_id"):
+                bindings.take_id(arg, arg["loc"])
+            use_path = getattr(bindings, "use_path", ()) if bindings is not None else ()
+            if any(not entry["has_id"] for entry in use_path):
+                raise DslError(
+                    f"an _id: inside a part needs an _id: on every use of that part: '{effect_id.split('/')[-1]}'",
+                    arg["loc"],
+                )
+            id_scope = bindings.id_scope() if bindings is not None and hasattr(bindings, "id_scope") else ""
+            scope_key = (id_scope, value)
             seen_ids = getattr(bindings, "seen_ids", None)
-            if seen_ids is not None and value in seen_ids:
+            if seen_ids is not None and scope_key in seen_ids:
                 diagnostics = getattr(bindings, "diagnostics", None)
                 if isinstance(diagnostics, list):
                     diagnostics.append(
@@ -369,7 +593,7 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
                     )
                 continue
             if seen_ids is not None:
-                seen_ids.add(value)
+                seen_ids.add(scope_key)
             element_id = value
             continue
         if named and supplied == "_drawOp":
@@ -454,12 +678,28 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
     has_volume = False
     starts_with_generator = False
     open_loop = None
-    calls = [
-        call
-        for element in chain["calls"]
-        for call in (element["body"] if element.get("kind") == "Subchain" else [element])
-    ]
-    for index, raw_call in enumerate(calls):
+
+    def process_call(raw_call):
+        nonlocal has_image, has_volume, starts_with_generator, open_loop
+        if raw_call.get("kind") == "Subchain":
+            for entry in raw_call["body"]:
+                process_call(entry)
+            return
+        if raw_call.get("kind") == "Use":
+            def expand_in_chain(part, declare_item):
+                for item in part["body"]:
+                    kind = item.get("kind")
+                    if kind == "Binding":
+                        declare_item(item)
+                    elif kind in {"ChainTail", "Chain"}:
+                        for sub in item["calls"]:
+                            process_call(sub)
+                    else:
+                        raise DslError(f"Unsupported statement '{kind}' in part '{part['name']}'", raw_call["loc"])
+
+            bindings.with_use(raw_call, expand_in_chain)
+            return
+        at_start = len(steps) == 0
         call = raw_call
         binding = bindings.get(call["name"])
         if binding is not None:
@@ -480,20 +720,20 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
             inline_chains = bindings.pending
             bindings.pending = outer_pending
         if call["name"] == "read":
-            if index != 0 or len(args) != 1 or not _is_surface(args[0]["value"]):
+            if not at_start or len(args) != 1 or not _is_surface(args[0]["value"]):
                 raise DslError("read(surface) must begin a chain", call["loc"])
             steps.append({"kind": "read", "surface": args[0]["value"]["name"], "loc": call["loc"]})
             has_image = True
-            continue
+            return
         if call["name"] == "write":
             if open_loop is not None:
                 raise DslError("loopBegin must be closed by loopEnd before write", call["loc"])
             if not has_image or len(args) != 1 or not _is_surface(args[0]["value"]):
                 raise DslError("write(surface) requires a current image", call["loc"])
             steps.append({"kind": "write", "surface": args[0]["value"]["name"], "loc": call["loc"]})
-            continue
+            return
         if call["name"] == "write3d":
-            if index == 0:
+            if at_start:
                 raise DslError("Expected effect or IO function name", call["loc"])
             if open_loop is not None:
                 raise DslError("loopBegin must be closed by loopEnd before write", call["loc"])
@@ -501,12 +741,12 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
             if not references:
                 raise DslError("Expected surface reference", call["loc"])
             steps.append({"kind": "write3d", "volume": references[0], "geometry": references[1], "loc": call["loc"]})
-            continue
-        references = _read3d_references(call) if call["name"] == "read3d" and index == 0 else None
+            return
+        references = _read3d_references(call) if call["name"] == "read3d" and at_start else None
         if references:
             steps.append({"kind": "read3d", "volume": references[0], "geometry": references[1], "loc": call["loc"]})
             has_volume = True
-            continue
+            return
         namespaces = [call["namespace"]] if call.get("namespace") else search
         effect_id = _resolve_effect(call["name"], namespaces, effects)
         if effect_id is None:
@@ -517,11 +757,11 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
         received_image = has_image
         received_volume = has_volume
         if domain == "volume-generator":
-            if index != 0 and not (spec.get("iterated") and has_volume):
+            if not at_start and not (spec.get("iterated") and has_volume):
                 if legacy_1x or spec.get("starter") is False:
                     raise DslError(f"Generator {effect_id} must begin a chain", call["loc"])
                 inline_starter = True
-            if index == 0:
+            if at_start:
                 starts_with_generator = True
             has_volume = True
         elif domain == "volume-filter":
@@ -544,7 +784,7 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
                 raise DslError(f"{effect_id} requires a current image", call["loc"])
             open_loop = None
         elif spec["kind"] == "generator" or spec.get("starter") is True:
-            if index != 0:
+            if not at_start:
                 if legacy_1x or spec.get("starter") is False:
                     raise DslError(f"Generator {effect_id} must begin a chain", call["loc"])
                 inline_starter = True
@@ -578,11 +818,18 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
         if inline_starter:
             step["inline_starter"] = True
         if element_id is not None:
+            id_scope = bindings.id_scope()
             step["element_id"] = element_id
-            step["state_key"] = f"id_{element_id}@{effect_id.replace('/', '.')}"
+            if id_scope:
+                step["idScope"] = id_scope
+            identity = element_identity(step)
+            step["state_key"] = element_state_key(identity, effect_id.replace("/", "."))
         if inline_chains:
             step["inlineChains"] = inline_chains
         steps.append(step)
+
+    for element in chain["calls"]:
+        process_call(element)
     if open_loop is not None:
         raise DslError("loopBegin must be closed by loopEnd before the chain ends", open_loop)
     if not inline and starts_with_generator and (not steps or steps[-1]["kind"] not in {"write", "write3d"}):
@@ -608,6 +855,7 @@ def _declare_binding(binding, bindings):
     A bare identifier value must name something resolvable now (an earlier
     binding, an alias, or an effect), as upstream's declareVar requires."""
     value = binding["value"]
+    _mark_let_ids(value)
     if isinstance(value, dict) and value.get("kind") == "Call" and value.get("name") not in _VALUE_CALLS:
         # A partial keeps its call unresolved. Its arguments resolve where it is
         # called, as upstream's validator substitutes a symbol at each use.
@@ -754,7 +1002,7 @@ def _assign_plan_media_steps(chains, effects):
             effect_id = step["effect_id"]
             spec = effects.get(effect_id) or {}
             op = effect_id.replace("/", ".")
-            element_id = step.get("element_id")
+            identity = element_identity(step)
             state_key = step.get("state_key")
             ext_tex = spec.get("externalTexture")
             media_texture_id = None
@@ -773,13 +1021,13 @@ def _assign_plan_media_steps(chains, effects):
                 }
                 if state_key is not None:
                     entry["stateKey"] = state_key
-                    entry["id"] = element_id
+                    entry["id"] = identity
                 media_steps.append(entry)
-            if state_key is not None and element_id is not None:
+            if state_key is not None and identity is not None:
                 ek = {"op": op, "key": state_key}
                 if media_texture_id is not None:
                     ek["mediaTextureId"] = media_texture_id
-                element_keys[element_id] = ek
+                element_keys[identity] = ek
 
     for chain in chains:
         visit_chain(chain)
@@ -815,6 +1063,17 @@ def compile_dsl(source, effects, options=None):
         }
 
     bindings = _CompileScope(active_effects, ast["search"], legacy_1x=legacy_1x)
+    _collect_ids([*[b["value"] for b in ast["bindings"]], *ast["chains"]], bindings.body_ids)
+    for part in ast.get("parts") or ():
+        if part["name"] in bindings.parts:
+            raise DslError(f"part '{part['name']}' is declared twice", part["loc"])
+        for item in part["body"]:
+            if item.get("kind") == "Binding" and item["name"].startswith("_"):
+                raise DslError(
+                    f"part '{part['name']}': a let name may not start with '_': '{item['name']}'",
+                    part["loc"],
+                )
+        bindings.parts[part["name"]] = part
     camera_statements = ast.get("cameraStatements") or []
     next_binding = 0
     next_camera = 0
@@ -853,15 +1112,62 @@ def compile_dsl(source, effects, options=None):
             finally:
                 bindings.pending_names = None
 
+    def _writes(chain_node):
+        calls = chain_node.get("calls") or ()
+        return bool(calls) and calls[-1].get("kind") == "Call" and calls[-1].get("name") in {"write", "write3d"}
+
+    def _compile_statement(statement):
+        calls = statement.get("calls") or ()
+        if len(calls) == 1 and calls[0].get("kind") == "Use":
+            use_node = calls[0]
+            out_chains = []
+
+            def compile_part_body(part, declare_item):
+                for item in part["body"]:
+                    kind = item.get("kind")
+                    if kind == "Binding":
+                        declare_item(item)
+                    elif kind == "Chain":
+                        sub_calls = item.get("calls") or ()
+                        if (
+                            len(sub_calls) == 1
+                            and sub_calls[0].get("kind") == "Call"
+                            and sub_calls[0].get("name") == "camera"
+                            and not sub_calls[0].get("namespace")
+                        ):
+                            raise DslError(
+                                "camera() is a program statement: write it in the program body, not inside a block",
+                                sub_calls[0]["loc"],
+                            )
+                        if (len(sub_calls) == 1 and sub_calls[0].get("kind") == "Use") or _writes(item):
+                            out_chains.extend(_compile_statement(item))
+                        else:
+                            raise DslError(
+                                f"part '{part['name']}' continues a chain; use it in a chain",
+                                use_node["loc"],
+                            )
+                    else:
+                        raise DslError(
+                            f"part '{part['name']}' continues a chain; use it in a chain",
+                            use_node["loc"],
+                        )
+
+            bindings.with_use(use_node, compile_part_body)
+            return out_chains
+        if any(call.get("kind") == "Use" for call in calls) and not _writes(statement):
+            raise DslError("Chain must have explicit write()", statement["loc"])
+        return [_compile_chain(statement, bindings, ast["search"], active_effects, legacy_1x=legacy_1x)]
+
     chains = []
     for chain_index, chain in enumerate(ast["chains"]):
+        bindings.statement_index = chain_index
         declare_cameras_before(chain_index)
         declare_through(chain_index)
         # pendingNames covers the whole chain compile, including inline chains:
         # every argument position reports a pending read, as upstream does.
         bindings.pending_names = {binding["name"] for binding in ast["bindings"][next_binding:]}
         try:
-            chains.append(_compile_chain(chain, bindings, ast["search"], active_effects, legacy_1x=legacy_1x))
+            chains.extend(_compile_statement(chain))
         finally:
             bindings.pending_names = None
     declare_cameras_before(float("inf"))

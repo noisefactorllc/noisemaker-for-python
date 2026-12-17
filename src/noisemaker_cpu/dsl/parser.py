@@ -44,6 +44,10 @@ class _BindingNode(dict):
     the node's dict content (and its JSON form) stays unchanged."""
 
 
+class _PartNode(dict):
+    """A top-level `part <name> { ... }` declaration stamped with planIndex."""
+
+
 def _location(token):
     return {
         "sourceName": token["sourceName"],
@@ -124,7 +128,7 @@ class _Parser:
         self.current += 1
         if ast["migration"] is not None:
             raise DslError("Only one migration directive is allowed per program", _location(start))
-        if ast["chains"] or ast["bindings"] or ast["cameraStatements"] or ast["render"] is not None:
+        if ast["chains"] or ast["bindings"] or ast["parts"] or ast["cameraStatements"] or ast["render"] is not None:
             raise DslError("'migration' directive must appear before other statements", _location(start))
         if not ast["search"]:
             raise DslError("'migration' directive must follow the search directive", _location(start))
@@ -147,7 +151,7 @@ class _Parser:
         self.current += 1
         if ast["shaders"] is not None:
             raise DslError("Only one shaders directive is allowed per program", _location(start))
-        if ast["chains"] or ast["bindings"] or ast["cameraStatements"] or ast["render"] is not None:
+        if ast["chains"] or ast["bindings"] or ast["parts"] or ast["cameraStatements"] or ast["render"] is not None:
             raise DslError("'shaders' directive must appear before other statements", _location(start))
         if not ast["search"]:
             raise DslError("'shaders' directive must follow the search directive", _location(start))
@@ -199,6 +203,7 @@ class _Parser:
             "bindings": [],
             "cameraStatements": [],
             "chains": [],
+            "parts": [],
             "render": None,
             "loc": _location(self.peek()),
         }
@@ -227,7 +232,11 @@ class _Parser:
             if self._is_migration_directive_start():
                 ast["migration"] = self.parse_migration_directive(ast)
                 continue
-            if self.match("let"):
+            if self.at_part_decl():
+                part = self.parse_part_decl()
+                part.planIndex = len(ast["chains"])
+                ast["parts"].append(part)
+            elif self.match("let"):
                 binding = self.parse_binding(self.previous())
                 binding.planIndex = len(ast["chains"])
                 ast["bindings"].append(binding)
@@ -262,16 +271,68 @@ class _Parser:
         self.match(";")
         return _BindingNode({"kind": "Binding", "name": name["lexeme"], "value": value, "loc": _location(start)})
 
-    def parse_chain(self):
-        first = self.parse_call()
-        calls = [first]
+    def at_part_decl(self):
+        return (
+            self.peek()["type"] == "identifier"
+            and self.peek()["lexeme"] == "part"
+            and self.peek(1)["type"] == "identifier"
+            and self.peek(2)["type"] == "punctuation"
+            and self.peek(2)["lexeme"] == "{"
+        )
+
+    def parse_part_decl(self):
+        start = self.tokens[self.current]
+        self.current += 1
+        name = self.identifier("Expected part name")
+        body = self.parse_block(part=True)
+        return _PartNode({"kind": "PartDecl", "name": name["lexeme"], "body": body, "loc": _location(start)})
+
+    def parse_block(self, part=False):
+        self.consume("{")
+        body = []
+        while not self.check("}"):
+            if self.at_end():
+                raise DslError("Expect '}'", _location(self.peek()))
+            if self.match(";"):
+                continue
+            if part and self.is_punctuation("."):
+                start = self.peek()
+                body.append({"kind": "ChainTail", "calls": self.parse_chain_tail(), "loc": _location(start)})
+            elif self.match("let"):
+                body.append(self.parse_binding(self.previous()))
+            else:
+                body.append(self.parse_chain())
+            self.match(";")
+        self.consume("}")
+        return body
+
+    def to_use(self, call):
+        if call["kind"] != "Call" or call["name"] != "use":
+            return call
+        positional = [arg for arg in call["args"] if arg["name"] is None]
+        if len(positional) != 1:
+            raise DslError("use() takes one part, and its other arguments by name", call["loc"])
+        return {
+            "kind": "Use",
+            "target": positional[0]["value"],
+            "args": [arg for arg in call["args"] if arg["name"] is not None],
+            "loc": call["loc"],
+        }
+
+    def parse_chain_tail(self):
+        calls = []
         while self.match("."):
             if self.at_subchain():
                 calls.append(self.parse_subchain())
             elif self.peek()["type"] == "identifier" and self.check("write3d"):
                 calls.append(self.parse_write3d())
             else:
-                calls.append(self.parse_call())
+                calls.append(self.to_use(self.parse_call()))
+        return calls
+
+    def parse_chain(self):
+        first = self.to_use(self.parse_call())
+        calls = [first, *self.parse_chain_tail()]
         return {"kind": "Chain", "calls": calls, "loc": first["loc"]}
 
     def is_punctuation(self, lexeme):
@@ -385,7 +446,7 @@ class _Parser:
             while True:
                 is_named = self.peek()["type"] == "identifier" and self.peek(1)["lexeme"] == ":"
                 next_mode = "named" if is_named else "positional"
-                if mode and mode != next_mode and name["lexeme"] not in ("midi", "audio"):
+                if mode and mode != next_mode and name["lexeme"] not in ("midi", "audio", "use"):
                     raise DslError("Cannot mix positional and named arguments", _location(self.peek()))
                 mode = next_mode
                 arg_name = None
