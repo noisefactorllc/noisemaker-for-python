@@ -733,6 +733,59 @@ def _compile_program_camera_call(call, bindings):
     return {"source": "statement", "fields": fields, "bound": bound}
 
 
+def _assign_plan_media_steps(chains, effects):
+    """Assign upstream-ordered stepIndex, mediaTextureId, mediaSteps, and
+    elementKeys across compiled chains, mirroring noisemaker-for-cpu
+    src/runtime/state-scope.js:144-303."""
+    element_keys = {}
+    media_steps = []
+    next_step_index = 0
+
+    def visit_chain(chain):
+        nonlocal next_step_index
+        for step in chain["steps"]:
+            for inline in step.get("inlineChains") or ():
+                visit_chain(inline["chain"])
+            step_index = next_step_index
+            next_step_index += 1
+            if step.get("kind") != "effect":
+                continue
+            step["stepIndex"] = step_index
+            effect_id = step["effect_id"]
+            spec = effects.get(effect_id) or {}
+            op = effect_id.replace("/", ".")
+            element_id = step.get("element_id")
+            state_key = step.get("state_key")
+            ext_tex = spec.get("externalTexture")
+            media_texture_id = None
+            if ext_tex:
+                media_texture_id = (
+                    f"{state_key}_{ext_tex}"
+                    if state_key is not None
+                    else f"{ext_tex}_step_{step_index}"
+                )
+                step["mediaTextureId"] = media_texture_id
+                entry = {
+                    "stepIndex": step_index,
+                    "op": op,
+                    "textureId": media_texture_id,
+                    "externalTexture": ext_tex,
+                }
+                if state_key is not None:
+                    entry["stateKey"] = state_key
+                    entry["id"] = element_id
+                media_steps.append(entry)
+            if state_key is not None and element_id is not None:
+                ek = {"op": op, "key": state_key}
+                if media_texture_id is not None:
+                    ek["mediaTextureId"] = media_texture_id
+                element_keys[element_id] = ek
+
+    for chain in chains:
+        visit_chain(chain)
+    return element_keys, media_steps
+
+
 def compile_dsl(source, effects, options=None):
     opts = options or {}
     ast = parse_dsl(source, opts)
@@ -823,6 +876,8 @@ def compile_dsl(source, effects, options=None):
     if not render_surface:
         raise DslError("No render surface specified and no write() found - add render(oN) or write(oN)", ast["loc"])
 
+    element_keys, media_steps = _assign_plan_media_steps(chains, active_effects)
+
     plan = {
         "search": list(ast["search"]),
         "shaders": shaders,
@@ -832,7 +887,10 @@ def compile_dsl(source, effects, options=None):
         "chains": chains,
         "render_surface": render_surface,
         "diagnostics": list(bindings.diagnostics),
+        "mediaSteps": media_steps,
     }
+    if element_keys:
+        plan["elementKeys"] = element_keys
     if shaders_edition is not None:
         plan["shaders_edition"] = shaders_edition
     return plan

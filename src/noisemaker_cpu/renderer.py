@@ -789,6 +789,8 @@ def _render_effect_once(
     # difference is invisible at texel-center (identity) sampling but decisive for
     # warp/displacement/refraction effects that sample at fractional coordinates.
     external_tex = eff.get("externalTexture")
+    if external_tex and inputs.get(external_tex) is None:
+        raise ValueError(f'{effect_id} requires external texture "{external_tex}"')
 
     # Reactive uniform defaults and mesh/note-grid data-texture bindings (see
     # _bind_external_inputs). Bound like the JS buildBindings externalInputs stage,
@@ -1047,12 +1049,45 @@ def _resolve_surface_marker(marker, current, surfaces):
     return surf
 
 
+def _resolve_external_texture(step, external_tex, external_textures):
+    """Resolve an effect's declared externalTexture in oracle precedence order:
+    mediaTextureId, <stateKey>_<externalTexture>, <externalTexture>_step_<stepIndex>,
+    then the bare <externalTexture>."""
+    ext_map = external_textures or {}
+    if isinstance(step, dict):
+        media_id = step.get("mediaTextureId")
+        if isinstance(media_id, str) and media_id and ext_map.get(media_id) is not None:
+            return ext_map[media_id]
+        state_key = step.get("stateKey") or step.get("state_key")
+        if isinstance(state_key, str) and state_key:
+            keyed = f"{state_key}_{external_tex}"
+            if ext_map.get(keyed) is not None:
+                return ext_map[keyed]
+        step_index = step.get("stepIndex") if "stepIndex" in step else step.get("step_index")
+        if isinstance(step_index, int) and not isinstance(step_index, bool):
+            positional = f"{external_tex}_step_{step_index}"
+            if ext_map.get(positional) is not None:
+                return ext_map[positional]
+    if ext_map.get(external_tex) is not None:
+        return ext_map[external_tex]
+    return None
+
+
 def _effect_step_inputs(step, current, surfaces, external_textures, particle_surfaces=None, effect=None):
     # Mirror the JS renderer's per-step binding: the chain's current image is the
     # effect's inputTex; each surface param is bound by param name (the path
-    # render_effect resolves), and external textures (imageTex/textTex/named) pass
-    # straight through. Explicit surface args and inputTex-defaults win over them.
+    # render_effect resolves), and external textures resolve in oracle lookup
+    # order when the effect declares externalTexture. Explicit surface args and
+    # inputTex-defaults win over them.
     inputs = dict(external_textures or {})
+    if effect is not None:
+        external_tex = effect.get("externalTexture")
+        if external_tex:
+            resolved = _resolve_external_texture(step, external_tex, external_textures)
+            if resolved is not None:
+                inputs[external_tex] = resolved
+            else:
+                inputs.pop(external_tex, None)
     bundle = _chain_bundle(current)
     if bundle["image"] is not None:
         inputs["inputTex"] = bundle["image"]
@@ -1079,8 +1114,8 @@ def _effect_step_inputs(step, current, surfaces, external_textures, particle_sur
 def _run_effect_step(
     step, current, surfaces, external_textures, width, height, seed, time, external_inputs=None, view_globals=None
 ):
-    inputs = _effect_step_inputs(step, current, surfaces, external_textures)
     effect = _meta()["effects"][step["effect_id"]]
+    inputs = _effect_step_inputs(step, current, surfaces, external_textures, effect=effect)
     params = _inherit_volume_size(effect, step["params"], _chain_bundle(current))
     # The DSL's implicit render-seed threading is unvalidated, matching
     # runtime/renderer.js (explicit DSL assignments still go through the range
