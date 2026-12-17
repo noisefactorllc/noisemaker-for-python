@@ -103,6 +103,10 @@ _RENDER_ALLOWLIST = frozenset(
 _ID_EXCLUSIONS = frozenset(
     set()
 )
+# Namespaces present in the CDN manifest that the CPU oracle
+# (noisemaker-for-cpu) does not carry; excluding them keeps `eligible_ids()`
+# and `transpiler.build --all` aligned with the oracle-backed CPU catalog.
+_EXCLUDED_NAMESPACES = frozenset({"tiles", "vj"})
 _ITERATED_IDS = frozenset(
     {
         "filter/convolutionFeedback",
@@ -597,6 +601,8 @@ def eligible_ids(version: str = CDN_VERSION) -> list[str]:
     result = []
     for effect_id in manifest:
         namespace = effect_id.split("/", 1)[0]
+        if namespace in _EXCLUDED_NAMESPACES:
+            continue
         if namespace == "render" and effect_id not in _RENDER_ALLOWLIST:
             continue
         if effect_id in _ID_EXCLUSIONS:

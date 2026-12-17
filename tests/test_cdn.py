@@ -103,13 +103,8 @@ def test_eligible_ids():
     assert ids
     assert len(ids) == len(set(ids))  # no duplicates
     assert set(ids) <= set(manifest)
-    assert bundled_ids <= set(ids)
-    assert all(effect_id in cdn._RENDER_ALLOWLIST for effect_id in ids if effect_id.startswith("render/"))
-    assert all(
-        effect_id in ids
-        for effect_id in manifest
-        if not effect_id.startswith("render/") and effect_id not in cdn._ID_EXCLUSIONS
-    )
+    assert set(ids) == bundled_ids
+    assert not any(effect_id.split("/", 1)[0] in cdn._EXCLUDED_NAMESPACES for effect_id in ids)
 
     assert "synth/solid" in ids
     assert "filter/blur" in ids
@@ -164,6 +159,8 @@ def test_eligible_ids_includes_cpu_iterated_catalog(monkeypatch):
     }
     excluded = {
         "render/environmentCubemap",
+        "tiles/checker",
+        "vj/afterimageCourt",
     }
     manifest = {effect_id: {} for effect_id in iterated | volume_and_control | excluded | {"synth/solid"}}
     monkeypatch.setattr(cdn, "fetch_manifest", lambda _version: manifest)
