@@ -15,6 +15,26 @@ _HAVE = (
 pytestmark = pytest.mark.skipif(not _HAVE, reason="transpiler cdn/preprocess not built yet")
 
 
+def test_perlin_adaptation_follows_the_source_form():
+    """The perlin adaptation lowers the float hash3 lattice only. The 2.x
+    integer-cell lattice carries the seed inside ivec3(seed), so it must reach
+    the transpiler unchanged; both source forms are fixtures taken from the
+    published CDN."""
+    from pathlib import Path
+
+    from transpiler import build as build_module
+
+    data = Path(__file__).parent / "data"
+    boundary = (data / "perlin-boundary-source.glsl").read_text(encoding="utf-8")
+    assert build_module._adapt_source("synth/perlin", "perlin", boundary) == boundary
+
+    legacy = (data / "perlin-pre23-source.glsl").read_text(encoding="utf-8")
+    lowered = build_module._adapt_source("synth/perlin", "perlin", legacy)
+    assert "float hash3(vec3 p, vec3 k)" in lowered
+    assert "cpuLatticeOffset" in lowered
+    assert lowered != legacy
+
+
 def _transpile(effect_id, program):
     from transpiler.cdn import fetch_effect
     from transpiler.codegen import emit_python

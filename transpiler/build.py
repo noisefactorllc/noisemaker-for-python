@@ -370,35 +370,48 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
         if corners != 16:
             raise ValueError(f"noise3d expected 16 corner hashes, found {corners}")
     if effect_id == "synth/perlin" and program == "perlin":
-        replacements = [
-            (
-                "float hash3(vec3 p) {\n    // Add seed to input to vary the noise pattern\n"
-                "    p = p + float(seed) * 0.1;",
-                "float hash3(vec3 p, vec3 k) {\n"
-                "    float cpuSeedOffset = float(float(seed) * 0.1);\n"
-                "    vec2 cpuLatticeOffset = k.xy + cpuSeedOffset;\n"
-                "    p = vec3(p.x + cpuLatticeOffset.x, p.y + cpuLatticeOffset.y,"
-                " float(p.z + cpuSeedOffset) + k.z);",
-            ),
-            (
-                "vec3 grad3(vec3 p) {\n    // Generate 3 independent random values\n"
-                "    float h1 = hash3(p);\n    float h2 = hash3(p + 127.1);\n"
-                "    float h3 = hash3(p + 269.5);",
-                "vec3 grad3(vec3 p, vec3 k) {\n    float h1 = hash3(p, k);\n"
-                "    float h2 = hash3(p, k + 127.1);\n    float h3 = hash3(p, k + 269.5);",
-            ),
-        ]
-        for old, new in replacements:
-            if source.count(old) != 1:
-                raise ValueError("perlin seeded lattice source changed")
-            source = source.replace(old, new)
-        source, corners = re.subn(
-            r"grad3\(vec3\(i\.xy, (iz[01])\) \+ (vec3\([01],[01],0\))\)",
-            r"grad3(vec3(i.xy, \1), \2)",
-            source,
-        )
-        if corners != 8:
-            raise ValueError(f"perlin expected 8 corner hashes, found {corners}")
+        # Two source forms exist across the 2.x line: the float hash3 lattice
+        # seeds itself, so the CPU kernel needs the seed folded into the lattice
+        # offsets; the integer-cell lattice carries the seed in ivec3(seed)
+        # itself and needs no adaptation.
+        if "float latticeHash(ivec3 p, int seed, int k)" in source:
+            lattice_calls = len(re.findall(r"grad3\(cell[AB] \+ ivec3\(", source))
+            if lattice_calls != 8:
+                raise ValueError(
+                    f"perlin integer lattice expected 8 corner hashes, found {lattice_calls}"
+                )
+        elif "float hash3(vec3 p) {" in source:
+            replacements = [
+                (
+                    "float hash3(vec3 p) {\n    // Add seed to input to vary the noise pattern\n"
+                    "    p = p + float(seed) * 0.1;",
+                    "float hash3(vec3 p, vec3 k) {\n"
+                    "    float cpuSeedOffset = float(float(seed) * 0.1);\n"
+                    "    vec2 cpuLatticeOffset = k.xy + cpuSeedOffset;\n"
+                    "    p = vec3(p.x + cpuLatticeOffset.x, p.y + cpuLatticeOffset.y,"
+                    " float(p.z + cpuSeedOffset) + k.z);",
+                ),
+                (
+                    "vec3 grad3(vec3 p) {\n    // Generate 3 independent random values\n"
+                    "    float h1 = hash3(p);\n    float h2 = hash3(p + 127.1);\n"
+                    "    float h3 = hash3(p + 269.5);",
+                    "vec3 grad3(vec3 p, vec3 k) {\n    float h1 = hash3(p, k);\n"
+                    "    float h2 = hash3(p, k + 127.1);\n    float h3 = hash3(p, k + 269.5);",
+                ),
+            ]
+            for old, new in replacements:
+                if source.count(old) != 1:
+                    raise ValueError("perlin seeded lattice source changed")
+                source = source.replace(old, new)
+            source, corners = re.subn(
+                r"grad3\(vec3\(i\.xy, (iz[01])\) \+ (vec3\([01],[01],0\))\)",
+                r"grad3(vec3(i.xy, \1), \2)",
+                source,
+            )
+            if corners != 8:
+                raise ValueError(f"perlin expected 8 corner hashes, found {corners}")
+        else:
+            raise ValueError("perlin lattice source changed")
     if effect_id in {"synth3d/reactionDiffusion3d", "synth3d/cellularAutomata3d"} and program == "simulate":
         old = (
             "float hash3(vec3 p) {\n"
