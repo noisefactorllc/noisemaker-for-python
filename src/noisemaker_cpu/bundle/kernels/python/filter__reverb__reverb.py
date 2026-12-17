@@ -22,18 +22,20 @@ def run_pixel(ctx, out):
             if rt.binary("==", mode, rt.i(1)):
                 return rt.component_wise("fract", uv, width=2)
         return rt.component_wise("clamp", uv, rt.f(0.0), rt.f(1.0), width=2)
+    def ridge_transform__vec4(color):
+        color = rt.copy(color, "float")
+        return rt.construct(4, rt.binary("-", rt.construct(4, rt.f(1.0)), rt.component_wise("abs", rt.binary("-", rt.binary("*", color, rt.f(2.0), 4, 'float'), rt.construct_raw(4, rt.f(1.0)), 4, 'float'), width=4), 4, 'float'))
     def main__void():
         dims = rt.texture_size(_u_inputTex)
         globalCoord = rt.construct(2, rt.binary("+", rt.swizzle(ctx.frag_coord, "xy"), _u_tileOffset, 2, 'float'))
         globalUV = rt.construct(2, rt.fdiv(globalCoord, _u_fullResolution, 2))
         localUV = rt.construct(2, rt.fdiv(rt.swizzle(ctx.frag_coord, "xy"), rt.construct_raw(2, rt.construct(2, dims)), 2))
         original = rt.texture(_u_inputTex, localUV)
-        baseUV = rt.copy_decl(localUV, "float")
+        current = rt.copy_decl(original, "float")
         if _u_ridges:
-            ((_vector_write_0_0 := rt.binary("-", rt.f(1.0), rt.swizzle(rt.component_wise("abs", rt.binary("-", rt.binary("*", rt.f(2.0), baseUV, 2, 'float'), rt.f(1.0), 2, 'float'), width=2), "x"), 1, "float")), (_vector_write_0_1 := rt.binary("-", rt.f(1.0), rt.swizzle(rt.component_wise("abs", rt.binary("-", rt.binary("*", rt.f(2.0), baseUV, 2, 'float'), rt.f(1.0), 2, 'float'), width=2), "y"), 1, "float")), baseUV.__setitem__(0, _vector_write_0_0), baseUV.__setitem__(1, _vector_write_0_1), baseUV)[-1]
-        current = rt.texture(_u_inputTex, baseUV)
-        accum = rt.construct(4, rt.binary("-", current, rt.construct_raw(4, rt.f(0.5)), 4, 'float'))
-        weightNormAcc = rt.f(1.0)
+            current[:] = ridge_transform__vec4(current)
+        accum = rt.copy_decl(current, "float")
+        totalWeight = rt.f(1.0)
         weight = rt.f(0.5)
         scale = rt.f(2.0)
         iters = rt.component_wise("clamp", _u_iterations, rt.i(1), rt.i(8), width=1)
@@ -48,15 +50,14 @@ def run_pixel(ctx, out):
             warpedGlobalUV = rt.construct(2, rt.binary("*", globalUV, scale, 2, 'float'))
             wrappedGlobalUV = applyWrap__vec2(warpedGlobalUV)
             sampledLocalUV = rt.component_wise("fract", rt.fdiv(rt.binary("-", rt.binary("*", wrappedGlobalUV, _u_fullResolution, 2, 'float'), _u_tileOffset, 2, 'float'), rt.construct_raw(2, rt.construct(2, dims)), 2), width=2)
-            scaledUVv = rt.copy_decl(sampledLocalUV, "float")
+            scaled = rt.texture(_u_inputTex, sampledLocalUV)
             if _u_ridges:
-                ((_vector_write_1_0 := rt.binary("-", rt.f(1.0), rt.swizzle(rt.component_wise("abs", rt.binary("-", rt.binary("*", rt.f(2.0), scaledUVv, 2, 'float'), rt.f(1.0), 2, 'float'), width=2), "x"), 1, "float")), (_vector_write_1_1 := rt.binary("-", rt.f(1.0), rt.swizzle(rt.component_wise("abs", rt.binary("-", rt.binary("*", rt.f(2.0), scaledUVv, 2, 'float'), rt.f(1.0), 2, 'float'), width=2), "y"), 1, "float")), scaledUVv.__setitem__(0, _vector_write_1_0), scaledUVv.__setitem__(1, _vector_write_1_1), scaledUVv)[-1]
-            scaled = rt.texture(_u_inputTex, scaledUVv)
-            accum[:] = rt.binary("+", accum, rt.binary("*", rt.binary("-", scaled, rt.construct_raw(4, rt.f(0.5)), 4, 'float'), weight, 4, 'float'), 4, "float")
-            weightNormAcc = rt.binary("+", weightNormAcc, rt.binary("*", weight, weight, 1, "float"), 1, "float")
+                scaled[:] = ridge_transform__vec4(scaled)
+            accum[:] = rt.binary("+", accum, rt.binary("*", scaled, weight, 4, 'float'), 4, "float")
+            totalWeight = rt.binary("+", totalWeight, weight, 1, "float")
             scale = rt.binary("*", scale, rt.f(2.0), 1, "float")
             weight = rt.binary("*", weight, rt.f(0.5), 1, "float")
-        result = rt.component_wise("clamp", rt.binary("+", rt.construct_raw(4, rt.f(0.5)), rt.binary("/", accum, rt.component_wise("sqrt", rt.component_wise("max", weightNormAcc, rt.f(1e-12), width=1), width=1), 4, 'float'), 4, 'float'), rt.f(0.0), rt.f(1.0), width=4)
+        result = rt.construct(4, rt.binary("/", accum, totalWeight, 4, 'float'))
         g.fragColor[:] = rt.construct(4, rt.component_wise("mix", rt.swizzle(original, "rgb"), rt.swizzle(result, "rgb"), _u_alpha, width=3), rt.f(1.0))
     main__void()
     _c = g.fragColor
