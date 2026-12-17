@@ -1,7 +1,7 @@
 {
   "provenance": {
     "source": "shaders.noisedeck.app CDN",
-    "version": "2.0.0-pre.23",
+    "version": "2.0.0-pre.27",
     "base": "https://shaders.noisedeck.app"
   },
   "effects": {
@@ -15630,7 +15630,7 @@
       ],
       "tiling": "exact",
       "loopLevel": "exact",
-      "starter": false
+      "starter": true
     },
     "mixer/coalesce": {
       "namespace": "mixer",

@@ -18,17 +18,56 @@ def run_pixel(ctx, out):
     g.TAU = rt.f(6.283185307179586)
     g.INV_THREE = rt.f(0.3333333333333333)
     g.fragColor = rt.construct(4, 0.0)
+    def nm_hash_u32__uint(u):
+        state = rt.binary("+", rt.binary("*", u, rt.i(747796405), 1, "uint"), rt.i(2891336453), 1, "uint")
+        word = rt.binary("*", rt.binary("^", rt.binary(">>", state, rt.binary("+", rt.binary(">>", state, rt.i(28), 1, "uint"), rt.i(4), 1, "uint"), 1, "uint"), state, 1, "uint"), rt.i(277803737), 1, "uint")
+        return rt.binary("^", rt.binary(">>", word, rt.i(22), 1, "uint"), word, 1, "uint")
+    def nm_hash_uvec2__uvec2(v):
+        v = rt.copy(v, "uint")
+        return nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "x"), nm_hash_u32__uint(rt.swizzle(v, "y")), 1, "uint"))
+    def nm_hash_uvec3__uvec3(v):
+        v = rt.copy(v, "uint")
+        return nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "x"), nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "y"), nm_hash_u32__uint(rt.swizzle(v, "z")), 1, "uint")), 1, "uint"))
+    def nm_hash_uvec4__uvec4(v):
+        v = rt.copy(v, "uint")
+        return nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "x"), nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "y"), nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "z"), nm_hash_u32__uint(rt.swizzle(v, "w")), 1, "uint")), 1, "uint")), 1, "uint"))
+    def nm_pcg3d__uvec3(v):
+        v = rt.copy(v, "uint")
+        v[:] = rt.binary("+", rt.binary("*", v, rt.i(1664525), 3, "uint"), rt.i(1013904223), 3, "uint")
+        v = rt.assign_swizzle(v, "x", rt.binary("+", rt.swizzle(v, "x"), rt.binary("*", rt.swizzle(v, "y"), rt.swizzle(v, "z"), 1, "uint"), 1, "uint"))
+        v = rt.assign_swizzle(v, "y", rt.binary("+", rt.swizzle(v, "y"), rt.binary("*", rt.swizzle(v, "z"), rt.swizzle(v, "x"), 1, "uint"), 1, "uint"))
+        v = rt.assign_swizzle(v, "z", rt.binary("+", rt.swizzle(v, "z"), rt.binary("*", rt.swizzle(v, "x"), rt.swizzle(v, "y"), 1, "uint"), 1, "uint"))
+        v[:] = rt.binary("^", v, rt.binary(">>", v, rt.i(16), 3, "uint"), 3, "uint")
+        v = rt.assign_swizzle(v, "x", rt.binary("+", rt.swizzle(v, "x"), rt.binary("*", rt.swizzle(v, "y"), rt.swizzle(v, "z"), 1, "uint"), 1, "uint"))
+        v = rt.assign_swizzle(v, "y", rt.binary("+", rt.swizzle(v, "y"), rt.binary("*", rt.swizzle(v, "z"), rt.swizzle(v, "x"), 1, "uint"), 1, "uint"))
+        v = rt.assign_swizzle(v, "z", rt.binary("+", rt.swizzle(v, "z"), rt.binary("*", rt.swizzle(v, "x"), rt.swizzle(v, "y"), 1, "uint"), 1, "uint"))
+        return v
+    def nm_hash_to_unorm__uint(h):
+        return rt.binary("*", rt.construct(1, rt.binary(">>", h, rt.i(8), 1, "uint")), rt.f(5.960464477539063e-08), 1, "float")
+    def nm_seed_u32__int(seed):
+        return rt.construct(1, seed, base="uint")
+    def nm_rand_u32__uint_uint(seed, index):
+        return nm_hash_uvec2__uvec2(rt.construct(2, seed, index, base="uint"))
+    def nm_rand_f32__uint_uint(seed, index):
+        return nm_hash_to_unorm__uint(nm_rand_u32__uint_uint(seed, index))
+    def nm_lattice_i32__float(x):
+        return rt.construct(1, rt.component_wise("floor", x, width=1), base="int")
+    def nm_lattice_ivec2__vec2(p):
+        p = rt.copy(p, "float")
+        return rt.construct(2, rt.component_wise("floor", p, width=2), base="int")
+    def nm_lattice_ivec3__vec3(p):
+        p = rt.copy(p, "float")
+        return rt.construct(3, rt.component_wise("floor", p, width=3), base="int")
+    def nm_cell_hash2__ivec2_uint(cell, seed):
+        cell = rt.copy(cell, "int")
+        return nm_hash_uvec3__uvec3(rt.construct(3, rt.construct(1, rt.swizzle(cell, "x"), base="uint"), rt.construct(1, rt.swizzle(cell, "y"), base="uint"), seed, base="uint"))
+    def nm_cell_hash3__ivec3_uint(cell, seed):
+        cell = rt.copy(cell, "int")
+        return nm_hash_uvec4__uvec4(rt.construct(4, rt.construct(1, rt.swizzle(cell, "x"), base="uint"), rt.construct(1, rt.swizzle(cell, "y"), base="uint"), rt.construct(1, rt.swizzle(cell, "z"), base="uint"), seed, base="uint"))
     def as_u32__float(value):
         return rt.construct(1, rt.component_wise("max", value, rt.f(0.0), width=1), base="uint")
     def clamp01__float(value):
         return rt.component_wise("clamp", value, rt.f(0.0), rt.f(1.0), width=1)
-    def random_scalar__float(seed):
-        return rt.component_wise("fract", rt.binary("*", rt.component_wise("sin", seed, width=1), rt.f(43758.5453123), 1, "float"), width=1)
-    def simplex_random__float_float(time, speed):
-        angle = rt.binary("*", time, g.TAU, 1, "float")
-        z = rt.binary("*", rt.component_wise("cos", angle, width=1), speed, 1, "float")
-        w = rt.binary("*", rt.component_wise("sin", angle, width=1), speed, 1, "float")
-        return rt.component_wise("fract", rt.binary("*", rt.component_wise("sin", rt.binary("+", rt.binary("*", z, rt.f(157.0), 1, "float"), rt.binary("*", w, rt.f(113.0), 1, "float"), 1, "float"), width=1), rt.f(43758.5453), 1, "float"), width=1)
     def freq_for_shape__float_float_float(base_freq, width, height):
         freq = rt.component_wise("max", base_freq, rt.f(1.0), width=1)
         width_safe = rt.component_wise("max", width, rt.f(1.0), width=1)
@@ -137,12 +176,18 @@ def run_pixel(ctx, out):
         time_noise = rt.f(0.0)
         time_value = rt.f(0.0)
         scaled_time = rt.f(0.0)
-        if (bool(rt.binary("!=", speed, rt.f(0.0))) and bool(rt.binary("!=", time, rt.f(0.0)))):
+        warped = rt.f(0.0)
+        anchor_s = rt.f(0.0)
+        anchor = rt.f(0.0)
+        if rt.binary("!=", speed, rt.f(0.0)):
             time_seed = rt.construct(3, rt.binary("+", rt.swizzle(base_seed, "x"), rt.f(54.0), 1, "float"), rt.binary("+", rt.swizzle(base_seed, "y"), rt.f(82.0), 1, "float"), rt.binary("+", rt.swizzle(base_seed, "z"), rt.f(124.0), 1, "float"))
             time_noise = simplex_noise__vec3(rt.construct(3, rt.binary("+", rt.swizzle(uv, "x"), rt.swizzle(time_seed, "x"), 1, "float"), rt.binary("+", rt.swizzle(uv, "y"), rt.swizzle(time_seed, "y"), 1, "float"), rt.swizzle(time_seed, "z")))
             time_value = rt.component_wise("clamp", rt.binary("+", rt.binary("*", time_noise, rt.f(0.5), 1, "float"), rt.f(0.5), 1, "float"), rt.f(0.0), rt.f(1.0), width=1)
             scaled_time = rt.binary("*", periodic_value__float_float(time, time_value), speed, 1, "float")
-            value = clamp01__float(periodic_value__float_float(scaled_time, value))
+            warped = clamp01__float(periodic_value__float_float(scaled_time, value))
+            anchor_s = rt.component_wise("sin", rt.binary("*", angle, rt.f(0.5), 1, "float"), width=1)
+            anchor = rt.binary("*", anchor_s, anchor_s, 1, "float")
+            value = rt.binary("+", value, rt.binary("*", rt.binary("-", warped, value, 1, "float"), anchor, 1, "float"), 1, "float")
         return clamp01__float(value)
     def compute_lens_offsets__vec2_float_float_vec2_float_float_float(sample_pos, width, height, freq, time, speed, displacement):
         sample_pos = rt.copy(sample_pos, "float")
@@ -167,25 +212,22 @@ def run_pixel(ctx, out):
         return rt.construct(3, fade__float(rt.swizzle(v, "x")), fade__float(rt.swizzle(v, "y")), fade__float(rt.swizzle(v, "z")))
     def lerp__float_float_float(a, b, t):
         return rt.binary("+", a, rt.binary("*", rt.binary("-", b, a, 1, "float"), t, 1, "float"), 1, "float")
-    def hash3__ivec3_float(coord, seed):
+    def hash3__ivec3_uint(coord, seedU):
         coord = rt.copy(coord, "int")
-        base = rt.construct(3, coord)
-        dot_value = rt.binary("+", rt.dot(base, rt.construct(3, rt.f(12.9898), rt.f(78.233), rt.f(37.719))), rt.binary("*", seed, rt.f(0.001), 1, "float"), 1, "float")
-        return rt.component_wise("fract", rt.binary("*", rt.component_wise("sin", dot_value, width=1), rt.f(43758.5453), 1, "float"), width=1)
-    def value_noise_3d__vec3_float(coord, seed):
+        return nm_hash_to_unorm__uint(nm_cell_hash3__ivec3_uint(coord, seedU))
+    def value_noise_3d__vec3_uint(coord, seedU):
         coord = rt.copy(coord, "float")
-        cell = rt.construct(3, rt.component_wise("floor", coord, width=3))
-        cell_i = rt.construct(3, cell, base="int")
+        cell_i = nm_lattice_ivec3__vec3(coord)
         local = rt.component_wise("fract", coord, width=3)
         smooth_t = fade_vec3__vec3(local)
-        c000 = hash3__ivec3_float(cell_i, seed)
-        c100 = hash3__ivec3_float(rt.binary("+", cell_i, rt.construct(3, rt.i(1), rt.i(0), rt.i(0), base="int"), 3, "int"), seed)
-        c010 = hash3__ivec3_float(rt.binary("+", cell_i, rt.construct(3, rt.i(0), rt.i(1), rt.i(0), base="int"), 3, "int"), seed)
-        c110 = hash3__ivec3_float(rt.binary("+", cell_i, rt.construct(3, rt.i(1), rt.i(1), rt.i(0), base="int"), 3, "int"), seed)
-        c001 = hash3__ivec3_float(rt.binary("+", cell_i, rt.construct(3, rt.i(0), rt.i(0), rt.i(1), base="int"), 3, "int"), seed)
-        c101 = hash3__ivec3_float(rt.binary("+", cell_i, rt.construct(3, rt.i(1), rt.i(0), rt.i(1), base="int"), 3, "int"), seed)
-        c011 = hash3__ivec3_float(rt.binary("+", cell_i, rt.construct(3, rt.i(0), rt.i(1), rt.i(1), base="int"), 3, "int"), seed)
-        c111 = hash3__ivec3_float(rt.binary("+", cell_i, rt.construct(3, rt.i(1), rt.i(1), rt.i(1), base="int"), 3, "int"), seed)
+        c000 = hash3__ivec3_uint(cell_i, seedU)
+        c100 = hash3__ivec3_uint(rt.binary("+", cell_i, rt.construct(3, rt.i(1), rt.i(0), rt.i(0), base="int"), 3, "int"), seedU)
+        c010 = hash3__ivec3_uint(rt.binary("+", cell_i, rt.construct(3, rt.i(0), rt.i(1), rt.i(0), base="int"), 3, "int"), seedU)
+        c110 = hash3__ivec3_uint(rt.binary("+", cell_i, rt.construct(3, rt.i(1), rt.i(1), rt.i(0), base="int"), 3, "int"), seedU)
+        c001 = hash3__ivec3_uint(rt.binary("+", cell_i, rt.construct(3, rt.i(0), rt.i(0), rt.i(1), base="int"), 3, "int"), seedU)
+        c101 = hash3__ivec3_uint(rt.binary("+", cell_i, rt.construct(3, rt.i(1), rt.i(0), rt.i(1), base="int"), 3, "int"), seedU)
+        c011 = hash3__ivec3_uint(rt.binary("+", cell_i, rt.construct(3, rt.i(0), rt.i(1), rt.i(1), base="int"), 3, "int"), seedU)
+        c111 = hash3__ivec3_uint(rt.binary("+", cell_i, rt.construct(3, rt.i(1), rt.i(1), rt.i(1), base="int"), 3, "int"), seedU)
         x00 = lerp__float_float_float(c000, c100, rt.swizzle(smooth_t, "x"))
         x10 = lerp__float_float_float(c010, c110, rt.swizzle(smooth_t, "x"))
         x01 = lerp__float_float_float(c001, c101, rt.swizzle(smooth_t, "x"))
@@ -269,11 +311,14 @@ def run_pixel(ctx, out):
     def apply_vignette__float_float_float_float(value, brightness, mask, alpha):
         edge_mix = rt.component_wise("mix", value, brightness, mask, width=1)
         return rt.component_wise("mix", value, edge_mix, rt.component_wise("clamp", alpha, rt.f(0.0), rt.f(1.0), width=1), width=1)
-    def get_scanline_base_values__float_float(time, speed):
-        time_scaled = rt.binary("*", rt.binary("*", time, speed, 1, "float"), rt.f(0.1), 1, "float")
-        noise_seed = rt.binary("+", rt.f(19.37), rt.binary("*", rt.construct(1, _u_seed), rt.f(31.0), 1, "float"), 1, "float")
-        noise0 = value_noise_3d__vec3_float(rt.construct(3, rt.f(0.0), rt.f(0.0), time_scaled), noise_seed)
-        noise1 = value_noise_3d__vec3_float(rt.construct(3, rt.f(1.0), rt.f(0.0), time_scaled), noise_seed)
+    def get_scanline_base_values__float_float_uint(loop_time, speed, seedU):
+        angle = rt.binary("*", loop_time, g.TAU, 1, "float")
+        radius = rt.binary("*", speed, rt.f(0.1), 1, "float")
+        y_off = rt.binary("*", rt.binary("-", rt.component_wise("cos", angle, width=1), rt.f(1.0), 1, "float"), radius, 1, "float")
+        z_off = rt.binary("*", rt.component_wise("sin", angle, width=1), radius, 1, "float")
+        scan_seed = rt.binary("^", seedU, rt.i(1367130551), 1, "uint")
+        noise0 = value_noise_3d__vec3_uint(rt.construct(3, rt.f(0.0), y_off, z_off), scan_seed)
+        noise1 = value_noise_3d__vec3_uint(rt.construct(3, rt.f(1.0), y_off, z_off), scan_seed)
         return rt.construct(2, noise0, noise1)
     def get_scanline_value_interpolated__float_float_vec2_float(y, height, base_values, pixels_per_bar):
         base_values = rt.copy(base_values, "float")
@@ -318,14 +363,15 @@ def run_pixel(ctx, out):
         fullRes = rt.construct(2, (_u_fullResolution if rt.binary(">", rt.swizzle(_u_fullResolution, "x"), rt.f(0.0)) else _u_resolution))
         width_f = rt.component_wise("max", rt.fdiv(rt.swizzle(fullRes, "x"), rs, 1), rt.f(1.0), width=1)
         height_f = rt.component_wise("max", rt.fdiv(rt.swizzle(fullRes, "y"), rs, 1), rt.f(1.0), width=1)
-        time = _u_time
-        speed = _u_speed
+        loop_time = rt.component_wise("fract", _u_time, width=1)
+        speed_val = _u_speed
+        seedU = nm_seed_u32__int(_u_seed)
         x = rt.fdiv(rt.binary("+", rt.construct(1, rt.swizzle(global_id, "x")), rt.swizzle(_u_tileOffset, "x"), 1, "float"), rs, 1)
         y = rt.fdiv(rt.binary("+", rt.construct(1, rt.swizzle(global_id, "y")), rt.swizzle(_u_tileOffset, "y"), 1, "float"), rs, 1)
         displacement = rt.f(0.0625)
         freq = freq_for_shape__float_float_float(rt.f(2.0), width_f, height_f)
-        base_offsets = compute_lens_offsets__vec2_float_float_vec2_float_float_float(rt.construct(2, x, y), width_f, height_f, freq, time, speed, displacement)
-        scanline_base = get_scanline_base_values__float_float(time, speed)
+        base_offsets = compute_lens_offsets__vec2_float_float_vec2_float_float_float(rt.construct(2, x, y), width_f, height_f, freq, loop_time, speed_val, displacement)
+        scanline_base = get_scanline_base_values__float_float_uint(loop_time, speed_val, seedU)
         ppb = rt.f(2.5)
         scan_value = sample_scanline_bilinear__float_float_float_float_vec2_float(rt.binary("+", x, rt.swizzle(base_offsets, "x"), 1, "float"), rt.binary("+", y, rt.swizzle(base_offsets, "y"), 1, "float"), width_f, height_f, scanline_base, ppb)
         base_sample = rt.texel_fetch(_u_inputTex, rt.construct(2, rt.swizzle(global_id, "xy"), base="int"), rt.i(0))
@@ -333,7 +379,6 @@ def run_pixel(ctx, out):
         alpha = rt.swizzle(base_sample, "w")
         color = rt.component_wise("mix", base_color, rt.binary("*", rt.binary("+", base_color, scan_value, 3, 'float'), scan_value, 3, 'float'), rt.f(0.5), width=3)
         color[:] = rt.component_wise("clamp", color, rt.construct(3, rt.f(0.0)), rt.construct(3, rt.f(1.0)), width=3)
-        seed_base = rt.f(0.0)
         displacement_base = rt.f(0.0)
         simplex_value = rt.f(0.0)
         displacement_pixels = rt.f(0.0)
@@ -361,21 +406,20 @@ def run_pixel(ctx, out):
         vignette_alpha = rt.f(0.0)
         vignette_mask = rt.f(0.0)
         if rt.binary(">=", rt.f(4.0), rt.f(2.5)):
-            seed_base = rt.binary("+", rt.f(17.0), rt.binary("*", rt.construct(1, _u_seed), rt.f(73.0), 1, "float"), 1, "float")
-            displacement_base = rt.binary("+", rt.f(0.0125), rt.binary("*", random_scalar__float(rt.binary("+", seed_base, rt.f(0.37), 1, "float")), rt.f(0.00625), 1, "float"), 1, "float")
-            simplex_value = random_scalar__float(rt.binary("+", seed_base, rt.f(0.73), 1, "float"))
+            displacement_base = rt.binary("+", rt.f(0.0125), rt.binary("*", nm_rand_f32__uint_uint(seedU, rt.i(0)), rt.f(0.00625), 1, "float"), 1, "float")
+            simplex_value = nm_rand_f32__uint_uint(seedU, rt.i(1))
             displacement_pixels = rt.binary("*", rt.binary("*", displacement_base, width_f, 1, "float"), simplex_value, 1, "float")
             singularity = compute_singularity__float_float_float_float(x, y, width_f, height_f)
             aber_mask = rt.component_wise("pow", singularity, rt.f(3.0), width=1)
             gradient = rt.component_wise("clamp", rt.fdiv(x, rt.binary("-", width_f, rt.f(1.0), 1, "float"), 1), rt.f(0.0), rt.f(1.0), width=1)
-            hue_shift = rt.binary("-", rt.binary("*", random_scalar__float(rt.binary("+", seed_base, rt.f(1.91), 1, "float")), rt.f(0.25), 1, "float"), rt.f(0.125), 1, "float")
+            hue_shift = rt.binary("-", rt.binary("*", nm_rand_f32__uint_uint(seedU, rt.i(2)), rt.f(0.25), 1, "float"), rt.f(0.125), 1, "float")
             red_x = rt.component_wise("min", rt.binary("+", x, displacement_pixels, 1, "float"), rt.binary("-", width_f, rt.f(1.0), 1, "float"), width=1)
             red_x = blend_linear__float_float_float(red_x, x, gradient)
             red_sample_x = blend_cosine__float_float_float(x, red_x, aber_mask)
             red_sample_global_x = rt.binary("*", red_sample_x, _u_renderScale, 1, "float")
             red_sample_local_x = rt.binary("-", red_sample_global_x, rt.swizzle(_u_tileOffset, "x"), 1, "float")
             red_base_col = rt.swizzle(rt.texel_fetch(_u_inputTex, rt.construct(2, rt.construct(1, red_sample_local_x, base="int"), rt.construct(1, rt.swizzle(global_id, "y"), base="int"), base="int"), rt.i(0)), "xyz")
-            red_offsets = compute_lens_offsets__vec2_float_float_vec2_float_float_float(rt.construct(2, red_sample_x, y), width_f, height_f, freq, time, speed, displacement)
+            red_offsets = compute_lens_offsets__vec2_float_float_vec2_float_float_float(rt.construct(2, red_sample_x, y), width_f, height_f, freq, loop_time, speed_val, displacement)
             red_scan_val = sample_scanline_bilinear__float_float_float_float_vec2_float(rt.binary("+", red_sample_x, rt.swizzle(red_offsets, "x"), 1, "float"), rt.binary("+", y, rt.swizzle(red_offsets, "y"), 1, "float"), width_f, height_f, scanline_base, ppb)
             red_blended = rt.component_wise("mix", red_base_col, rt.binary("*", rt.binary("+", red_base_col, red_scan_val, 3, 'float'), red_scan_val, 3, 'float'), rt.f(0.5), width=3)
             green_blended = rt.copy_decl(color, "float")
@@ -385,13 +429,13 @@ def run_pixel(ctx, out):
             blue_sample_global_x = rt.binary("*", blue_sample_x, _u_renderScale, 1, "float")
             blue_sample_local_x = rt.binary("-", blue_sample_global_x, rt.swizzle(_u_tileOffset, "x"), 1, "float")
             blue_base_col = rt.swizzle(rt.texel_fetch(_u_inputTex, rt.construct(2, rt.construct(1, blue_sample_local_x, base="int"), rt.construct(1, rt.swizzle(global_id, "y"), base="int"), base="int"), rt.i(0)), "xyz")
-            blue_offsets = compute_lens_offsets__vec2_float_float_vec2_float_float_float(rt.construct(2, blue_sample_x, y), width_f, height_f, freq, time, speed, displacement)
+            blue_offsets = compute_lens_offsets__vec2_float_float_vec2_float_float_float(rt.construct(2, blue_sample_x, y), width_f, height_f, freq, loop_time, speed_val, displacement)
             blue_scan_val = sample_scanline_bilinear__float_float_float_float_vec2_float(rt.binary("+", blue_sample_x, rt.swizzle(blue_offsets, "x"), 1, "float"), rt.binary("+", y, rt.swizzle(blue_offsets, "y"), 1, "float"), width_f, height_f, scanline_base, ppb)
             blue_blended = rt.component_wise("mix", blue_base_col, rt.binary("*", rt.binary("+", blue_base_col, blue_scan_val, 3, 'float'), blue_scan_val, 3, 'float'), rt.f(0.5), width=3)
             (color.__setitem__(0, rt.swizzle(adjust_hue__vec3_float(red_blended, hue_shift), "r")), color.__setitem__(1, rt.swizzle(adjust_hue__vec3_float(green_blended, hue_shift), "g")), color.__setitem__(2, rt.swizzle(adjust_hue__vec3_float(blue_blended, hue_shift), "b")), color)[-1]
             color[:] = adjust_hue__vec3_float(color, rt.unary("-", hue_shift))
             color[:] = adjust_saturation__vec3_float(color, rt.f(1.125))
-            vignette_alpha = rt.binary("*", random_scalar__float(rt.binary("+", seed_base, rt.f(3.17), 1, "float")), rt.f(0.175), 1, "float")
+            vignette_alpha = rt.binary("*", nm_rand_f32__uint_uint(seedU, rt.i(3)), rt.f(0.175), 1, "float")
             vignette_mask = singularity
             color = rt.assign_swizzle(color, "x", apply_vignette__float_float_float_float(rt.swizzle(color, "x"), rt.f(0.0), vignette_mask, vignette_alpha))
             color = rt.assign_swizzle(color, "y", apply_vignette__float_float_float_float(rt.swizzle(color, "y"), rt.f(0.0), vignette_mask, vignette_alpha))

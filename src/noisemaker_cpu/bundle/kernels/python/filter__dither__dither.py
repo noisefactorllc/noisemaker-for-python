@@ -180,7 +180,20 @@ def run_pixel(ctx, out):
         if rt.binary("==", x, rt.i(6)):
             return rt.f(0.828125)
         return rt.f(0.328125)
-    def pcg__uvec3(v):
+    def nm_hash_u32__uint(u):
+        state = rt.binary("+", rt.binary("*", u, rt.i(747796405), 1, "uint"), rt.i(2891336453), 1, "uint")
+        word = rt.binary("*", rt.binary("^", rt.binary(">>", state, rt.binary("+", rt.binary(">>", state, rt.i(28), 1, "uint"), rt.i(4), 1, "uint"), 1, "uint"), state, 1, "uint"), rt.i(277803737), 1, "uint")
+        return rt.binary("^", rt.binary(">>", word, rt.i(22), 1, "uint"), word, 1, "uint")
+    def nm_hash_uvec2__uvec2(v):
+        v = rt.copy(v, "uint")
+        return nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "x"), nm_hash_u32__uint(rt.swizzle(v, "y")), 1, "uint"))
+    def nm_hash_uvec3__uvec3(v):
+        v = rt.copy(v, "uint")
+        return nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "x"), nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "y"), nm_hash_u32__uint(rt.swizzle(v, "z")), 1, "uint")), 1, "uint"))
+    def nm_hash_uvec4__uvec4(v):
+        v = rt.copy(v, "uint")
+        return nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "x"), nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "y"), nm_hash_u32__uint(rt.binary("^", rt.swizzle(v, "z"), nm_hash_u32__uint(rt.swizzle(v, "w")), 1, "uint")), 1, "uint")), 1, "uint"))
+    def nm_pcg3d__uvec3(v):
         v = rt.copy(v, "uint")
         (v.__setitem__(0, rt.binary("+", rt.binary("*", rt.swizzle(v, "x"), rt.i(1664525), 1, "uint"), rt.i(1013904223), 1, "uint")), v.__setitem__(1, rt.binary("+", rt.binary("*", rt.swizzle(v, "y"), rt.i(1664525), 1, "uint"), rt.i(1013904223), 1, "uint")), v.__setitem__(2, rt.binary("+", rt.binary("*", rt.swizzle(v, "z"), rt.i(1664525), 1, "uint"), rt.i(1013904223), 1, "uint")), v)[-1]
         v = rt.assign_swizzle(v, "x", rt.binary("+", rt.swizzle(v, "x"), rt.binary("*", rt.swizzle(v, "y"), rt.swizzle(v, "z"), 1, "uint"), 1, "uint"))
@@ -191,10 +204,32 @@ def run_pixel(ctx, out):
         v = rt.assign_swizzle(v, "y", rt.binary("+", rt.swizzle(v, "y"), rt.binary("*", rt.swizzle(v, "z"), rt.swizzle(v, "x"), 1, "uint"), 1, "uint"))
         v = rt.assign_swizzle(v, "z", rt.binary("+", rt.swizzle(v, "z"), rt.binary("*", rt.swizzle(v, "x"), rt.swizzle(v, "y"), 1, "uint"), 1, "uint"))
         return v
-    def hash__vec2(p):
+    def nm_hash_to_unorm__uint(h):
+        return rt.binary("*", rt.construct(1, rt.binary(">>", h, rt.i(8), 1, "uint")), rt.f(5.960464477539063e-08), 1, "float")
+    def nm_seed_u32__int(seed):
+        return rt.construct(1, seed, base="uint")
+    def nm_rand_u32__uint_uint(seed, index):
+        return nm_hash_uvec2__uvec2(rt.construct(2, seed, index, base="uint"))
+    def nm_rand_f32__uint_uint(seed, index):
+        return nm_hash_to_unorm__uint(nm_rand_u32__uint_uint(seed, index))
+    def nm_lattice_i32__float(x):
+        return rt.construct(1, rt.component_wise("floor", x, width=1), base="int")
+    def nm_lattice_ivec2__vec2(p):
         p = rt.copy(p, "float")
-        v = pcg__uvec3(rt.construct(3, rt.construct(1, (rt.binary("*", rt.swizzle(p, "x"), rt.f(2.0), 1, "float") if rt.binary(">=", rt.swizzle(p, "x"), rt.f(0.0)) else rt.binary("+", rt.binary("*", rt.unary("-", rt.swizzle(p, "x")), rt.f(2.0), 1, "float"), rt.f(1.0), 1, "float")), base="uint"), rt.construct(1, (rt.binary("*", rt.swizzle(p, "y"), rt.f(2.0), 1, "float") if rt.binary(">=", rt.swizzle(p, "y"), rt.f(0.0)) else rt.binary("+", rt.binary("*", rt.unary("-", rt.swizzle(p, "y")), rt.f(2.0), 1, "float"), rt.f(1.0), 1, "float")), base="uint"), rt.i(0), base="uint"))
-        return rt.binary("/", rt.construct(1, rt.swizzle(v, "x")), rt.construct(1, rt.i(4294967295)), 1, "float")
+        return rt.construct(2, rt.component_wise("floor", p, width=2), base="int")
+    def nm_lattice_ivec3__vec3(p):
+        p = rt.copy(p, "float")
+        return rt.construct(3, rt.component_wise("floor", p, width=3), base="int")
+    def nm_cell_hash2__ivec2_uint(cell, seed):
+        cell = rt.copy(cell, "int")
+        return nm_hash_uvec3__uvec3(rt.construct(3, rt.construct(1, rt.swizzle(cell, "x"), base="uint"), rt.construct(1, rt.swizzle(cell, "y"), base="uint"), seed, base="uint"))
+    def nm_cell_hash3__ivec3_uint(cell, seed):
+        cell = rt.copy(cell, "int")
+        return nm_hash_uvec4__uvec4(rt.construct(4, rt.construct(1, rt.swizzle(cell, "x"), base="uint"), rt.construct(1, rt.swizzle(cell, "y"), base="uint"), rt.construct(1, rt.swizzle(cell, "z"), base="uint"), seed, base="uint"))
+    def hash__ivec2_uint(cell, phaseBits):
+        cell = rt.copy(cell, "int")
+        folded = rt.construct(3, rt.construct(1, (rt.binary("*", rt.swizzle(cell, "x"), rt.i(2), 1, "int") if rt.binary(">=", rt.swizzle(cell, "x"), rt.i(0)) else rt.binary("+", rt.binary("*", rt.unary("-", rt.swizzle(cell, "x")), rt.i(2), 1, "int"), rt.i(1), 1, "int")), base="uint"), rt.construct(1, (rt.binary("*", rt.swizzle(cell, "y"), rt.i(2), 1, "int") if rt.binary(">=", rt.swizzle(cell, "y"), rt.i(0)) else rt.binary("+", rt.binary("*", rt.unary("-", rt.swizzle(cell, "y")), rt.i(2), 1, "int"), rt.i(1), 1, "int")), base="uint"), phaseBits, base="uint")
+        return rt.binary("/", rt.construct(1, rt.swizzle(nm_pcg3d__uvec3(folded), "x")), rt.construct(1, rt.i(4294967295)), 1, "float")
     def dotPattern__vec2_float(uv, scale):
         uv = rt.copy(uv, "float")
         p = rt.construct(2, rt.binary("*", uv, scale, 2, 'float'))
@@ -216,6 +251,7 @@ def run_pixel(ctx, out):
         scaledCoord = rt.component_wise("floor", rt.binary("/", pixelCoord, scale, 2, 'float'), width=2)
         x = rt.construct(1, rt.swizzle(scaledCoord, "x"), base="int")
         y = rt.construct(1, rt.swizzle(scaledCoord, "y"), base="int")
+        phase = rt.f(0.0)
         if rt.binary("==", type, g.DITHER_BAYER_2X2):
             return rt.mat_col(g.bayer2x2, rt.binary("&", y, rt.i(1), 1, "int"), 4)[int(rt.binary("&", x, rt.i(1), 1, "int"))]
         else:
@@ -235,7 +271,8 @@ def run_pixel(ctx, out):
                                 return crosshatchPattern__vec2_float(pixelCoord, rt.binary("/", rt.f(1.0), rt.binary("*", rt.f(8.0), scale, 1, "float"), 1, "float"))
                             else:
                                 if rt.binary("==", type, g.DITHER_NOISE):
-                                    return hash__vec2(rt.construct(2, rt.binary("+", scaledCoord, rt.binary("*", _u_time, rt.f(0.001), 1, "float"), 2, 'float')))
+                                    phase = rt.component_wise("fract", _u_time, width=1)
+                                    return hash__ivec2_uint(rt.construct(2, scaledCoord, base="int"), rt.float_bits_to_uint(rt.binary("*", phase, rt.f(0.001), 1, "float")))
         return rt.f(0.5)
     def quantizeWithDither__vec3_float_float_float(color, levels, ditherValue, thresh):
         color = rt.copy(color, "float")
@@ -350,7 +387,7 @@ def run_pixel(ctx, out):
         return rt.f(0.25)
     def fsSeedNoise__ivec2_int(blockOrigin, lane):
         blockOrigin = rt.copy(blockOrigin, "int")
-        v = pcg__uvec3(rt.construct(3, rt.construct(1, rt.binary("+", rt.swizzle(blockOrigin, "x"), rt.i(1), 1, "int"), base="uint"), rt.construct(1, rt.binary("+", rt.swizzle(blockOrigin, "y"), rt.i(1), 1, "int"), base="uint"), rt.construct(1, rt.binary("+", lane, rt.i(1), 1, "int"), base="uint"), base="uint"))
+        v = nm_pcg3d__uvec3(rt.construct(3, rt.construct(1, rt.binary("+", rt.swizzle(blockOrigin, "x"), rt.i(1), 1, "int"), base="uint"), rt.construct(1, rt.binary("+", rt.swizzle(blockOrigin, "y"), rt.i(1), 1, "int"), base="uint"), rt.construct(1, rt.binary("+", lane, rt.i(1), 1, "int"), base="uint"), base="uint"))
         return rt.construct(3, rt.binary("-", rt.binary("/", rt.construct_raw(3, rt.construct(3, v)), rt.construct(1, rt.i(4294967295)), 3, 'float'), rt.f(0.5), 3, 'float'))
     def fsFetchCell__ivec2_float_ivec2(cell, cellSize, texSize):
         cell = rt.copy(cell, "int")
@@ -366,7 +403,7 @@ def run_pixel(ctx, out):
         blockOrigin = rt.binary("*", rt.binary("/", cell, g.FS_BLOCK, 2, "int"), g.FS_BLOCK, 2, "int")
         lx = rt.binary("-", rt.swizzle(cell, "x"), rt.swizzle(blockOrigin, "x"), 1, "int")
         ly = rt.binary("-", rt.swizzle(cell, "y"), rt.swizzle(blockOrigin, "y"), 1, "int")
-        jitterHash = pcg__uvec3(rt.construct(3, rt.construct(1, rt.binary("+", rt.swizzle(blockOrigin, "x"), rt.i(1), 1, "int"), base="uint"), rt.construct(1, rt.binary("+", rt.swizzle(blockOrigin, "y"), rt.i(1), 1, "int"), base="uint"), rt.i(1367130551), base="uint"))
+        jitterHash = nm_pcg3d__uvec3(rt.construct(3, rt.construct(1, rt.binary("+", rt.swizzle(blockOrigin, "x"), rt.i(1), 1, "int"), base="uint"), rt.construct(1, rt.binary("+", rt.swizzle(blockOrigin, "y"), rt.i(1), 1, "int"), base="uint"), rt.i(1367130551), base="uint"))
         apronX = rt.binary("+", g.FS_APRON_MIN, rt.construct(1, rt.binary("%", rt.swizzle(jitterHash, "x"), rt.construct(1, rt.binary("+", rt.binary("-", g.FS_APRON_MAX, g.FS_APRON_MIN, 1, "int"), rt.i(1), 1, "int"), base="uint"), 1, "uint"), base="int"), 1, "int")
         apronY = rt.binary("+", g.FS_APRON_MIN, rt.construct(1, rt.binary("%", rt.swizzle(jitterHash, "y"), rt.construct(1, rt.binary("+", rt.binary("-", g.FS_APRON_MAX, g.FS_APRON_MIN, 1, "int"), rt.i(1), 1, "int"), base="uint"), 1, "uint"), base="int"), 1, "int")
         stepScale = fsScale__void()

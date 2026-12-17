@@ -17,9 +17,13 @@ def run_pixel(ctx, out):
         uv = rt.construct(2, rt.fdiv(rt.swizzle(ctx.frag_coord, "xy"), rt.construct_raw(2, rt.construct(2, texSize)), 2))
         color = rt.texture(_u_inputTex, uv)
         fw = rt.construct(3, 0.0)
+        hard = rt.construct(3, 0.0)
+        soft = rt.construct(3, 0.0)
         if _u_antialias:
             fw = rt.fwidth(rt.swizzle(color, "rgb"))
-            color = rt.assign_swizzle(color, "rgb", rt.component_wise("smoothstep", rt.binary("-", _u_threshold, rt.binary("*", fw, rt.f(0.5), 3, 'float'), 3, 'float'), rt.binary("+", _u_threshold, rt.binary("*", fw, rt.f(0.5), 3, 'float'), 3, 'float'), rt.swizzle(color, "rgb"), width=3))
+            hard = rt.component_wise("step", rt.construct(3, _u_threshold), rt.swizzle(color, "rgb"), width=3)
+            soft = rt.component_wise("smoothstep", rt.binary("-", _u_threshold, rt.binary("*", fw, rt.f(0.5), 3, 'float'), 3, 'float'), rt.binary("+", _u_threshold, rt.binary("*", fw, rt.f(0.5), 3, 'float'), 3, 'float'), rt.swizzle(color, "rgb"), width=3)
+            color = rt.assign_swizzle(color, "rgb", rt.component_wise("mix", hard, soft, rt.component_wise("greaterThan", fw, rt.construct(3, rt.f(0.0)), width=3), width=3))
         else:
             color = rt.assign_swizzle(color, "rgb", rt.component_wise("step", _u_threshold, rt.swizzle(color, "rgb"), width=3))
         g.fragColor[:] = color

@@ -46,7 +46,8 @@ def run_pixel(ctx, out):
         remappedUV = rt.construct(2, rt.binary("+", rt.binary("*", rawUV, s, 2, 'float'), _u_offset, 2, 'float'))
         remappedUV[:] = applyWrap__vec2_int(remappedUV, _u_wrap)
         sampleUV = rt.construct(2, rt.fdiv(rt.binary("-", rt.binary("*", remappedUV, _u_fullResolution, 2, 'float'), _u_tileOffset, 2, 'float'), _u_resolution, 2))
-        sampleUV[:] = rt.component_wise("fract", sampleUV, width=2)
+        if rt.binary("==", _u_wrap, rt.i(2)):
+            sampleUV[:] = rt.component_wise("fract", sampleUV, width=2)
         result = rt.construct(4, 0.0)
         if rt.binary("==", sampleFromB, rt.i(1)):
             result[:] = rt.texture(_u_tex, sampleUV)

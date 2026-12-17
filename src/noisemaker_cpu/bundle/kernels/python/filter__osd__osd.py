@@ -99,12 +99,14 @@ def run_pixel(ctx, out):
             glyph_idx = rt.trunc_scalar_div(rt.binary("/", lx, cell_stride, 1, "int"))
             within_glyph_x = rt.binary("-", lx, rt.binary("*", glyph_idx, cell_stride, 1, "int"), 1, "int")
             local_y = 0
+            phase = rt.f(0.0)
             time_cell = 0
             digit_hash = 0
             digit = 0
             if (bool(rt.binary("<", within_glyph_x, CELL_W)) and bool(rt.binary("<", glyph_idx, glyph_count))):
                 local_y = rt.binary("-", rt.binary("-", CELL_H, rt.i(1), 1, "int"), ly, 1, "int")
-                time_cell = rt.construct(1, rt.component_wise("floor", rt.binary("*", _u_time, rt.component_wise("max", _u_speed, rt.f(0.001), width=1), 1, "float"), width=1), base="int")
+                phase = rt.component_wise("fract", _u_time, width=1)
+                time_cell = rt.construct(1, rt.component_wise("floor", rt.binary("*", phase, rt.component_wise("max", _u_speed, rt.f(0.001), width=1), 1, "float"), width=1), base="int")
                 digit_hash = hash3__uint_uint_uint(base_seed, rt.construct(1, glyph_idx, base="uint"), rt.construct(1, time_cell, base="uint"))
                 digit = rt.construct(1, rt.binary("%", digit_hash, rt.i(10), 1, "uint"), base="int")
                 mask = sample_glyph__int_int_int_int(digit, within_glyph_x, local_y, iScale)

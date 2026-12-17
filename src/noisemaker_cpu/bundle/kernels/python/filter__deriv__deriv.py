@@ -27,7 +27,7 @@ def run_pixel(ctx, out):
         bottom = desaturate__vec3(rt.swizzle(rt.texture(_u_inputTex, rt.binary("+", localUV, rt.binary("*", rt.construct_raw(2, rt.f(0.0), radiusPixels), texelSize, 2, 'float'), 2, 'float')), "rgb"))
         dx = rt.construct(3, rt.binary("-", center, right, 3, 'float'))
         dy = rt.construct(3, rt.binary("-", center, bottom, 3, 'float'))
-        dist = rt.binary("*", rt.distance(dx, dy), rt.f(2.5), 1, "float")
+        dist = rt.construct(3, rt.binary("*", rt.component_wise("sqrt", rt.binary("+", rt.binary("*", dx, dx, 3, 'float'), rt.binary("*", dy, dy, 3, 'float'), 3, 'float'), width=3), rt.f(2.5), 3, 'float'))
         g.fragColor[:] = rt.construct(4, rt.component_wise("clamp", rt.binary("*", rt.swizzle(color, "rgb"), dist, 3, 'float'), rt.f(0.0), rt.f(1.0), width=3), rt.swizzle(color, "a"))
     main__void()
     _c = g.fragColor

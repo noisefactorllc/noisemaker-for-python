@@ -303,25 +303,22 @@ def run_pixel(ctx, out):
     def main__void():
         base_color = rt.texture(_u_inputTex, ctx.uv)
         dims = rt.construct(2, rt.texture_size(_u_inputTex))
-        pixel_step = rt.construct(2, rt.fdiv(rt.f(1.0), dims, 2))
+        globalDims = rt.construct(2, (_u_fullResolution if rt.binary(">", rt.swizzle(_u_fullResolution, "x"), rt.f(0.0)) else dims))
+        globalPixel = rt.construct(2, rt.binary("+", rt.swizzle(ctx.frag_coord, "xy"), _u_tileOffset, 2, 'float'))
         a = rt.component_wise("clamp", _u_alpha, rt.f(0.0), rt.f(1.0), width=1)
         if rt.binary("<=", a, rt.f(0.0)):
             g.fragColor[:] = base_color
             return
-        globalDims = rt.construct(2, 0.0)
-        globalPixel = rt.construct(2, 0.0)
         materialMotion = rt.f(0.0)
         r = rt.f(0.0)
         material = rt.construct(3, 0.0)
         if rt.binary(">=", _u_MODE, rt.i(5)):
-            globalDims = rt.construct(2, (_u_fullResolution if rt.binary(">", rt.swizzle(_u_fullResolution, "x"), rt.f(0.0)) else dims))
-            globalPixel = rt.construct(2, rt.binary("+", rt.swizzle(ctx.frag_coord, "xy"), _u_tileOffset, 2, 'float'))
             materialMotion = rt.binary("*", _u_time, rt.construct(1, g.Z_LOOP), 1, "float")
-            r = shape_material__float(material_value__vec2_vec2_vec2_float_uint(globalPixel, globalDims, ctx.uv, materialMotion, rt.i(305441741)))
+            r = shape_material__float(material_value__vec2_vec2_vec2_float_uint(globalPixel, dims, ctx.uv, materialMotion, rt.i(305441741)))
             material = rt.construct(3, r)
             if (not (_u_mono)):
-                material = rt.assign_swizzle(material, "g", shape_material__float(material_value__vec2_vec2_vec2_float_uint(globalPixel, globalDims, ctx.uv, materialMotion, rt.i(1757159915))))
-                material = rt.assign_swizzle(material, "b", shape_material__float(material_value__vec2_vec2_vec2_float_uint(globalPixel, globalDims, ctx.uv, materialMotion, rt.i(48610963))))
+                material = rt.assign_swizzle(material, "g", shape_material__float(material_value__vec2_vec2_vec2_float_uint(globalPixel, dims, ctx.uv, materialMotion, rt.i(1757159915))))
+                material = rt.assign_swizzle(material, "b", shape_material__float(material_value__vec2_vec2_vec2_float_uint(globalPixel, dims, ctx.uv, materialMotion, rt.i(48610963))))
             g.fragColor[:] = rt.construct(4, rt.component_wise("clamp", rt.component_wise("mix", rt.swizzle(base_color, "rgb"), material, a, width=3), rt.f(0.0), rt.f(1.0), width=3), rt.swizzle(base_color, "a"))
             return
         freq_scale = rt.f(0.0)
@@ -329,13 +326,15 @@ def run_pixel(ctx, out):
             freq_scale = rt.f(48.0)
         else:
             freq_scale = rt.f(24.0)
-        base_freq = freq_for_shape__float_vec2(rt.binary("*", freq_scale, rt.binary("-", rt.f(10.01), _u_scale, 1, "float"), 1, "float"), dims)
+        base_freq = freq_for_shape__float_vec2(rt.binary("*", freq_scale, rt.binary("-", rt.f(10.01), _u_scale, 1, "float"), 1, "float"), globalDims)
         motion = rt.binary("*", _u_time, rt.construct(1, g.Z_LOOP), 1, "float")
-        h_center = height_field__vec2_vec2_float(ctx.uv, base_freq, motion)
-        h_right = height_field__vec2_vec2_float(rt.construct(2, rt.binary("+", ctx.uv, rt.construct_raw(2, rt.swizzle(pixel_step, "x"), rt.f(0.0)), 2, 'float')), base_freq, motion)
-        h_left = height_field__vec2_vec2_float(rt.construct(2, rt.binary("-", ctx.uv, rt.construct_raw(2, rt.swizzle(pixel_step, "x"), rt.f(0.0)), 2, 'float')), base_freq, motion)
-        h_up = height_field__vec2_vec2_float(rt.construct(2, rt.binary("+", ctx.uv, rt.construct_raw(2, rt.f(0.0), rt.swizzle(pixel_step, "y")), 2, 'float')), base_freq, motion)
-        h_down = height_field__vec2_vec2_float(rt.construct(2, rt.binary("-", ctx.uv, rt.construct_raw(2, rt.f(0.0), rt.swizzle(pixel_step, "y")), 2, 'float')), base_freq, motion)
+        globalUV = rt.construct(2, (ctx.uv if (bool(rt.binary("==", _u_tileOffset, rt.construct(2, rt.f(0.0)))) and bool(rt.binary("==", globalDims, dims))) else rt.fdiv(globalPixel, globalDims, 2)))
+        pixel_step = rt.construct(2, rt.fdiv(rt.f(1.0), globalDims, 2))
+        h_center = height_field__vec2_vec2_float(globalUV, base_freq, motion)
+        h_right = height_field__vec2_vec2_float(rt.construct(2, rt.binary("+", globalUV, rt.construct_raw(2, rt.swizzle(pixel_step, "x"), rt.f(0.0)), 2, 'float')), base_freq, motion)
+        h_left = height_field__vec2_vec2_float(rt.construct(2, rt.binary("-", globalUV, rt.construct_raw(2, rt.swizzle(pixel_step, "x"), rt.f(0.0)), 2, 'float')), base_freq, motion)
+        h_up = height_field__vec2_vec2_float(rt.construct(2, rt.binary("+", globalUV, rt.construct_raw(2, rt.f(0.0), rt.swizzle(pixel_step, "y")), 2, 'float')), base_freq, motion)
+        h_down = height_field__vec2_vec2_float(rt.construct(2, rt.binary("-", globalUV, rt.construct_raw(2, rt.f(0.0), rt.swizzle(pixel_step, "y")), 2, 'float')), base_freq, motion)
         gx = rt.binary("-", h_right, h_left, 1, "float")
         gy = rt.binary("-", h_down, h_up, 1, "float")
         gradient = rt.component_wise("sqrt", rt.binary("+", rt.binary("*", gx, gx, 1, "float"), rt.binary("*", gy, gy, 1, "float"), 1, "float"), width=1)
