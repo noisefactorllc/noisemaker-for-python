@@ -7,10 +7,15 @@ test that needs the network skips gracefully if the CDN is unreachable.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import json5
 import pytest
 
 from transpiler import cdn
+
+_BUNDLED_METADATA = Path(__file__).resolve().parent.parent / "src" / "noisemaker_cpu" / "bundle" / "metadata.json"
 
 
 def _fetch_manifest_or_skip():
@@ -91,13 +96,20 @@ def test_fetch_effect_filter_blur():
 
 
 def test_eligible_ids():
+    manifest = _fetch_manifest_or_skip()
     ids = _eligible_ids_or_skip()
+    bundled_ids = set(json.loads(_BUNDLED_METADATA.read_text(encoding="utf-8"))["effects"])
 
-    # Full CPU coverage includes the 188 image effects plus 15 volume effects
-    # and the two loop control effects.
-    # drift over time rather than pinning an exact count.
-    assert abs(len(ids) - 205) <= 10, len(ids)
+    assert ids
     assert len(ids) == len(set(ids))  # no duplicates
+    assert set(ids) <= set(manifest)
+    assert bundled_ids <= set(ids)
+    assert all(effect_id in cdn._RENDER_ALLOWLIST for effect_id in ids if effect_id.startswith("render/"))
+    assert all(
+        effect_id in ids
+        for effect_id in manifest
+        if not effect_id.startswith("render/") and effect_id not in cdn._ID_EXCLUSIONS
+    )
 
     assert "synth/solid" in ids
     assert "filter/blur" in ids
@@ -110,9 +122,8 @@ def test_eligible_ids():
     assert "render/loopBegin" in ids
     assert "render/loopEnd" in ids
 
-    # Reactive and mesh effects are imported with the catalog (noisemaker-for-cpu
-    # reactive/mesh import, synced here): the eligible set covers the
-    # full 210-effect authority inventory.
+    # Reactive and mesh effects remain in the eligible inventory while
+    # excluded render helpers stay out.
     assert "synth/scope" in ids
     assert "synth/roll" in ids
     assert "render/meshLoader" in ids
