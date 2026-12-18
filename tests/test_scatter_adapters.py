@@ -7,6 +7,7 @@ from noisemaker_cpu.draw_ops import (
     lenia_deposit,
     points_billboard_render_deposit,
     points_render_deposit,
+    round_mantissa,
     scatter_point_pixel,
     texel_fetch_agent,
 )
@@ -347,6 +348,39 @@ def _billboard_base_uniforms(**overrides):
     }
     uniforms.update(overrides)
     return uniforms
+
+
+def test_billboard_deposit_rounds_its_fragment_output_to_the_fixed_2048_ulp_mantissa_grid():
+    # deposit.frag/deposit.wgsl `roundMantissa`: (bits + 0x400) & 0xFFFFF800. Rounding is
+    # half-up on the low 11 mantissa bits, so two values that differ only inside one step
+    # collapse onto the same texel the authority blends.
+    def bits(value):
+        return int(np.asarray([np.float32(value)], dtype=np.float32).view(np.uint32)[0])
+
+    assert bits(round_mantissa(1)) & 0x7FF == 0, "low 11 mantissa bits must be cleared"
+    assert round_mantissa(1) == 1, "exact grid values must not move"
+    assert round_mantissa(0) == 0
+    base = 0.137359619140625  # a grid value: 0x3e0ca800 has its low 11 mantissa bits clear
+    step = 2**-15  # one 2048-ULP step at this exponent
+    assert round_mantissa(base) == base
+    assert round_mantissa(base + 2**-17) == base, "a sub-step difference must collapse onto the grid"
+    assert round_mantissa(base + step) == base + step, "a full step must land on the next grid value"
+
+    # The adapter stores the rounded fragment output, not the raw fragment value.
+    xyz_tex = _surface(1, 1, [[0.4375, 0.4375, 0, 1]])
+    rgba_tex = _surface(1, 1, [[0.37, 0.11, 0, 0.53]])
+    inputs = {"xyzTex": xyz_tex, "rgbaTex": rgba_tex, "spriteTex": Surface(1, 1)}
+    uniforms = _billboard_base_uniforms(viewMode=0, sizeVariation=0.0, seed=42, pointSize=4.0, shapeMode=3)
+    destination = Surface(8, 8)
+
+    points_billboard_render_deposit(inputs, destination, uniforms, {"blend": True})
+
+    center = destination.data[(4 * 8 + 3) * 4 : (4 * 8 + 3) * 4 + 4]
+    raw = [0.37, 0.11, 0, 0.53]
+    for channel in range(4):
+        assert float(center[channel]) == round_mantissa(raw[channel]), (
+            f"center channel {channel} must store the rounded value"
+        )
 
 
 def test_billboard_perspective_mode_draws_a_finite_footprint():
