@@ -55,6 +55,21 @@ def test_receipt_binds_the_pinned_cpu_revision():
     assert doc["counts"]["oracleErrors"] == 0
 
 
+def test_receipt_binds_the_pinned_oracle_and_the_fixture_manifest():
+    """The receipt, the scripts/test pin and the feedback-oracle manifest name
+    one oracle. Without this check a pin bump leaves the receipt certifying a
+    superseded head while tests/test_parity_receipt.py still passes."""
+    doc = json.loads(RECEIPT.read_text(encoding="utf-8"))
+    revision, tree = parity_harness._pinned_oracle_pin()
+    assert (doc["cpu"]["cpuHead"], doc["cpu"]["cpuTree"]) == (revision, tree)
+    manifest = json.loads(
+        (Path(__file__).parent / "data" / "feedback-oracle" / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert doc["cpu"]["revision"] == doc["cpu"]["snapshotRevision"] == manifest["oracle"]["pinnedUpstreamRevision"]
+    assert manifest["oracle"]["cpuHead"] == revision
+    assert doc["cpu"]["revision"][:8] in RECEIPT.name
+
+
 def test_receipt_covers_the_full_noniterated_image_catalog():
     doc = json.loads(RECEIPT.read_text(encoding="utf-8"))
     effects = parity_harness._meta()["effects"]
