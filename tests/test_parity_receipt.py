@@ -56,9 +56,6 @@ def test_receipt_binds_the_pinned_cpu_revision():
 
 
 def test_receipt_binds_the_pinned_oracle_and_the_fixture_manifest():
-    """The receipt, the scripts/test pin and the feedback-oracle manifest name
-    one oracle. Without this check a pin bump leaves the receipt certifying a
-    superseded head while tests/test_parity_receipt.py still passes."""
     doc = json.loads(RECEIPT.read_text(encoding="utf-8"))
     revision, tree = parity_harness._pinned_oracle_pin()
     assert (doc["cpu"]["cpuHead"], doc["cpu"]["cpuTree"]) == (revision, tree)
