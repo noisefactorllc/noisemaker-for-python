@@ -2,7 +2,7 @@
 committed oracle fixtures.
 
 tests/data/feedback-oracle/ holds fixtures rendered by the pinned CPU oracle
-(noisemaker-for-cpu checkout at HEAD e5a09c10442219f8d08290f39b248de0907055a8,
+(noisemaker-for-cpu checkout at HEAD 567c9945cddacffe9bb3f868bcd17a98d041fda5,
 pinned upstream 8ba21378b0a064c88a7b2805abf661c8190b13dd): for every recorded
 case the oracle CLI's PNG artifact
 (provenance), its decoded RGBA8 bytes, and the raw output-surface float32 bytes
@@ -32,7 +32,7 @@ from noisemaker_cpu.renderer import render_dsl
 
 FIXTURES = Path(__file__).parent / "data" / "feedback-oracle"
 MANIFEST = FIXTURES / "manifest.json"
-ORACLE_HEAD = "e5a09c10442219f8d08290f39b248de0907055a8"
+ORACLE_HEAD = "567c9945cddacffe9bb3f868bcd17a98d041fda5"
 
 
 def _sha256(data: bytes) -> str:

@@ -36,8 +36,8 @@ fi
 # The pinned current-authority oracle: noisemaker-for-cpu at CPU_PINNED_REVISION
 # (CI reads the pin from here for its weekly full-suite gate and the parity
 # summary; this quick gate does not run the oracle itself).
-CPU_PINNED_REVISION=e5a09c10442219f8d08290f39b248de0907055a8
-CPU_PINNED_TREE=8a8dd09421ba4ddddb167d8e23f515974bf9f6f1
+CPU_PINNED_REVISION=567c9945cddacffe9bb3f868bcd17a98d041fda5
+CPU_PINNED_TREE=25921665f4e995be002735e2eab99b9f4fe97ba2
 
 # Changed-files selection (operator rule): when the supervisor passes this
 # candidate's changed paths in NM_CHANGED_FILES (one per line), run only the

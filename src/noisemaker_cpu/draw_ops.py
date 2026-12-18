@@ -26,8 +26,7 @@ def _f32(x):
 def round_mantissa(value):
     """Port of deposit.frag / deposit.wgsl ``roundMantissa``: round to a fixed mantissa so both
     backends feed the blend unit identical texels; the GPU's own fragment rounding differs by a
-    few low bits. ``&`` on the integer bits and the float32 store wrap modulo 2^32, which is
-    GLSL ``uint`` arithmetic."""
+    few low bits."""
     bits = int(np.asarray([F32(value)], dtype=F32).view(np.uint32)[0])
     return float(np.uint32((bits + 0x400) & 0xFFFFF800).view(np.float32))
 
@@ -591,7 +590,6 @@ def points_billboard_render_deposit(inputs, destination, uniforms, render_pass):
                     source = _shade_particle(
                         shape_mode, sprite_tex, sprite_mean_tex, u, v, pixel_color, opacity, blur_radius
                     )
-                # deposit.frag/deposit.wgsl round the fragment output before the blend unit sees it.
                 source = np.asarray(
                     [
                         round_mantissa(source[0]),

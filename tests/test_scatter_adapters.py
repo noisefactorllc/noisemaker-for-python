@@ -351,9 +351,6 @@ def _billboard_base_uniforms(**overrides):
 
 
 def test_billboard_deposit_rounds_its_fragment_output_to_the_fixed_2048_ulp_mantissa_grid():
-    # deposit.frag/deposit.wgsl `roundMantissa`: (bits + 0x400) & 0xFFFFF800. Rounding is
-    # half-up on the low 11 mantissa bits, so two values that differ only inside one step
-    # collapse onto the same texel the authority blends.
     def bits(value):
         return int(np.asarray([np.float32(value)], dtype=np.float32).view(np.uint32)[0])
 
