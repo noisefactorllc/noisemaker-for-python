@@ -411,6 +411,13 @@ def matrix_cases(effects: dict) -> dict:
     return {eid: (kind, payload, SIZE) for eid, (kind, payload, _w) in _ps._build_cases(effects).items()}
 
 
+def unknown_selectors(only, effects: dict):
+    """The --only ids that name no bundled effect. A mistyped id would
+    otherwise drop its cases from the sweep without a verdict, so the summary
+    would report full coverage for a smaller matrix than the one requested."""
+    return sorted(set(only) - set(effects))
+
+
 def build_matrix(effects: dict, cases: dict, records: dict, only=None):
     """One matrix case per (executable effect case, bindable parameter, bound)."""
     matrix = []
@@ -802,6 +809,11 @@ def main() -> int:
     only = set(args.only.split(",")) if args.only else None
 
     effects = _parity._meta()["effects"]
+    if only is not None:
+        unknown = unknown_selectors(only, effects)
+        if unknown:
+            print("unknown --only effect id: " + ", ".join(unknown))
+            return 2
     cases = matrix_cases(effects)
     records = oracle_param_records()
     all_matrix = build_matrix(effects, cases, records, only)

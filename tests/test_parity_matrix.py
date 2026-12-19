@@ -295,6 +295,32 @@ def test_external_case_render_binds_the_resolved_oracle_to_the_driver(tmp_path, 
     assert seen["env"]["NOISEMAKER_CPU_DIR"] == str(tmp_path / "oracle")
 
 
+def test_unknown_only_selector_is_rejected():
+    effects = {"synth/julia": {}, "synth/noise": {}}
+    assert _pmx.unknown_selectors({"synth/julia"}, effects) == []
+    assert _pmx.unknown_selectors({"synth/julia", "classicNoiseddeck/cellNoise"}, effects) == [
+        "classicNoiseddeck/cellNoise"
+    ]
+
+
+def test_unknown_only_selector_fails_before_rendering():
+    result = subprocess.run(
+        [
+            sys.executable,
+            os.path.join(_ROOT, "scripts", "parity-matrix"),
+            "--only",
+            "synth/julia,classicNoiseddeck/cellNoise",
+        ],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 2, (result.returncode, result.stdout[-2000:], result.stderr[-2000:])
+    assert "classicNoiseddeck/cellNoise" in result.stdout
+    assert "PARITY-SUMMARY" not in result.stdout
+
+
 def test_parity_runtime_bootstrap_is_a_noop_when_the_runtime_imports():
     # The test interpreter has numpy and the port package, so ensure_runtime
     # must return without re-exec or provisioning.
