@@ -218,8 +218,13 @@ class _Parser:
         name = self.identifier("Expected binding name after let")
         self.consume("=")
         if self.peek()["type"] == "identifier" and self.peek(1)["lexeme"] == "(":
-            value = self.parse_call()
-            if value["name"] in {"read", "read3d"} and self.is_punctuation("."):
+            # A vector constructor is a value, not an effect partial.
+            if self.peek()["lexeme"] in ("vec2", "vec3", "vec4"):
+                value = self.parse_value_expression()
+            else:
+                value = self.parse_call()
+            if isinstance(value, dict) and value.get("kind") == "Call" and value["name"] in {"read", "read3d"} \
+                    and self.is_punctuation("."):
                 value = self.parse_expression_chain(value)
         else:
             value = self.parse_value_expression()

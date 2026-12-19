@@ -235,6 +235,9 @@ def _bound_text(bound) -> str:
     return str(bound)
 
 
+_VECTOR_UNIFORM_WIDTH = {"vec2": 2, "vec3": 3, "vec4": 4}
+
+
 def _check_param_range(spec: dict, name: str | None, value) -> None:
     """Enforce a numeric parameter's declared min/max range. `name=None` skips
     the check: the unvalidated call paths are the DSL renderer's implicit
@@ -787,10 +790,24 @@ def _render_effect_once(
                 allow_non_finite=allow_non_finite,
             )
         param_values[pname] = val
+        # The validator keeps a vector's own component count; a uniform needs
+        # the declared width, so a short vector takes the remaining components
+        # from the declared default and extra ones are dropped.
+        bound = val
+        uniform_width = _VECTOR_UNIFORM_WIDTH.get(spec.get("type"))
+        if uniform_width is not None and isinstance(val, np.ndarray) and val.shape != (uniform_width,):
+            declared = spec.get("default") if isinstance(spec.get("default"), list) else []
+            bound = np.array(
+                [
+                    val[index] if index < val.size else (declared[index] if index < len(declared) else 0)
+                    for index in range(uniform_width)
+                ],
+                dtype=vector_dtype,
+            )
         if spec.get("uniform") is not None:
-            effect_uniforms[spec["uniform"]] = val
+            effect_uniforms[spec["uniform"]] = bound
         if spec.get("define") is not None:
-            effect_uniforms[spec["define"]] = val
+            effect_uniforms[spec["define"]] = bound
 
     # A particle behavior can inherit the emitter's texture size without
     # declaring a stateSize shader uniform of its own.
@@ -828,7 +845,7 @@ def _render_effect_once(
                 # preset lookup skips exactly as `Number.isInteger(null)` does.
                 explicit_null=provided_null,
             )
-            if isinstance(idx, int) and 0 < idx <= len(PALETTE_DATA):
+            if isinstance(idx, int) and not isinstance(idx, bool) and 0 < idx <= len(PALETTE_DATA):
                 e = PALETTE_DATA[idx - 1]
                 effect_uniforms["paletteAmp"] = np.array(e[0:3], dtype=F32)
                 effect_uniforms["paletteFreq"] = np.array(e[4:7], dtype=F32)

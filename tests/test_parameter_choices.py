@@ -1,5 +1,6 @@
 import re
 
+import numpy as np
 import pytest
 
 from noisemaker_cpu.renderer import ParameterRangeError, _coerce, _meta, render_dsl, render_effect
@@ -102,6 +103,18 @@ def test_direct_api_rejects_numeric_boolean_arguments(value):
 def test_direct_api_rejects_null_and_non_finite_palette_arguments(value):
     with pytest.raises(TypeError, match='Parameter "palette" must be an enum value'):
         render_effect("classicNoisedeck/fractal", {"palette": value}, width=2, height=2)
+
+
+def test_classic_palette_expansion_rejects_non_integer_indices():
+    """expandPalette returns null for a non-integer index, so the preset lookup
+    keeps the declared palette uniforms instead of reading an entry."""
+    settings = {"width": 4, "height": 4, "seed": 1, "time": 0.25}
+    baseline = render_effect("classicNoisedeck/fractal", {"palette": 0}, **settings)
+    for value in (1.5, "foo", "1", [1], True):
+        out = render_effect("classicNoisedeck/fractal", {"palette": value}, **settings)
+        assert np.array_equal(out.data, baseline.data), repr(value)
+    preset = render_effect("classicNoisedeck/fractal", {"palette": 5}, **settings)
+    assert not np.array_equal(preset.data, baseline.data)
 
 
 @pytest.mark.parametrize("value", [None, float("inf")])

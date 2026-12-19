@@ -150,9 +150,11 @@ def test_hex_colors_fill_rgb_slots_at_declaration(binding, call, params, rgb_eff
     assert step["params"] == params
 
 
-def test_array_literals_cannot_fill_scalar_rgb_arguments(rgb_effects):
-    with pytest.raises(DslError, match='Parameter "r" must be a finite number'):
-        compile_body("solid().rgbProbe([1, 0, 0]).write(o0)", rgb_effects)
+def test_array_literals_fill_a_scalar_rgb_argument_as_written(rgb_effects):
+    # An array literal takes its own branch before the per-type branches, so a
+    # scalar parameter keeps the array as written.
+    step = compile_body("solid().rgbProbe([1, 0, 0]).write(o0)", rgb_effects)["chains"][0]["steps"][1]
+    assert step["params"] == {"r": [1, 0, 0]}
 
 
 def test_inline_chain_in_partial_captures_its_hex_color_before_rebinding():

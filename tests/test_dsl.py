@@ -41,6 +41,34 @@ def test_prototype_property_names_lex_as_identifiers_and_bind_as_variables():
     assert plan["chains"][0]["steps"][0]["params"]["scaleX"] == 2
 
 
+def test_identifiers_beginning_with_a_surface_reference_prefix_lex_as_one_identifier():
+    for name in [
+        "o0_mix", "s1_scale", "s2d", "vol1_thresh", "geo0_scale", "xyz0_pos",
+        "vel0_damp", "rgba0_tint", "mesh0_rot", "o8_val",
+    ]:
+        assert tokenize_dsl(name)[0]["type"] == "identifier", name
+        plan = compile_dsl(
+            f"search synth\nlet {name} = 2\nnoise(scaleX: {name}).write(o0)\nrender(o0)",
+            _effects(),
+        )
+        assert plan["chains"][0]["steps"][0]["params"]["scaleX"] == 2, name
+
+
+def test_a_vector_constructor_in_a_let_binding_is_a_value():
+    plan = compile_dsl(
+        "search synth, filter\nlet direction = vec3(1, 2, 3)\n"
+        "noise().lighting(lightDirection: direction).write(o0)\nrender(o0)",
+        _effects(),
+    )
+    lighting = plan["chains"][0]["steps"][1]
+    assert lighting["params"]["lightDirection"] == [1, 2, 3]
+    nested = compile_dsl(
+        "search synth, filter\nlet size = vec2(32, 24)\nmedia(imageSize: size).write(o0)\nrender(o0)",
+        _effects(),
+    )
+    assert nested["chains"][0]["steps"][0]["params"]["imageSize"] == [32, 24]
+
+
 def test_parse_program_shape():
     ast = parse_dsl("search synth, filter\nsolid(color: #336699).invert().write(o0)\nrender(o0)")
     assert ast["search"] == ["synth", "filter"]

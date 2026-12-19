@@ -350,10 +350,10 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None):
             raise DslError(f"Variable used before assignment: '{name}'", value.get("loc"))
         return name
     if kind == "vector":
-        components = [_evaluate_value(item, bindings, 0, resolving) for item in value["values"]]
-        if len(components) != value["width"] or any(not _is_number(item) for item in components):
-            raise DslError(f"vec{value['width']} requires {value['width']} numeric values", value.get("loc"))
-        return components
+        # Components keep their evaluated form; the parameter contract reports a
+        # non-number component (S002, replaced by 0) as upstream's vector
+        # branches do.
+        return [_evaluate_value(item, bindings, 0, resolving) for item in value["values"]]
     if kind == "unary":
         operand = _evaluate_value(value["argument"], bindings, 0, resolving)
         if not _is_number(operand):
@@ -417,12 +417,182 @@ def _resolve_arg_value(node, bindings, value):
     return _clone(value)
 
 
+# Parameter types whose value is a fixed-width vector. The upstream validator
+# takes its own branch for each: a constructor of the matching width supplies
+# the components, a non-finite component reports S002 and falls back to the
+# declared default, and any other form reports S002 and takes the default.
+_VECTOR_WIDTH = {"vec2": 2, "vec3": 3, "vec4": 4}
+
+
+def _vector_fallback(param, width):
+    default = param.get("default") if param else None
+    if isinstance(default, list):
+        return list(default)
+    return [0, 0, 0, 1] if width == 4 else [0] * width
+
+
+def _range_warning(bindings, name, call):
+    bindings.diagnostics.append({
+        "code": "S002",
+        "severity": "warning",
+        "message": f"Argument out of range for '{name}' in {call['name']}()",
+    })
+
+
+def _finite_warning(bindings, name, call, value):
+    bindings.diagnostics.append({
+        "code": "S002",
+        "severity": "warning",
+        "message": (
+            f"Argument out of range for '{name}' in {call['name']}() "
+            f"(got {_js_number_str(value)}, requires a finite number)"
+        ),
+    })
+
+
+# Upstream's vector branches collect finite components and replace a non-number
+# component with 0 (S002). When any component is non-finite the validator
+# reports S002 and substitutes the declared default for the whole vector.
+def _check_components(components, bindings, call, name, array_element=False):
+    values = []
+    non_finite = False
+    for component in components:
+        if _is_number(component):
+            if not math.isfinite(component):
+                _finite_warning(bindings, name, call, component)
+                non_finite = True
+            else:
+                values.append(component)
+        else:
+            if array_element:
+                bindings.diagnostics.append({
+                    "code": "S002",
+                    "severity": "warning",
+                    "message": f"Array element must be a number for '{name}' in {call['name']}()",
+                })
+            else:
+                _range_warning(bindings, name, call)
+            values.append(0)
+    return values, non_finite
+
+
+# Evaluates a vector constructor's components without the generic vector check,
+# which upstream replaces with its per-type parameter branch.
+def _vector_parameter_value(param, node, bindings, call, name):
+    ptype = param.get("type")
+    width = _VECTOR_WIDTH.get(ptype) or node["width"]
+    components = [_evaluate_value(item, bindings) for item in node["values"]]
+    if ptype == "color":
+        matches = node["width"] in (3, 4) and len(components) == node["width"]
+    else:
+        matches = node["width"] == width and len(components) == width
+    if not matches:
+        _range_warning(bindings, name, call)
+        return param.get("default") if ptype == "color" else _vector_fallback(param, width)
+    values, non_finite = _check_components(components, bindings, call, name)
+    if non_finite:
+        return param.get("default") if ptype == "color" else _vector_fallback(param, width)
+    return values
+
+
+# Mirrors the validator's per-parameter branches for vector, color and numeric
+# parameters: a division by zero result reports S002 and the parameter takes its
+# default instead of leaking Infinity or NaN into a step.
+def _parameter_contract(param, node, resolved, bindings, call, name, context):
+    ptype = param.get("type") if param else None
+    if not ptype:
+        return resolved
+    color_node = isinstance(node, _HexColor)
+    # An array literal takes its own branch before the per-type branches: an
+    # element that is not a number becomes 0 with S002, and a non-finite
+    # element replaces the whole value with the declared default.
+    if isinstance(node, list) and not color_node and ptype != "surface":
+        values, non_finite = _check_components(node, bindings, call, name, True)
+        return param.get("default") if non_finite else values
+    if ptype in ("float", "int"):
+        # A vector constructor, array or hex color is not a number: the reference
+        # numeric branch reports S002 and keeps the declared default.
+        if isinstance(resolved, list):
+            _range_warning(bindings, name, call)
+            return param.get("default")
+        if _is_number(resolved) and not math.isfinite(resolved):
+            _finite_warning(bindings, name, call, resolved)
+            # Upstream's defaultFrom reads the referenced argument's own resolved
+            # value first, then the declared default.
+            default_from = param.get("defaultFrom")
+            if default_from:
+                referenced = context["canonical_name"](default_from)
+                if referenced in context["resolved_by_name"]:
+                    return context["resolved_by_name"][referenced]
+            return param.get("default")
+        return resolved
+    width = _VECTOR_WIDTH.get(ptype)
+    if not width and ptype != "color":
+        return resolved
+
+    if isinstance(node, str):
+        raise DslError(
+            f"String literal not allowed for {ptype} parameter '{name}'",
+            context["loc"] or call.get("loc"), "S001",
+        )
+    if isinstance(node, dict) and node.get("kind") == "vector":
+        return _vector_parameter_value(param, node, bindings, call, name)
+
+    # An array literal supplies components directly (upstream's ArrayLiteral
+    # branch) and keeps its length; the runtime decides what is valid.
+    if isinstance(resolved, list) and not color_node:
+        values, non_finite = _check_components(resolved, bindings, call, name, True)
+        if non_finite:
+            return param.get("default") if ptype == "color" else _vector_fallback(param, width)
+        return values
+    if isinstance(resolved, list):
+        # A hex color node always carries an alpha component upstream: vec3 takes
+        # the first three, vec4 keeps all four, and vec2 takes the S002 default.
+        if color_node and ptype.startswith("vec"):
+            if ptype == "vec2":
+                _range_warning(bindings, name, call)
+                return _vector_fallback(param, width)
+            components = list(resolved) if len(resolved) == 4 else [*resolved, 1]
+            return components[:3] if ptype == "vec3" else components
+        return resolved
+    if isinstance(node, dict) and node.get("kind") == "identifier" and isinstance(resolved, str):
+        # A bound name was substituted by its value; upstream reads the value's
+        # own node type, so a let-bound string is a String node (S001).
+        if node["name"] in bindings:
+            raise DslError(
+                f"String literal not allowed for {ptype} parameter '{name}'",
+                context["loc"] or node.get("loc") or call.get("loc"), "S001",
+            )
+        if ptype == "vec2":
+            if resolved not in _CONDITION_STATE_NAMES:
+                raise DslError(
+                    f"Variable used before assignment: '{resolved}'",
+                    context["loc"] or node.get("loc") or call.get("loc"), "S003",
+                )
+            # A state name is an Ident the vec2 branch does not accept as a vector.
+            _range_warning(bindings, name, call)
+            return _vector_fallback(param, width)
+        return param.get("default") if ptype == "color" else _vector_fallback(param, width)
+    if ptype == "color":
+        if node is not None:
+            _range_warning(bindings, name, call)
+        return param.get("default")
+    if node is not None:
+        _range_warning(bindings, name, call)
+    return _vector_fallback(param, width)
+
+
 def _resolve_args(args, bindings, call, spec):
     param_names = list(spec["params"]) if spec else []
     aliases = (spec.get("paramAliases") if spec else None) or {}
     positional = 0
     diagnostic_groups = []
     resolved_args = []
+    resolved_by_name = {}
+
+    def canonical_name(written):
+        return aliases.get(written, written) if spec is not None else written
+
     for arg in args:
         diagnostic_start = len(bindings.diagnostics)
         if arg["name"] is not None:
@@ -432,7 +602,7 @@ def _resolve_args(args, bindings, call, spec):
             positional += 1
         else:
             written = None
-        name = aliases.get(written, written) if spec is not None else written
+        name = canonical_name(written)
         chain = _bound_expression(arg["value"], bindings)
         if (
             spec and isinstance(chain, dict) and chain.get("kind") == "Chain"
@@ -443,8 +613,19 @@ def _resolve_args(args, bindings, call, spec):
                 f"Chain for argument '{display}' in {call['name']}() may contain only effect calls",
                 chain["loc"], "S001",
             )
-        resolved = _resolve_arg_value(arg["value"], bindings, _evaluate_value(arg["value"], bindings))
         param = spec["params"].get(name) if spec is not None and name is not None else None
+        context = {"loc": arg.get("loc"), "resolved_by_name": resolved_by_name, "canonical_name": canonical_name}
+        effective = _bound_expression(arg["value"], bindings)
+        if (
+            param is not None and param.get("type") in _VECTOR_WIDTH
+            and isinstance(effective, dict) and effective.get("kind") == "vector"
+        ):
+            resolved = _vector_parameter_value(param, effective, bindings, call, name)
+        else:
+            resolved = _resolve_arg_value(arg["value"], bindings, _evaluate_value(arg["value"], bindings))
+            resolved = _parameter_contract(param, arg["value"], resolved, bindings, call, name, context)
+        if resolved is not None:
+            resolved_by_name[name] = resolved
         if resolved is _OSC_EFFECT_CALL and param:
             param_type = param.get("type")
             if param_type == "string":
@@ -656,10 +837,6 @@ def _normalize_effect(effect_id, spec, args):
             continue
         provided.add(name)
         pspec = param_specs[name]
-        if name == "r" and pspec.get("type") == "float" and isinstance(arg["value"], list):
-            index_r = param_names.index("r")
-            if param_names[index_r:index_r + 3] == ["r", "g", "b"]:
-                raise DslError('Parameter "r" must be a finite number', arg["loc"])
         if pspec.get("type") == "surface":
             marker = _surface_marker(arg["value"], name, arg["loc"])
             if marker is not None:
