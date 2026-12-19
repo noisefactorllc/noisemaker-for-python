@@ -1,7 +1,7 @@
 """The scripts/test changed-files selector and its dotless-basename branch.
 
 The selector in scripts/test runs only the tests that exercise the paths the
-supervisor passes in NM_CHANGED_FILES. Its basename matching must not turn an
+test runner passes in NM_CHANGED_FILES. Its basename matching must not turn an
 extensionless basename such as `test` (the path scripts/test itself) into a
 token that matches every test file.
 """
