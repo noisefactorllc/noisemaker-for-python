@@ -734,6 +734,7 @@ def _render_effect_once(
     particle_targets=None,
     particle_owner_params=None,
     allow_non_finite=False,
+    mesh_depth_targets=None,
 ):
     params = params or {}
     inputs = inputs or {}
@@ -1076,7 +1077,8 @@ def _render_effect_once(
             if mesh_op is not None:
                 destination = Surface(pass_width, pass_height)
                 _restore_pass_backdrop(p, destination, prior_output)
-                mesh_op(textures, destination, pass_uniforms, p, external_inputs=external_inputs)
+                mesh_op(textures, destination, pass_uniforms, p, external_inputs=external_inputs,
+                        depth_targets=mesh_depth_targets)
                 produced = [destination]
             elif draw_op is not None:
                 destination = Surface(pass_width, pass_height)
@@ -1327,7 +1329,8 @@ def _effect_step_inputs(step, current, surfaces, external_textures):
 
 
 def _run_effect_step(
-    step, current, surfaces, external_textures, width, height, seed, time, external_inputs, shared_storage
+    step, current, surfaces, external_textures, width, height, seed, time, external_inputs, shared_storage,
+    mesh_depth_targets=None,
 ):
     inputs = _effect_step_inputs(step, current, surfaces, external_textures)
     effect = _meta()["effects"][step["effect_id"]]
@@ -1338,12 +1341,13 @@ def _run_effect_step(
     return _render_effect_once(
         step["effect_id"], params, inputs, width=width, height=height, seed=seed, time=time,
         external_inputs=external_inputs, validate_implicit_seed=False, chain_state=True, shared_storage=shared_storage,
-        allow_non_finite=True,
+        allow_non_finite=True, mesh_depth_targets=mesh_depth_targets,
     )
 
 
 def _run_iterated_group(group, current, surfaces, external_textures, effects, width, height, seed, time,
-                        external_inputs=None, chain_attachments=None, shared_storage=None):
+                        external_inputs=None, chain_attachments=None, shared_storage=None,
+                        mesh_depth_targets=None):
     # The group's iteration count comes from its owner step (the authority picks
     # the first `iterated` definition in the group; a joined non-iterated step
     # only owns a group alone — the flow3d/noise3d pairing — where the rule falls
@@ -1491,6 +1495,7 @@ def _run_iterated_group(group, current, surfaces, external_textures, effects, wi
                 particle_targets=particle_targets,
                 particle_owner_params=particle_owner_params[index],
                 allow_non_finite=True,
+                mesh_depth_targets=mesh_depth_targets,
             )
             step_attachments[index] = {
                 name: surface
@@ -1525,7 +1530,8 @@ def _refuse_control_flow(plan):
         raise ValueError(f"The runtime does not yet execute control flow ('{keyword}')")
 
 
-def render_dsl(source, width=512, height=512, seed=1, time=0.0, external_textures=None, seed_surfaces=None, external_inputs=None) -> Surface:
+def render_dsl(source, width=512, height=512, seed=1, time=0.0, external_textures=None, seed_surfaces=None, external_inputs=None,
+               mesh_depth_targets=None) -> Surface:
     """Render a Polymorphic DSL program on the CPU — the Python counterpart of
     noisemaker-cpu's CpuRenderer.render(). Compiles the program to a plan, then
     threads each chain's `current` surface through read/write/effect steps over a
@@ -1535,6 +1541,9 @@ def render_dsl(source, width=512, height=512, seed=1, time=0.0, external_texture
     plan = compile_dsl(source, effects)
     _refuse_control_flow(plan)
     surfaces = dict(seed_surfaces or {})
+    # Depth targets a batched mesh pass with clear:false loads, scoped to this
+    # render (a renderer instance) like the -cpu renderer's meshDepthTargets.
+    mesh_depth_targets = {} if mesh_depth_targets is None else mesh_depth_targets
 
     def run_chain(chain):
         # Chain-scoped attachment map: the loop accumulator is a chain-scoped
@@ -1562,6 +1571,7 @@ def render_dsl(source, width=512, height=512, seed=1, time=0.0, external_texture
                     external_inputs,
                     chain_attachments,
                     shared_storage,
+                    mesh_depth_targets=mesh_depth_targets,
                 )
                 continue
             for step in group["steps"]:
@@ -1590,7 +1600,7 @@ def render_dsl(source, width=512, height=512, seed=1, time=0.0, external_texture
                 else:
                     current = _run_effect_step(
                         step, current, surfaces, external_textures, width, height, seed, time, external_inputs,
-                        shared_storage,
+                        shared_storage, mesh_depth_targets=mesh_depth_targets,
                     )
         return current
 
@@ -1618,6 +1628,9 @@ class CpuRenderer:
 
     def __init__(self, *, on_sink_error=None):
         self.sink_manager = SinkManager(on_error=_report_sink_error if on_sink_error is None else on_sink_error)
+        # Mesh depth targets persist between this renderer's renders, keyed by
+        # viewport size; a second renderer keeps its own.
+        self.mesh_depth_targets = {}
         self._sink_descriptor = {
             "width": 0,
             "height": 0,
@@ -1685,10 +1698,14 @@ class CpuRenderer:
             external_textures=external_textures,
             seed_surfaces=seed_surfaces,
             external_inputs=external_inputs,
+            mesh_depth_targets=self.mesh_depth_targets,
         )
         timestamp = presentation_timestamp if presentation_timestamp is not None else _clock.perf_counter() * 1000
         self.sink_manager.submit(result, timestamp)
         return result
 
     def dispose(self) -> None:
+        # Releases the renderer's caches with the sinks, like the -cpu
+        # dispose -> clearCpuTextureCache -> meshDepthTargets.clear chain.
+        self.mesh_depth_targets.clear()
         self.sink_manager.close()

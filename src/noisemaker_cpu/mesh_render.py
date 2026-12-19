@@ -13,8 +13,9 @@ mode):
 - drawArrays(TRIANGLES) over one texel per vertex of the mesh positions texture,
   consecutive texel triples forming a de-indexed triangle soup (``parse_obj``
   packs exactly that order, so no index buffer exists on either side);
-- depth test LESS against a per-pass depth buffer cleared to 1.0, back-face
-  culling with CCW = front, blending disabled;
+- depth test LESS against a depth buffer cleared to 1.0 unless the pass
+  declares clear:false, which keeps the depth an earlier pass stored at the
+  same size, back-face culling with CCW = front, blending disabled;
 - the vertex stage is ``render.vert`` (mesh texture fetch, scale/offset,
   Rz*Ry*Rx rotation in degrees, orthographic projection with viewScale and
   aspect divide, z mapped to [0, 1] over nearZ -10 / farZ 10) and the fragment
@@ -45,6 +46,29 @@ def _f32(x) -> float:
 
 def _vec3(x, y, z):
     return [_f32(x), _f32(y), _f32(z)]
+
+
+# Depth targets persist between passes, keyed by viewport size like the upstream
+# backend's depth-texture cache. A batched mesh pass that declares clear:false
+# keeps the depth an earlier pass stored at the same size instead of starting
+# every pass from 1.0.
+DEPTH_TARGET_LIMIT = 4
+
+
+def depth_target_for(depth_targets, width, height, clear):
+    key = f"{width}x{height}"
+    existing = depth_targets.get(key)
+    if existing is not None:
+        depth_targets.pop(key)
+        if not clear:
+            # Refresh recency so the bounded cache evicts the least recently used size.
+            depth_targets[key] = existing
+            return existing
+    depth = np.ones(width * height, dtype=np.float32)
+    depth_targets[key] = depth
+    while len(depth_targets) > DEPTH_TARGET_LIMIT:
+        depth_targets.pop(next(iter(depth_targets)))
+    return depth
 
 
 def _vec3_normalize(v):
@@ -166,7 +190,7 @@ def get_mesh_op(effect_id, program):
     return mesh_render_triangles_draw if f"{effect_id}:{program}" in MESH_DRAW_OPS else None
 
 
-def mesh_render_triangles_draw(inputs, destination, uniforms, render_pass, external_inputs=None):
+def mesh_render_triangles_draw(inputs, destination, uniforms, render_pass, external_inputs=None, *, depth_targets=None):
     # With no meshData, draw the zero mesh the upstream pipeline samples before
     # an upload (noisemaker-for-cpu mesh-render.js emptyMeshData).
     mesh_data = (external_inputs or {}).get("meshData")
@@ -189,8 +213,10 @@ def mesh_render_triangles_draw(inputs, destination, uniforms, render_pass, exter
     resolved = dict(uniforms)
     resolved["aspect"] = aspect
     resolved["wireframe"] = wireframe
-    # Per-pixel depth buffer cleared to 1.0 (gl.clear(DEPTH_BUFFER_BIT) each pass).
-    depth = np.ones(width * height, dtype=np.float32)
+    # Per-pixel depth buffer: a clearing pass starts at 1.0 (gl.clear(DEPTH_BUFFER_BIT)),
+    # a pass with clear:false loads the depth the previous pass stored at this size.
+    targets = depth_targets if isinstance(depth_targets, dict) else {}
+    depth = depth_target_for(targets, width, height, render_pass.get("clear") is not False)
     covered = 0
     vertex_count = uniforms.get(render_pass.get("countUniform"))
     if isinstance(vertex_count, bool) or not isinstance(vertex_count, Real) or not vertex_count > 0:

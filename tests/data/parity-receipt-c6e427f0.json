@@ -1042,11 +1042,11 @@
     "skipped": 38
   },
   "cpu": {
-    "cpuHead": "926456dc9d4e1ea884fff9a0e6c3d9947f52dd6a",
-    "cpuTree": "a838b59f4f2478078f347415d90729063908af3e",
-    "revision": "1e65ced677d3c0106caa937416654209a6c09042",
-    "snapshotRevision": "1e65ced677d3c0106caa937416654209a6c09042",
-    "sourceDigest": "db5a8611839f0edf5cbd671b3b14ed4530704b2d4daa14e624c4b6cc5edf1e75"
+    "cpuHead": "ba8a7905548bf8169d3ecf6e68f5486436bf7ae8",
+    "cpuTree": "4de79eeaf54fe64f5b6e6012c6c4e035ed11fe4b",
+    "revision": "c6e427f0867f4df52ae6789255c0946d9e82151d",
+    "snapshotRevision": "c6e427f0867f4df52ae6789255c0946d9e82151d",
+    "sourceDigest": "412b1f63b5ef2298d3f90a765e68644ed8836fde02c680d5f6a0be39c744546c"
   },
   "diffs": [],
   "errors": {},
