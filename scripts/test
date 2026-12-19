@@ -39,7 +39,7 @@ fi
 CPU_PINNED_REVISION=567c9945cddacffe9bb3f868bcd17a98d041fda5
 CPU_PINNED_TREE=25921665f4e995be002735e2eab99b9f4fe97ba2
 
-# Changed-files selection (operator rule): when the supervisor passes this
+# Changed-files selection (operator rule): when the test runner passes this
 # candidate's changed paths in NM_CHANGED_FILES (one per line), run only the
 # test files that exercise them. A test file is selected when its text names
 # any changed path's basename or its bundle-kernel basename, so kernel,
@@ -83,7 +83,7 @@ if [ -n "${NM_CHANGED_FILES:-}" ]; then
         exit 0
     fi
     echo "NM_CHANGED_FILES selection: $SELECTION"
-    # Shard split (operator rule): when the supervisor sets NM_SHARD_INDEX and
+    # Shard split (operator rule): when the test runner sets NM_SHARD_INDEX and
     # NM_SHARD_COUNT, this invocation runs only its round-robin slice of the
     # selection, so together the shards run every selected test, each within
     # the bounded invocation limit.
