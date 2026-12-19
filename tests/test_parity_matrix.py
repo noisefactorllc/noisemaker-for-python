@@ -266,6 +266,35 @@ def test_matrix_cache_defaults_follow_the_oracle_cache_root(monkeypatch, tmp_pat
     assert _pmx._cache_defaults("/explicit/oracle", "/explicit/port") == ("/explicit/oracle", "/explicit/port")
 
 
+def test_external_case_render_binds_the_resolved_oracle_to_the_driver(tmp_path, monkeypatch):
+    # The JS driver resolves its oracle from NOISEMAKER_CPU_DIR and otherwise
+    # falls back to a sibling checkout, which does not exist when the oracle is
+    # the pin ensure_oracle provisioned. The external-input cases (audio and
+    # mesh fixtures) go through that driver, so the matrix must pass the
+    # resolved CPU_DIR explicitly or they fail with a module-not-found error.
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["env"] = kwargs.get("env")
+        with open(cmd[4], "wb") as f:
+            f.write(b"stub-png")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.delenv("NOISEMAKER_CPU_DIR", raising=False)
+    monkeypatch.setattr(_pmx, "_spliced_program", lambda entry: "clear(0, 0, 0, 1)\n")
+    monkeypatch.setattr(_pmx.subprocess, "run", fake_run)
+    monkeypatch.setattr(_pmx._parity, "decode_png", lambda blob: ("surface", blob))
+    monkeypatch.setattr(_pmx, "CPU_DIR", str(tmp_path / "oracle"))
+    entry = {"kind": "external", "case": "synth/scope#gain@min", "eid": "synth/scope",
+             "payload": "synth/scope", "width": 8, "params": {}}
+
+    assert _pmx._render_js(entry, str(tmp_path / "out.png")) == ("surface", b"stub-png")
+
+    assert seen["cmd"][:2] == ["node", os.path.join(_ROOT, "scripts", "parity-js-driver.mjs")]
+    assert seen["env"]["NOISEMAKER_CPU_DIR"] == str(tmp_path / "oracle")
+
+
 def test_parity_runtime_bootstrap_is_a_noop_when_the_runtime_imports():
     # The test interpreter has numpy and the port package, so ensure_runtime
     # must return without re-exec or provisioning.

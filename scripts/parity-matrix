@@ -697,7 +697,15 @@ def _render_js(entry: dict, out: str):
                 "--time",
                 str(TIME),
             ]
-            subprocess.run(cmd, cwd=CPU_DIR, check=True, capture_output=True, timeout=_RENDER_TIMEOUT)
+            # The driver resolves the oracle from NOISEMAKER_CPU_DIR and falls
+            # back to a sibling checkout. A cache-provisioned oracle (the pin
+            # ensure_oracle resolves) is neither, so bind the resolved CPU_DIR
+            # explicitly; the external-input cases then render against the
+            # pinned oracle instead of failing on a missing sibling.
+            driver_env = dict(os.environ, NOISEMAKER_CPU_DIR=CPU_DIR)
+            subprocess.run(
+                cmd, cwd=CPU_DIR, check=True, capture_output=True, timeout=_RENDER_TIMEOUT, env=driver_env
+            )
         else:
             cmd = [
                 "node",
