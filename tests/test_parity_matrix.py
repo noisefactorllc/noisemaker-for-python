@@ -178,6 +178,24 @@ def test_port_cache_key_binds_engine_and_case():
     assert digest == _pmx._port_inputs_digest()
 
 
+def test_cache_keys_bind_the_render_settings(monkeypatch):
+    # Size, seed and time are render inputs on both engines: a changed setting
+    # must miss the cache instead of feeding a stale surface into the compare.
+    oracle_base = _pmx._oracle_cache_key(_cache_entry())
+    port_base = _pmx._port_cache_key(_cache_entry())
+    for name, value in (("SIZE", 16), ("SEED", 2), ("TIME", 0.5)):
+        with monkeypatch.context() as patch:
+            patch.setattr(_pmx, name, value)
+            assert _pmx._oracle_cache_key(_cache_entry()) != oracle_base
+            assert _pmx._port_cache_key(_cache_entry()) != port_base
+
+
+def test_port_input_digest_covers_the_shared_harness():
+    # scripts/parity.py holds the render settings and the meta/render helpers,
+    # so the port digest must move when that file changes.
+    assert "scripts/parity.py" in _pmx._PORT_INPUT_PATHS
+
+
 def test_port_cache_roundtrip(tmp_path):
     raw = bytes(range(256))
     path = tmp_path / "case.rgba"

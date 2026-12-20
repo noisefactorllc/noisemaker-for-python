@@ -113,6 +113,17 @@ CPU_DIR = _parity.CPU_DIR
 CLI = _parity.CLI
 SIZE, SEED, TIME = _parity.SIZE, _parity.SEED, _parity.TIME
 
+# Every port input a cached verdict depends on. scripts/parity.py carries the
+# shared harness and the render settings, so a change there moves the digest.
+_PORT_INPUT_PATHS = ("scripts/parity", "scripts/parity.py", "scripts/parity-matrix")
+
+
+def _render_settings() -> dict:
+    """The settings both engines render at. A cache key must bind them: a
+    changed size, seed or time is a changed render input."""
+    return {"size": SIZE, "seed": SEED, "time": TIME}
+
+
 _RESOURCE_TYPES = ("surface", "volume", "geometry")
 # The seed is threaded into every seed parameter by both engines. Structural
 # sizing controls change resource use and are outside this parameter matrix.
@@ -537,6 +548,7 @@ def _oracle_cache_key(entry: dict) -> str:
         basis = {"kind": "missing"}
     else:
         basis = {"kind": entry["kind"], "program": _spliced_program(entry), "width": entry.get("width")}
+    basis["settings"] = _render_settings()
     blob = json.dumps(basis, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
 
@@ -573,7 +585,7 @@ def _port_inputs_digest() -> str:
     global _PORT_INPUTS_DIGEST
     if _PORT_INPUTS_DIGEST is None:
         h = hashlib.sha1()
-        for rel in ("scripts/parity", "scripts/parity-matrix"):
+        for rel in _PORT_INPUT_PATHS:
             path = os.path.join(_ROOT, rel)
             if os.path.isdir(path):
                 for dirpath, dirnames, filenames in os.walk(path):
@@ -601,7 +613,10 @@ def _port_inputs_digest() -> str:
 
 def _port_cache_key(entry: dict) -> str:
     blob = json.dumps(
-        {name: entry.get(name) for name in ("kind", "eid", "params", "payload", "width")},
+        {
+            "inputs": {name: entry.get(name) for name in ("kind", "eid", "params", "payload", "width")},
+            "settings": _render_settings(),
+        },
         sort_keys=True,
         default=str,
     )
