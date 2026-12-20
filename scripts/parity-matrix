@@ -124,6 +124,30 @@ def _render_settings() -> dict:
     return {"size": SIZE, "seed": SEED, "time": TIME}
 
 
+_EXT_FIXTURE = {"key": None, "digest": None}
+
+
+def _ext_fixture_digest() -> str:
+    """The external input fixture the oracle feeds to the effects that read one.
+
+    A different fixture is a different render input, so the oracle cache key
+    binds the fixture bytes, not just its path. The stat tuple keeps the read
+    to one per fixture version across the whole sweep.
+    """
+    path = _parity.EXT_PNG
+    try:
+        info = os.stat(path)
+    except OSError:
+        return "absent"
+    key = (path, info.st_size, info.st_mtime_ns)
+    if _EXT_FIXTURE["key"] != key:
+        with open(path, "rb") as handle:
+            _EXT_FIXTURE["digest"] = hashlib.sha256(handle.read()).hexdigest()
+        _EXT_FIXTURE["key"] = key
+    return _EXT_FIXTURE["digest"]
+
+
+
 _RESOURCE_TYPES = ("surface", "volume", "geometry")
 # The seed is threaded into every seed parameter by both engines. Structural
 # sizing controls change resource use and are outside this parameter matrix.
@@ -533,6 +557,23 @@ def _spliced_program(entry: dict) -> str:
     return program
 
 
+def _oracle_input_digest(entry: dict) -> str:
+    """The fixture the oracle invocation receives for one case.
+
+    _render_js passes --input only for an effect whose port metadata declares
+    externalTexture, and no graph case passes one. The key follows that same
+    condition: the fixture bytes when the invocation passes them, a distinct
+    marker when it does not. A metadata change that turns the fixture on or
+    off is a changed render input even though the fixture bytes stay equal.
+    """
+    if entry.get("kind") != "effect":
+        return "none"
+    spec = _parity._meta()["effects"].get(entry.get("eid") or "", {})
+    if not spec.get("externalTexture"):
+        return "none"
+    return _ext_fixture_digest()
+
+
 def _oracle_cache_key(entry: dict) -> str:
     """Digest of everything the pinned oracle consumes for one case.
 
@@ -549,6 +590,7 @@ def _oracle_cache_key(entry: dict) -> str:
     else:
         basis = {"kind": entry["kind"], "program": _spliced_program(entry), "width": entry.get("width")}
     basis["settings"] = _render_settings()
+    basis["input"] = _oracle_input_digest(entry)
     blob = json.dumps(basis, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
 

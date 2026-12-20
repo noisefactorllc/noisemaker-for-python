@@ -190,6 +190,37 @@ def test_cache_keys_bind_the_render_settings(monkeypatch):
             assert _pmx._port_cache_key(_cache_entry()) != port_base
 
 
+def test_oracle_cache_key_binds_the_external_fixture(monkeypatch):
+    # The oracle reads the fixture for external-texture effects, so a changed
+    # fixture must miss the cache even when every other input stays fixed. The
+    # key follows the same metadata condition that makes _render_js pass
+    # --input: presence of the fixture and its bytes are both render inputs.
+    meta = {"effects": {"synth/test": {"externalTexture": "imageTex"}}}
+    monkeypatch.setattr(_pmx._parity, "_meta", lambda: meta)
+    base = _pmx._oracle_cache_key(_cache_entry())
+    with monkeypatch.context() as patch:
+        patch.setattr(_pmx, "_ext_fixture_digest", lambda: "0" * 64)
+        assert _pmx._oracle_cache_key(_cache_entry()) != base
+    meta["effects"]["synth/test"] = {}
+    assert _pmx._oracle_cache_key(_cache_entry()) != base
+    # A graph case never passes --input, so its key ignores the fixture bytes.
+    graph = {"case": "g#1", "kind": "dsl", "eid": "synth/test", "params": {}, "payload": "a"}
+    graph_key = _pmx._oracle_cache_key(graph)
+    with monkeypatch.context() as patch:
+        patch.setattr(_pmx, "_ext_fixture_digest", lambda: "2" * 64)
+        assert _pmx._oracle_cache_key(graph) == graph_key
+
+
+def test_ext_fixture_digest_tracks_the_fixture_bytes(monkeypatch, tmp_path):
+    fixture = tmp_path / "ext.png"
+    fixture.write_bytes(b"first fixture")
+    monkeypatch.setattr(_pmx._parity, "EXT_PNG", str(fixture))
+    first = _pmx._ext_fixture_digest()
+    assert len(first) == 64
+    fixture.write_bytes(b"second fixture")
+    assert _pmx._ext_fixture_digest() != first
+
+
 def test_port_input_digest_covers_the_shared_harness():
     # scripts/parity.py holds the render settings and the meta/render helpers,
     # so the port digest must move when that file changes.
