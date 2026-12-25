@@ -70,6 +70,74 @@ PALETTE = {
     "vintagePhoto": 55,
 }
 
+CHANNEL = {
+    "r": 0,
+    "g": 1,
+    "b": 2,
+    "a": 3,
+}
+
+COLOR = {
+    "mono": 0,
+    "rgb": 1,
+    "hsv": 2,
+}
+
+OSC_TYPE = {
+    "sine": 0,
+    "linear": 1,
+    "sawtooth": 2,
+    "sawtoothInv": 3,
+    "square": 4,
+    "noise1d": 5,
+    "noise2d": 6,
+}
+
+OSC_KIND = {
+    "sine": 0,
+    "tri": 1,
+    "saw": 2,
+    "sawInv": 3,
+    "square": 4,
+    "noise": 5,
+    "noise1d": 5,
+    "noise2d": 6,
+}
+
+MIDI_MODE = {
+    "noteChange": 0,
+    "gateNote": 1,
+    "gateVelocity": 2,
+    "triggerNote": 3,
+    "velocity": 4,
+    "cc": 5,
+    "cc14": 6,
+    "nrpn": 7,
+    "pitchBend": 8,
+    "pressure": 9,
+    "polyPressure": 10,
+}
+
+MIDI_ZONE = {
+    "lower": 0,
+    "upper": 1,
+}
+
+AUDIO_BAND = {
+    "low": 0,
+    "mid": 1,
+    "high": 2,
+    "vol": 3,
+    "raw": 4,
+}
+
 SHARED_ENUMS = {
     "palette": PALETTE,
+    "channel": CHANNEL,
+    "color": COLOR,
+    "oscType": OSC_TYPE,
+    "oscKind": OSC_KIND,
+    "midiMode": MIDI_MODE,
+    "midiZone": MIDI_ZONE,
+    "audioBand": AUDIO_BAND,
 }

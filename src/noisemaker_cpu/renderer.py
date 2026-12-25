@@ -39,6 +39,7 @@ from .mesh_render import get_mesh_op
 from .overlay_gen import OVERLAY_EFFECTS, render_worm_overlay
 from .pass_runner import Ctx, run_pass, run_pass_deriv, run_pass_mrt
 from .runtime import F32, Runtime, f32, _oracle_pass_repeat_clamp
+from .shared_enums import SHARED_ENUMS
 from .sink import SinkManager
 from .surface import Surface
 from .texture_format import quantize_texture
@@ -284,6 +285,16 @@ def coerce_discrete_int(value, *, min_val=None, max_val=None, name: str | None =
     return rounded
 
 
+def _member_choices(spec: dict) -> dict:
+    choices = spec.get("choices")
+    if isinstance(choices, dict) and choices:
+        return choices
+    enum_name = spec.get("enum") or spec.get("enumPath")
+    if isinstance(enum_name, str) and enum_name:
+        return SHARED_ENUMS.get(enum_name.split(".", 1)[0]) or {}
+    return {}
+
+
 def _coerce(spec: dict, value, name: str | None = None):
     t = spec["type"]
     if value is None:
@@ -325,7 +336,7 @@ def _coerce(spec: dict, value, name: str | None = None):
         label = f'Parameter "{name}"' if name is not None else "Integer parameter"
         expected = "an integer" if t == "int" else "an enum value"
         if isinstance(value, str):
-            choices = spec.get("choices") or {}
+            choices = _member_choices(spec) if t in ("enum", "member") else (spec.get("choices") or {})
             key = value.split(".")[-1]  # "oscType.sine" -> "sine"
             if value in choices:
                 raw_choice = choices[value]

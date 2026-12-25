@@ -102,3 +102,125 @@ def test_valid_dsl_choice_renders_match_numeric_value(value):
     assert render_dsl(
         f"search synth\nnoise(type: {value}).write(o0)\nrender(o0)", width=2, height=2
     ).to_rgba8() == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("sine", 0),
+        ("oscType.sine", 0),
+        ("linear", 1),
+        ("oscType.linear", 1),
+        ("sawtooth", 2),
+        ("oscType.sawtooth", 2),
+        ("sawtoothInv", 3),
+        ("oscType.sawtoothInv", 3),
+        ("square", 4),
+        ("oscType.square", 4),
+        ("noise1d", 5),
+        ("oscType.noise1d", 5),
+        ("noise2d", 6),
+        ("oscType.noise2d", 6),
+    ],
+)
+def test_coerce_resolves_osc2d_member_enum_without_inline_choices(name, expected):
+    spec = _meta()["effects"]["synth/osc2d"]["params"]["oscType"]
+    assert _coerce(spec, name, "oscType") == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("r", 0),
+        ("channel.r", 0),
+        ("g", 1),
+        ("channel.g", 1),
+        ("b", 2),
+        ("channel.b", 2),
+        ("a", 3),
+        ("channel.a", 3),
+    ],
+)
+def test_coerce_resolves_channel_member_enum_without_inline_choices(name, expected):
+    spec = _meta()["effects"]["filter/channel"]["params"]["channel"]
+    assert _coerce(spec, name, "channel") == expected
+
+
+def test_coerce_resolves_shared_enum_member_default_when_enum_is_declared():
+    spec = {"type": "member", "enum": "palette", "default": "palette.brushedMetal"}
+    assert _coerce(spec, None, "index") == 7
+    assert _coerce(spec, "heatmap", "index") == 19
+    assert _coerce(spec, "palette.heatmap", "index") == 19
+
+
+@pytest.mark.parametrize("osc_arg", ["sawtooth", "oscType.sawtooth"])
+def test_osc2d_member_enum_renders_sawtooth_distinct_from_sine(osc_arg):
+    sine_px = render_dsl("search synth\nosc2d(oscType: sine).write(o0)\nrender(o0)", width=8, height=8).to_rgba8()
+    saw_numeric = render_dsl("search synth\nosc2d(oscType: 2).write(o0)\nrender(o0)", width=8, height=8).to_rgba8()
+    saw_dsl = render_dsl(f"search synth\nosc2d(oscType: {osc_arg}).write(o0)\nrender(o0)", width=8, height=8).to_rgba8()
+    saw_direct = render_effect("synth/osc2d", {"oscType": osc_arg}, width=8, height=8).to_rgba8()
+    assert saw_numeric != sine_px
+    assert saw_dsl == saw_numeric
+    assert saw_direct == saw_numeric
+
+
+@pytest.mark.parametrize("chan_arg", ["b", "channel.b"])
+def test_channel_member_enum_renders_blue_channel(chan_arg):
+    # Input #1040c0 has R=16, G=64, B=192; selecting channel b must render [192, 192, 192, 255].
+    expected = render_dsl(
+        "search synth, filter\nsolid(color: #1040c0).channel(channel: 2).write(o0)\nrender(o0)",
+        width=4,
+        height=4,
+    ).to_rgba8()
+    actual_dsl = render_dsl(
+        f"search synth, filter\nsolid(color: #1040c0).channel(channel: {chan_arg}).write(o0)\nrender(o0)",
+        width=4,
+        height=4,
+    ).to_rgba8()
+    assert list(actual_dsl[:4]) == [192, 192, 192, 255]
+    assert actual_dsl == expected
+
+
+@pytest.mark.parametrize(
+    ("effect_id", "param_name", "dsl_call", "bad_value", "valid_prefix"),
+    [
+        (
+            "synth/osc2d",
+            "oscType",
+            "search synth\nosc2d(oscType: {v}).write(o0)\nrender(o0)",
+            "not_an_osc",
+            "sine, linear, sawtooth",
+        ),
+        (
+            "synth/osc2d",
+            "oscType",
+            "search synth\nosc2d(oscType: {v}).write(o0)\nrender(o0)",
+            "oscType.not_an_osc",
+            "sine, linear, sawtooth",
+        ),
+        (
+            "filter/channel",
+            "channel",
+            "search synth, filter\nsolid().channel(channel: {v}).write(o0)\nrender(o0)",
+            "not_a_channel",
+            "r, g, b, a",
+        ),
+        (
+            "filter/channel",
+            "channel",
+            "search synth, filter\nsolid().channel(channel: {v}).write(o0)\nrender(o0)",
+            "channel.not_a_channel",
+            "r, g, b, a",
+        ),
+    ],
+)
+@pytest.mark.parametrize("entrypoint", ["effect", "dsl"])
+def test_member_enum_without_inline_choices_rejects_unknown_names(
+    effect_id, param_name, dsl_call, bad_value, valid_prefix, entrypoint
+):
+    pattern = f'Parameter "{param_name}" must be one of {re.escape(valid_prefix)}'
+    with pytest.raises(ValueError, match=pattern):
+        if entrypoint == "effect":
+            render_effect(effect_id, {param_name: bad_value}, width=2, height=2)
+        else:
+            render_dsl(dsl_call.format(v=bad_value), width=2, height=2)

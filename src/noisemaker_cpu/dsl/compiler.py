@@ -200,30 +200,9 @@ def _is_surface(value):
     return isinstance(value, dict) and value.get("kind") == "surface"
 
 
-# Mirrors upstream std_enums.js oscKind (sine..noise2d; noise/noise1d alias kind 5,
-# noise2d is the two-stage periodic noise).
-_OSC_KINDS = {"sine": 0, "tri": 1, "saw": 2, "sawInv": 3, "square": 4, "noise": 5, "noise1d": 5, "noise2d": 6}
-_STATIC_STD_ENUMS = {
-    "channel": {"r": 0, "g": 1, "b": 2, "a": 3},
-    "color": {"mono": 0, "rgb": 1, "hsv": 2},
-    "oscType": {"sine": 0, "linear": 1, "sawtooth": 2, "sawtoothInv": 3, "square": 4, "noise1d": 5, "noise2d": 6},
-    "oscKind": _OSC_KINDS,
-    "midiMode": {
-        "noteChange": 0,
-        "gateNote": 1,
-        "gateVelocity": 2,
-        "triggerNote": 3,
-        "velocity": 4,
-        "cc": 5,
-        "cc14": 6,
-        "nrpn": 7,
-        "pitchBend": 8,
-        "pressure": 9,
-        "polyPressure": 10,
-    },
-    "midiZone": {"lower": 0, "upper": 1},
-    "audioBand": {"low": 0, "mid": 1, "high": 2, "vol": 3, "raw": 4},
-}
+# Mirrors upstream std_enums.js (single source of truth in shared_enums.py).
+_OSC_KINDS = SHARED_ENUMS["oscKind"]
+_STATIC_STD_ENUMS = {k: v for k, v in SHARED_ENUMS.items() if k != "palette"}
 _OSC_PARAM_ORDER = ["type", "min", "max", "speed", "offset", "seed"]
 _UNSUPPORTED_INPUT = object()
 _VALUE_CALLS = {"osc", "midi", "audio"}
