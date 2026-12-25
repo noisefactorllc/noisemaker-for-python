@@ -19,13 +19,96 @@ from .. import legacy_1x as _legacy_1x
 from ..automation import MAX_AUTOMATION_DEPTH, is_automation_value
 from ..camera_contract import CAMERA_FIELDS, default_program_camera
 from ..runtime import f32
+from ..shared_enums import SHARED_ENUMS
 from .error import DslError
 from .migration_entries import is_valid_draw_origin
-from .parser import parse_dsl
+from .parser import _HexColor, parse_dsl
 
 _ELEMENT_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 ELEMENT_IDENTITY = r"[A-Za-z][A-Za-z0-9_]*'*(?:/[A-Za-z][A-Za-z0-9_]*'*)*"
 _ELEMENT_IDENTITY_RE = re.compile(f"^{ELEMENT_IDENTITY}$")
+_SANITIZE_ENUM_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+class _VectorValue(list):
+    """Vector constructor value carrying its declared width and per-component let provenance."""
+
+    def __init__(self, items, *, width: int, cloned_components: list[bool] | None = None):
+        super().__init__(items)
+        self.width = width
+        self.cloned_components = list(cloned_components) if cloned_components is not None else [False] * len(items)
+
+
+def _sanitize_enum_name(name: str) -> str | None:
+    camel = re.sub(r"\s+(.)", lambda m: m.group(1).upper(), name)
+    compact = re.sub(r"\s+", "", camel)
+    cleaned = re.sub(r"[^a-zA-Z0-9_]", "", compact)
+    return cleaned if _SANITIZE_ENUM_RE.match(cleaned) else None
+
+
+def _condition_enums_for(effects: dict) -> tuple[dict, dict]:
+    registered: dict = {}
+    palette: dict = {}
+    palette_choices = ((effects.get("filter/palette") or {}).get("params") or {}).get("index", {}).get("choices")
+    if isinstance(palette_choices, dict):
+        for cname, cval in palette_choices.items():
+            if not cname.endswith(":") and cval is not None:
+                palette[cname] = cval
+    if not palette:
+        palette = dict(SHARED_ENUMS.get("palette") or {})
+    for effect_id, spec in effects.items():
+        if not isinstance(spec, dict) or "/" not in effect_id:
+            continue
+        ns_name, func_name = effect_id.split("/", 1)
+        for param_name, pspec in (spec.get("params") or {}).items():
+            if not isinstance(pspec, dict):
+                continue
+            choices = pspec.get("choices")
+            if not isinstance(choices, dict) or pspec.get("enum") or pspec.get("enumPath"):
+                continue
+            table = registered.setdefault(ns_name, {}).setdefault(func_name, {}).setdefault(param_name, {})
+            for choice_name, val in choices.items():
+                if choice_name.endswith(":") or val is None:
+                    continue
+                table[choice_name] = val
+                sanitized = _sanitize_enum_name(choice_name)
+                if sanitized and sanitized != choice_name:
+                    table[sanitized] = val
+    standard = {**_STATIC_STD_ENUMS, "palette": palette}
+    return registered, standard
+
+
+def _resolve_condition_enum(segments: list[str], bindings, effects: dict, seen: set[str] | None = None):
+    if not segments:
+        return None
+    head, *rest = segments
+    registered, standard = _condition_enums_for(effects)
+    seen_set = set(seen or ())
+    if bindings is not None and head in bindings:
+        binding = bindings[head]
+        if binding["kind"] != "value" or head in seen_set:
+            return None
+        seen_set.add(head)
+        target = binding["value"] if binding["resolved"] else binding["expr"]
+        if isinstance(target, dict) and target.get("kind") == "identifier":
+            if "." in target["name"]:
+                cur = _resolve_condition_enum(target["name"].split("."), bindings, effects, seen_set)
+            else:
+                cur = _resolve_condition_enum([target["name"]], bindings, effects, seen_set)
+        else:
+            cur = target
+    elif head in registered:
+        cur = registered[head]
+    elif head in standard:
+        cur = standard[head]
+    else:
+        return None
+    for part in rest:
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        else:
+            return None
+    return cur
 
 
 def element_identity(step):
@@ -120,6 +203,27 @@ def _is_surface(value):
 # Mirrors upstream std_enums.js oscKind (sine..noise2d; noise/noise1d alias kind 5,
 # noise2d is the two-stage periodic noise).
 _OSC_KINDS = {"sine": 0, "tri": 1, "saw": 2, "sawInv": 3, "square": 4, "noise": 5, "noise1d": 5, "noise2d": 6}
+_STATIC_STD_ENUMS = {
+    "channel": {"r": 0, "g": 1, "b": 2, "a": 3},
+    "color": {"mono": 0, "rgb": 1, "hsv": 2},
+    "oscType": {"sine": 0, "linear": 1, "sawtooth": 2, "sawtoothInv": 3, "square": 4, "noise1d": 5, "noise2d": 6},
+    "oscKind": _OSC_KINDS,
+    "midiMode": {
+        "noteChange": 0,
+        "gateNote": 1,
+        "gateVelocity": 2,
+        "triggerNote": 3,
+        "velocity": 4,
+        "cc": 5,
+        "cc14": 6,
+        "nrpn": 7,
+        "pitchBend": 8,
+        "pressure": 9,
+        "polyPressure": 10,
+    },
+    "midiZone": {"lower": 0, "upper": 1},
+    "audioBand": {"low": 0, "mid": 1, "high": 2, "vol": 3, "raw": 4},
+}
 _OSC_PARAM_ORDER = ["type", "min", "max", "speed", "offset", "seed"]
 _UNSUPPORTED_INPUT = object()
 _VALUE_CALLS = {"osc", "midi", "audio"}
@@ -290,6 +394,7 @@ class _CompileScope(dict):
                 raise DslError(
                     "_id: takes a string literal of letters, digits and '_' that starts with a letter",
                     use["loc"],
+                    "S001",
                 )
             self.take_id(id_arg, use["loc"])
             id_val = val
@@ -305,10 +410,15 @@ class _CompileScope(dict):
             val_node = arg["value"]
             if isinstance(val_node, dict) and val_node.get("kind") == "identifier" and val_node["name"] in self:
                 named = self[val_node["name"]]
-                if named["kind"] in {"partial", "alias"}:
+                if named["kind"] in {"partial", "alias", "chain"}:
                     overrides[arg_name] = {"binding": named}
                     continue
-            overrides[arg_name] = {"value": _evaluate_value(val_node, self)}
+            override_meta = {"from_string": False, "from_bare_ident": False, "from_let": False}
+            overrides[arg_name] = {
+                "value": _evaluate_value(val_node, self, meta=override_meta),
+                "from_string": override_meta["from_string"],
+                "from_bare_ident": override_meta["from_bare_ident"],
+            }
 
         saved = (self.occurrences, self.body_ids, self.claimed_ids, self.given_names)
         self.occurrences = {}
@@ -335,6 +445,8 @@ class _CompileScope(dict):
                             "expr": override["value"],
                             "resolved": True,
                             "value": override["value"],
+                            "from_string": override["from_string"],
+                            "from_bare_ident": override["from_bare_ident"],
                         }
 
             return body_fn(part, declare_item)
@@ -356,17 +468,39 @@ class _CompileScope(dict):
         return {"kind": "surface", "name": surface, "loc": chain["loc"]}
 
 
-def _evaluate_value(value, bindings, osc_depth=0, resolving=None):
+def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None):
     if resolving is None:
         resolving = []
+    if isinstance(value, _HexColor):
+        if meta is not None:
+            meta["from_string"] = False
+            meta["from_bare_ident"] = False
+            meta["from_let"] = False
+        return value
     if isinstance(value, list):
+        if meta is not None:
+            meta["from_string"] = False
+            meta["from_bare_ident"] = False
+            meta["from_let"] = False
         return [_evaluate_value(item, bindings, osc_depth, resolving) for item in value]
     if not isinstance(value, dict):
+        if meta is not None:
+            meta["from_string"] = isinstance(value, str)
+            meta["from_bare_ident"] = False
+            meta["from_let"] = False
         return value
     kind = value.get("kind")
     if kind == "surface":
+        if meta is not None:
+            meta["from_string"] = False
+            meta["from_bare_ident"] = False
+            meta["from_let"] = False
         return value
     if kind == "Call":
+        if meta is not None:
+            meta["from_string"] = False
+            meta["from_bare_ident"] = False
+            meta["from_let"] = False
         if value["name"] in {"midi", "audio"}:
             print(f"Warning: {value['name']}() is unsupported in CPU ports; real-time input is unavailable. Ignoring this unsupported input value.", file=sys.stderr)
             return _UNSUPPORTED_INPUT
@@ -378,35 +512,65 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None):
         if name in bindings:
             binding = bindings[name]
             if binding["kind"] == "partial":
+                if bindings.pending is not None:
+                    chain = {
+                        "kind": "Chain",
+                        "calls": [{"kind": "Call", "name": name, "args": [], "argMode": None, "loc": value.get("loc")}],
+                        "loc": value.get("loc"),
+                    }
+                    return bindings.compile_inline_chain(chain)
+                raise DslError(f'Effect partial "{name}" cannot be used as a value', value.get("loc"))
+            if binding["kind"] == "chain":
+                if bindings.pending is not None:
+                    return bindings.compile_inline_chain(binding["chain"])
                 raise DslError(f'Effect partial "{name}" cannot be used as a value', value.get("loc"))
             if binding["kind"] == "alias":
+                if meta is not None:
+                    meta["from_string"] = False
+                    meta["from_bare_ident"] = False
+                    meta["from_let"] = False
                 return binding["name"]
             # A value binding resolves lazily at its first use. Statement order
             # (upstream 9cc041d0) makes a chain see only lets declared at or before
             # its own index, so a name declared by a later let is pending here and
             # reading it reports S003, as upstream does.
             if binding["resolved"]:
+                if meta is not None:
+                    meta["from_string"] = bool(binding.get("from_string"))
+                    meta["from_bare_ident"] = bool(binding.get("from_bare_ident"))
+                    meta["from_let"] = True
                 return binding["value"]
             if name in resolving:
                 raise DslError(f"Automation cycle detected: {' -> '.join([*resolving, name])}", value.get("loc"))
-            binding["value"] = _evaluate_value(binding["expr"], bindings, osc_depth, [*resolving, name])
+            inner_meta = {"from_string": False, "from_bare_ident": False, "from_let": False}
+            binding["value"] = _evaluate_value(binding["expr"], bindings, osc_depth, [*resolving, name], inner_meta)
+            binding["from_string"] = inner_meta["from_string"]
+            binding["from_bare_ident"] = inner_meta["from_bare_ident"]
             binding["resolved"] = True
+            if meta is not None:
+                meta["from_string"] = binding["from_string"]
+                meta["from_bare_ident"] = binding["from_bare_ident"]
+                meta["from_let"] = True
             return binding["value"]
         if bindings.pending_names is not None and name in bindings.pending_names:
             raise DslError(f"Variable used before assignment: '{name}'", value.get("loc"))
+        if meta is not None:
+            meta["from_string"] = False
+            meta["from_bare_ident"] = "." not in name
+            meta["from_let"] = False
         return name
     if kind == "vector":
-        components = [_evaluate_value(item, bindings, 0, resolving) for item in value["values"]]
-        width = value["width"]
-        if len(components) != width:
-            raise DslError(f"vec{width} requires {width} numeric values", value.get("loc"))
-        for item in components:
-            if _is_number(item):
-                continue
-            if width == 3 and (is_automation_value(item) or item is _UNSUPPORTED_INPUT):
-                continue
-            raise DslError(f"vec{width} requires {width} numeric values", value.get("loc"))
-        return components
+        cloned_components = []
+        components = []
+        for item in value["values"]:
+            comp_meta = {"from_string": False, "from_bare_ident": False, "from_let": False}
+            components.append(_evaluate_value(item, bindings, 0, resolving, comp_meta))
+            cloned_components.append(comp_meta["from_let"])
+        if meta is not None:
+            meta["from_string"] = False
+            meta["from_bare_ident"] = False
+            meta["from_let"] = False
+        return _VectorValue(components, width=value["width"], cloned_components=cloned_components)
     if kind == "unary":
         operand = _evaluate_value(value["argument"], bindings, 0, resolving)
         if not _is_number(operand):
@@ -431,7 +595,15 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None):
 
 
 def _resolve_args(args, bindings):
-    return [{**arg, "value": _evaluate_value(arg["value"], bindings)} for arg in args]
+    resolved = []
+    for arg in args:
+        if arg["name"] in {"_id", "_drawOp"}:
+            meta = {"from_string": isinstance(arg["value"], str), "from_bare_ident": False, "from_let": False}
+            resolved.append({**arg, "_meta": meta})
+            continue
+        meta = {"from_string": False, "from_bare_ident": False, "from_let": False}
+        resolved.append({**arg, "value": _evaluate_value(arg["value"], bindings, meta=meta), "_meta": meta})
+    return resolved
 
 
 def _merge_args(stored, call):
@@ -566,9 +738,14 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
         if named and supplied == "_id":
             if index != last_id_index:
                 continue
-            value = arg["value"]
-            if not isinstance(value, str) or not _ELEMENT_ID_RE.match(value):
-                raise DslError('S001: Parameter "_id" must match ^[A-Za-z][A-Za-z0-9_]*$', arg["loc"])
+            raw_val = raw_args[index]["value"] if raw_args is not None and index < len(raw_args) else arg["value"]
+            if not isinstance(raw_val, str) or not _ELEMENT_ID_RE.match(raw_val):
+                raise DslError(
+                    'S001: _id: takes a string literal of letters, digits and \'_\' that starts with a letter',
+                    arg["loc"],
+                    "S001",
+                )
+            value = raw_val
             if bindings is not None and hasattr(bindings, "take_id"):
                 bindings.take_id(arg, arg["loc"])
             use_path = getattr(bindings, "use_path", ()) if bindings is not None else ()
@@ -597,13 +774,14 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
             element_id = value
             continue
         if named and supplied == "_drawOp":
-            origin = arg["value"]
+            origin = raw_args[index]["value"] if raw_args is not None and index < len(raw_args) else arg["value"]
             if not isinstance(origin, str) or not origin:
-                raise DslError("S001: _drawOp must be a literal string naming a migrated effect op", arg["loc"])
+                raise DslError("S001: _drawOp must be a literal string naming a migrated effect op", arg["loc"], "S001")
             if not is_valid_draw_origin(origin, effect_id.replace("/", ".")):
                 raise DslError(
                     f"S001: _drawOp '{origin}' is not a recorded migration origin for '{effect_id.replace('/', '.')}'",
                     arg["loc"],
+                    "S001",
                 )
             continue
         name = aliases.get(supplied, supplied) if named else supplied
@@ -626,13 +804,192 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
             continue
         provided.add(name)
         pspec = param_specs[name]
-        if pspec.get("type") == "surface":
+        ptype = pspec.get("type")
+        vmeta = arg.get("_meta") or {}
+        from_string = bool(vmeta.get("from_string"))
+        from_bare_ident = bool(vmeta.get("from_bare_ident"))
+        from_let = bool(vmeta.get("from_let"))
+        call_name = effect_id.split("/", 1)[-1]
+        diagnostics = getattr(bindings, "diagnostics", None) if bindings is not None else None
+
+        def _push_s002(message: str, _diags=diagnostics) -> None:
+            if isinstance(_diags, list):
+                _diags.append({"code": "S002", "severity": "warning", "message": message})
+
+        if ptype == "surface":
+            if isinstance(arg["value"], str) and from_string:
+                raise DslError(f"String literal not allowed for surface parameter '{name}'", arg["loc"], "S001")
             marker = _surface_marker(arg["value"], name, arg["loc"])
             if marker is not None:
                 surfaces[name] = marker
         else:
             value = arg["value"]
-            if pspec.get("type") == "vec3" and isinstance(value, list) and any(
+            is_array_literal = isinstance(value, list) and not isinstance(value, (_HexColor, _VectorValue))
+            matching_vector = (
+                isinstance(value, _VectorValue)
+                and len(value) == value.width
+                and (
+                    (ptype == "vec2" and value.width == 2)
+                    or (ptype == "vec3" and value.width == 3)
+                    or (ptype == "vec4" and value.width == 4)
+                    or (ptype == "color" and value.width in (3, 4))
+                )
+            )
+            if is_array_literal:
+                normalized_items = []
+                for item in value:
+                    if _is_number(item):
+                        normalized_items.append(0 if (from_let and not math.isfinite(item)) else item)
+                    else:
+                        _push_s002(f"Array element must be a number for '{name}' in {call_name}()")
+                        normalized_items.append(0)
+                value = normalized_items
+            elif (
+                matching_vector
+                and ptype == "color"
+                and (value.width != 4 or len(pspec.get("default") or ()) != 4)
+                and any(_is_number(item) and not math.isfinite(item) for item in value)
+            ):
+                _push_s002(f"Argument out of range for '{name}' in {call_name}()")
+                default_val = pspec.get("default")
+                value = list(default_val) if isinstance(default_val, (list, tuple)) else default_val
+            elif matching_vector:
+                default_vec = pspec.get("default")
+                normalized_items = []
+                for idx, item in enumerate(value):
+                    if _is_number(item):
+                        cloned = from_let or (idx < len(value.cloned_components) and value.cloned_components[idx])
+                        normalized_items.append(0 if (cloned and not math.isfinite(item)) else item)
+                    elif ptype == "vec3" and is_automation_value(item):
+                        normalized_items.append(item)
+                    elif ptype == "vec3" and item is _UNSUPPORTED_INPUT:
+                        normalized_items.append(
+                            default_vec[idx]
+                            if isinstance(default_vec, (list, tuple)) and idx < len(default_vec)
+                            else 0
+                        )
+                    else:
+                        _push_s002(f"Argument out of range for '{name}' in {call_name}()")
+                        normalized_items.append(0)
+                value = normalized_items
+
+            if not is_array_literal:
+                if ptype in {"float", "int", "palette"}:
+                    if isinstance(value, str) and from_string:
+                        raise DslError(
+                            f"String literal not allowed for numeric parameter '{name}' "
+                            '- strings are only valid for type: "string" parameters',
+                            arg["loc"],
+                            "S001",
+                        )
+                    if isinstance(value, str) and "." in value and not from_string:
+                        effects_map = getattr(bindings, "effects", None) if bindings is not None else None
+                        resolved_enum = (
+                            _resolve_condition_enum(value.split("."), bindings, effects_map)
+                            if isinstance(effects_map, dict)
+                            else None
+                        )
+                        if _is_number(resolved_enum):
+                            value = resolved_enum
+                        elif isinstance(resolved_enum, bool):
+                            value = 1 if resolved_enum else 0
+                        else:
+                            raise DslError(f"Cannot resolve enum value for '{name}': '{value}'", arg["loc"], "S001")
+                elif ptype in {"member", "enum"}:
+                    if isinstance(value, str) and from_string:
+                        raise DslError(
+                            f"String literal not allowed for member/enum parameter '{name}'",
+                            arg["loc"],
+                            "S001",
+                        )
+                elif ptype in {"bool", "boolean"}:
+                    if isinstance(value, str) and from_string:
+                        raise DslError(
+                            f"String literal not allowed for boolean parameter '{name}'",
+                            arg["loc"],
+                            "S001",
+                        )
+                elif ptype in {"color", "vec4"}:
+                    if isinstance(value, str) and from_string:
+                        raise DslError(
+                            f"String literal not allowed for color parameter '{name}'",
+                            arg["loc"],
+                            "S001",
+                        )
+                    if ptype == "vec4" and isinstance(value, _HexColor) and len(value) == 3:
+                        value = [*value, 1]
+                    elif isinstance(value, str) and from_bare_ident:
+                        if "default" in pspec:
+                            value = (
+                                list(pspec["default"])
+                                if isinstance(pspec["default"], (list, tuple))
+                                else pspec["default"]
+                            )
+                    elif not is_automation_value(value):
+                        if isinstance(value, list):
+                            valid_len = (len(value) == 4) if ptype == "vec4" else (len(value) in (3, 4))
+                        else:
+                            valid_len = False
+                        valid_vec = (
+                            not isinstance(value, _VectorValue)
+                            or (
+                                len(value) == value.width
+                                and (value.width == 4 if ptype == "vec4" else value.width in (3, 4))
+                            )
+                        )
+                        if not (
+                            isinstance(value, list)
+                            and valid_len
+                            and valid_vec
+                            and all(_is_number(item) for item in value)
+                        ):
+                            _push_s002(f"Argument out of range for '{name}' in {call_name}()")
+                            if "default" in pspec:
+                                value = (
+                                    list(pspec["default"])
+                                    if isinstance(pspec["default"], (list, tuple))
+                                    else pspec["default"]
+                                )
+                elif ptype == "vec3":
+                    if isinstance(value, str) and from_string:
+                        raise DslError(
+                            f"String literal not allowed for vec3 parameter '{name}'",
+                            arg["loc"],
+                            "S001",
+                        )
+                    if isinstance(value, _HexColor) and len(value) >= 3:
+                        value = list(value[:3])
+                    elif isinstance(value, str) and from_bare_ident:
+                        if "default" in pspec:
+                            value = (
+                                list(pspec["default"])
+                                if isinstance(pspec["default"], (list, tuple))
+                                else pspec["default"]
+                            )
+                    elif not is_automation_value(value):
+                        valid_vec = not isinstance(value, _VectorValue) or value.width == 3
+                        if not (
+                            isinstance(value, list)
+                            and len(value) == 3
+                            and valid_vec
+                            and all(_is_number(item) or is_automation_value(item) for item in value)
+                        ):
+                            _push_s002(f"Argument out of range for '{name}' in {call_name}()")
+                            if "default" in pspec:
+                                value = (
+                                    list(pspec["default"])
+                                    if isinstance(pspec["default"], (list, tuple))
+                                    else pspec["default"]
+                                )
+                elif ptype in {"vec2", "mat3"} and isinstance(value, str) and from_string:
+                    raise DslError(
+                        f"String literal not allowed for numeric parameter '{name}' "
+                        '- strings are only valid for type: "string" parameters',
+                        arg["loc"],
+                        "S001",
+                    )
+
+            if ptype == "vec3" and isinstance(value, list) and any(
                 item is _UNSUPPORTED_INPUT for item in value
             ):
                 default_vec = pspec.get("default")
@@ -642,7 +999,7 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
                     else item
                     for idx, item in enumerate(value)
                 ]
-            if pspec.get("type") == "member" and bindings is not None and isinstance(value, str):
+            if ptype == "member" and bindings is not None and isinstance(value, str):
                 enum_root = _member_enum_root(pspec)
                 raw_val = raw_args[index]["value"] if raw_args is not None and index < len(raw_args) else None
                 if enum_root and enum_root in bindings and _is_enum_identifier(raw_val, bindings):
@@ -850,7 +1207,7 @@ def _alias_binding(value, bindings):
         return None
     bound = bindings.get(value["name"])
     if bound is not None:
-        return bound if bound["kind"] in {"partial", "alias"} else None
+        return bound if bound["kind"] in {"partial", "alias", "chain"} else None
     if _resolve_effect(value["name"], bindings.search, bindings.effects):
         return {"kind": "alias", "name": value["name"]}
     return None
@@ -864,6 +1221,9 @@ def _declare_binding(binding, bindings):
     binding, an alias, or an effect), as upstream's declareVar requires."""
     value = binding["value"]
     _mark_let_ids(value)
+    if isinstance(value, dict) and value.get("kind") == "Chain":
+        bindings[binding["name"]] = {"kind": "chain", "chain": value}
+        return
     if isinstance(value, dict) and value.get("kind") == "Call" and value.get("name") not in _VALUE_CALLS:
         # A partial keeps its call unresolved. Its arguments resolve where it is
         # called, as upstream's validator substitutes a symbol at each use.
@@ -1191,6 +1551,7 @@ def compile_dsl(source, effects, options=None):
     plan = {
         "search": list(ast["search"]),
         "shaders": shaders,
+        "gamut": ast["gamut"]["value"] if ast.get("gamut") else None,
         "migration": ast["migration"]["value"] if ast.get("migration") else None,
         "camera": compiled_camera if compiled_camera is not None else _default_compiled_camera(),
         "legacy_1x": legacy_1x,

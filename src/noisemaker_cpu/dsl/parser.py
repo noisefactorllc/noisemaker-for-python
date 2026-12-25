@@ -57,6 +57,26 @@ def _location(token):
     }
 
 
+def _to_number(node, loc):
+    if not isinstance(node, (int, float)) or isinstance(node, bool):
+        raise DslError("Expected number", node.get("loc", loc) if isinstance(node, dict) else loc)
+    return node
+
+
+def _divide(left, right):
+    # Upstream numbers are IEEE doubles: x/0 is +/-Infinity and 0/0 is
+    # NaN, with -0 keeping the divisor's sign. Python raises instead.
+    if right == 0:
+        if left == 0 or (isinstance(left, float) and math.isnan(left)):
+            return math.nan
+        return math.copysign(math.inf, math.copysign(1.0, left) * math.copysign(1.0, right))
+    return left / right
+
+
+class _HexColor(list):
+    """Hex literal with the public list representation of an RGB(A) value."""
+
+
 def _parse_color(lexeme):
     hexit = lexeme[1:]
     if len(hexit) == 3:
@@ -64,7 +84,7 @@ def _parse_color(lexeme):
     values = [int(hexit[offset : offset + 2], 16) / 255 for offset in (0, 2, 4)]
     if len(hexit) == 8:
         values.append(int(hexit[6:8], 16) / 255)
-    return values
+    return _HexColor(values)
 
 
 _PRECEDENCE = {"+": 1, "-": 1, "*": 2, "/": 2}
@@ -120,6 +140,32 @@ class _Parser:
             return False
         nxt = self.peek(1)
         return not (nxt["type"] == "punctuation" and nxt["lexeme"] in ("(", "."))
+
+    def _is_gamut_directive_start(self):
+        start = self.peek()
+        if start["type"] != "identifier" or start["lexeme"] != "gamut":
+            return False
+        nxt = self.peek(1)
+        return not (nxt["type"] == "punctuation" and nxt["lexeme"] in ("(", "."))
+
+    def parse_gamut_directive(self, ast):
+        start = self.peek()
+        if not self._is_gamut_directive_start():
+            return None
+        self.current += 1
+        if ast["gamut"] is not None:
+            raise DslError("Only one gamut directive is allowed per program", _location(start), "P012")
+        if ast["chains"] or ast["bindings"] or ast["parts"] or ast["cameraStatements"] or ast["render"] is not None:
+            raise DslError("'gamut' directive must appear before other statements", _location(start), "P012")
+        if not ast["search"]:
+            raise DslError("'gamut' directive must follow the search directive", _location(start), "P012")
+        value = self.peek()
+        if value["type"] != "identifier" or value["lexeme"] != "p3":
+            raise DslError("The gamut must be p3", _location(value), "P012")
+        self.current += 1
+        while self.match(";"):
+            continue
+        return {"value": "p3", "loc": _location(start)}
 
     def parse_migration_directive(self, ast):
         start = self.peek()
@@ -199,6 +245,7 @@ class _Parser:
             "kind": "DslProgram",
             "search": [],
             "shaders": None,
+            "gamut": None,
             "migration": None,
             "bindings": [],
             "cameraStatements": [],
@@ -209,6 +256,8 @@ class _Parser:
         }
         if self._is_shaders_directive_start():
             self.parse_shaders_pragma(ast)
+        if self._is_gamut_directive_start():
+            self.parse_gamut_directive(ast)
         if self._is_migration_directive_start():
             self.parse_migration_directive(ast)
         if self.match("search"):
@@ -228,6 +277,9 @@ class _Parser:
                 continue
             if self._is_shaders_directive_start():
                 ast["shaders"] = self.parse_shaders_pragma(ast)
+                continue
+            if self._is_gamut_directive_start():
+                ast["gamut"] = self.parse_gamut_directive(ast)
                 continue
             if self._is_migration_directive_start():
                 ast["migration"] = self.parse_migration_directive(ast)
@@ -261,11 +313,15 @@ class _Parser:
                     ast["chains"].append(chain)
         return ast
 
-    def parse_binding(self, start):
+    def parse_binding(self, start, in_part_body=False):
         name = self.identifier("Expected binding name after let")
         self.consume("=")
-        if self.peek()["type"] == "identifier" and self.peek(1)["lexeme"] == "(":
-            value = self.parse_call()
+        value_call_start = self.peek()["lexeme"] in ("vec2", "vec3", "vec4")
+        if self.peek()["type"] == "identifier" and self.peek(1)["lexeme"] == "(" and not value_call_start:
+            value = self.to_use(self.parse_call())
+            is_part_tail_dot = in_part_body and self.peek()["line"] > self.previous()["line"]
+            if self.is_punctuation(".") and not is_part_tail_dot:
+                value = self.parse_expression_chain(value, in_part_body=in_part_body)
         else:
             value = self.parse_value_expression()
         self.match(";")
@@ -299,7 +355,7 @@ class _Parser:
                 start = self.peek()
                 body.append({"kind": "ChainTail", "calls": self.parse_chain_tail(), "loc": _location(start)})
             elif self.match("let"):
-                body.append(self.parse_binding(self.previous()))
+                body.append(self.parse_binding(self.previous(), in_part_body=part))
             else:
                 body.append(self.parse_chain())
             self.match(";")
@@ -366,9 +422,9 @@ class _Parser:
             "loc": _location(name),
         }
 
-    def parse_expression_chain(self, first):
+    def parse_expression_chain(self, first, in_part_body=False):
         calls = [first]
-        while self.is_punctuation("."):
+        while self.is_punctuation(".") and not (in_part_body and self.peek()["line"] > self.previous()["line"]):
             self.current += 1
             if self.at_subchain():
                 calls.append(self.parse_subchain())
@@ -466,25 +522,29 @@ class _Parser:
         while self.peek()["type"] == "operator" and _PRECEDENCE.get(self.peek()["lexeme"], -1) >= min_precedence:
             operator = self.tokens[self.current]
             self.current += 1
+            op_loc = _location(operator)
             right = self.parse_value_expression(_PRECEDENCE[operator["lexeme"]] + 1)
-            left = {
-                "kind": "binary",
-                "operator": operator["lexeme"],
-                "left": left,
-                "right": right,
-                "loc": _location(operator),
-            }
+            lhs = _to_number(left, op_loc)
+            rhs = _to_number(right, op_loc)
+            lexeme = operator["lexeme"]
+            left = (
+                lhs + rhs
+                if lexeme == "+"
+                else lhs - rhs
+                if lexeme == "-"
+                else lhs * rhs
+                if lexeme == "*"
+                else _divide(lhs, rhs)
+            )
         return left
 
     def parse_value_unary(self):
-        if self.match("-", "+"):
+        if self.match("+"):
+            return self.parse_value_unary()
+        if self.match("-"):
             operator = self.previous()
-            return {
-                "kind": "unary",
-                "operator": operator["lexeme"],
-                "argument": self.parse_value_unary(),
-                "loc": _location(operator),
-            }
+            op_loc = _location(operator)
+            return -_to_number(self.parse_value_unary(), op_loc)
         return self.parse_value_primary()
 
     def parse_value_primary(self):

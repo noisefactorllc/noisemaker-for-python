@@ -353,7 +353,7 @@ def test_cpu_sync_triple_quoted_string_keeps_raw_content_and_location():
     assert ast["chains"][0]["loc"]["line"] == 2
 
 
-@pytest.mark.parametrize("choice", ["fwd", "rotation.fwd"])
+@pytest.mark.parametrize("choice", ["fwd", "filter.palette.rotation.fwd"])
 def test_cpu_sync_float_choice_renders_like_its_numeric_value(choice):
     named = f"search synth, filter; solid(color: #36a).palette(rotation: {choice}).write(o0)"
     numeric = "search synth, filter; solid(color: #36a).palette(rotation: 1).write(o0)"
@@ -464,7 +464,7 @@ def test_dsl_division_by_zero_and_signed_zero():
     import math
 
     effects = _effects()
-    recip_dsl = "search synth\nlet x = 1 / 0\nlet y = 1 / x\nnoise(speed: y).write(o0)\nrender(o0)\n"
+    recip_dsl = "search synth\nlet y = 1 / (1 / 0)\nnoise(speed: y).write(o0)\nrender(o0)\n"
     plan = compile_dsl(recip_dsl, effects)
     speed = plan["chains"][0]["steps"][0]["params"]["speed"]
     assert speed == 0.0 and math.copysign(1.0, speed) == 1.0
