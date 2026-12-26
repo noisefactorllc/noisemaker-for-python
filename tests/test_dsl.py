@@ -70,6 +70,62 @@ def test_render_generator_filter_chain_runs():
     assert (surface.width, surface.height) == (8, 8)
 
 
+def test_mashup_inherits_the_chain_image_only_when_inline():
+    def render(chain):
+        return _rgba8(render_dsl(f"search synth, mixer\n{chain}.write(o0)\nrender(o0)", width=32, height=32, seed=7))
+
+    noise = render("noise()")
+    assert noise.any()
+    np.testing.assert_array_equal(render("noise().mashup()"), noise)
+    assert not render("mashup()").any()
+
+
+@pytest.mark.parametrize(("effect", "first", "second"), [
+    ("mashup", "baseTex", "layer0Tex"),
+    ("remap", "zone0Tex", "zone1Tex"),
+])
+def test_inline_starter_keeps_authored_surface_and_binds_next_input(effect, first, second):
+    plan = compile_dsl(
+        f"search synth, mixer\nnoise().write(o1)\nnoise().{effect}({first}: read(o1)).write(o0)\nrender(o0)",
+        _effects(),
+    )
+    step = plan["chains"][1]["steps"][1]
+    assert step["inline_starter"] is True
+    assert step["surfaces"][first] == ("surface", "o1")
+    assert step["surfaces"][second] == "@current"
+
+
+def test_mixer_starter_uses_pass_routes_and_honors_explicit_flags():
+    def inline(route, **overrides):
+        spec = {**_effects()["mixer/mashup"], "passes": {"draw": {"inputs": {"source": route}}}, **overrides}
+        effects = {**_effects(), "mixer/mashup": spec}
+        step = compile_dsl("search synth, mixer\nnoise().mashup().write(o0)", effects)["chains"][0]["steps"][1]
+        return step.get("inline_starter", False)
+
+    assert inline("baseTex")
+    assert inline("global_local", textures={"global_local": {}})
+    assert not inline("global_external")
+    for route in ("inputTex", "inputTex3d", "inputGeo", "inputXyz", "inputVel", "inputRgba", "src", "o0", "o7"):
+        assert not inline(route)
+    assert not inline("baseTex", starter=False)
+    assert inline("inputTex", starter=True)
+
+
+@pytest.mark.parametrize(("effect", "starter"), [("mashup", True), ("shapes3d", True), ("meshLoader", False)])
+def test_inline_starter_matches_catalog_and_shaders_directive(effect, starter):
+    effects = _effects()
+    search = "search synth, mixer, classicNoisedeck, render\n"
+    body = f"noise().{effect}().write(o0)\nrender(o0)"
+    step = compile_dsl(search + body, effects)["chains"][0]["steps"][1]
+    assert step.get("inline_starter", False) is starter
+    options = {"legacy_shaders_provider": {"1": {"resolved_version": "1.5.48", "effects": effects}}}
+    if starter:
+        with pytest.raises(DslError, match="must begin a chain"):
+            compile_dsl(search + "shaders 1\n" + body, effects, options)
+    else:
+        compile_dsl(search + "shaders 1\n" + body, effects, options)
+
+
 def test_render_let_value_and_partial_bindings():
     program = (
         "search synth, filter\n"

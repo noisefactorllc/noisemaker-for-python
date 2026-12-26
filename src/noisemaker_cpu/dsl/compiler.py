@@ -18,6 +18,7 @@ import sys
 from .. import legacy_1x as _legacy_1x
 from ..automation import MAX_AUTOMATION_DEPTH, is_automation_value
 from ..camera_contract import CAMERA_FIELDS, default_program_camera
+from ..portable import normalize_passes
 from ..runtime import f32
 from ..shared_enums import SHARED_ENUMS
 from .error import DslError
@@ -1001,6 +1002,31 @@ def _normalize_effect(effect_id, spec, args, bindings=None, raw_args=None):
     return params, surfaces
 
 
+_STARTER_PIPELINE_INPUTS = frozenset({
+    "inputTex", "inputTex3d", "inputGeo", "inputXyz", "inputVel", "inputRgba", "src",
+    "o0", "o1", "o2", "o3", "o4", "o5", "o6", "o7",
+})
+
+
+def _is_starter(spec):
+    # A mixer that reads only its parameters and local textures can supply
+    # its own image. Check the source routes, not the shader uniform names.
+    if spec["kind"] == "generator":
+        return True
+    if isinstance(spec.get("starter"), bool):
+        return spec["starter"]
+    if spec["kind"] != "mixer":
+        return False
+    textures = spec.get("textures") or {}
+    for render_pass in normalize_passes(spec.get("passes")):
+        for route in (render_pass.get("inputs") or {}).values():
+            if isinstance(route, str) and (
+                route in _STARTER_PIPELINE_INPUTS or (route.startswith("global_") and route not in textures)
+            ):
+                return False
+    return True
+
+
 def _first_unset_input(spec, provided, kinds):
     for pname, pspec in (spec.get("params") or {}).items():
         if pspec.get("type") in kinds and pname not in provided:
@@ -1127,7 +1153,7 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
             if not has_image:
                 raise DslError(f"{effect_id} requires a current image", call["loc"])
             open_loop = None
-        elif spec["kind"] == "generator" or spec.get("starter") is True:
+        elif _is_starter(spec):
             if not at_start:
                 if legacy_1x or spec.get("starter") is False:
                     raise DslError(f"Generator {effect_id} must begin a chain", call["loc"])
@@ -1136,7 +1162,7 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
                 starts_with_generator = True
             has_image = True
         elif not has_image:
-            passes = spec["passes"] if isinstance(spec["passes"], list) else list((spec["passes"] or {}).values())
+            passes = normalize_passes(spec.get("passes"))
             requires_input_tex = any("inputTex" in (p.get("inputs") or {}).values() for p in passes)
             if requires_input_tex:
                 raise DslError(

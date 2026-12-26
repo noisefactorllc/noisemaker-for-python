@@ -39,6 +39,17 @@ IMAGE_CASES = [
     {"id": name, "program": program, "width": 8, "height": 8, "seed": 1, "time": 0.25}
     for name, program in VECTOR_PROGRAMS.items()
 ]
+for name, chain in (("mashup-inline", "noise().mashup()"), ("mashup-start", "mashup()")):
+    IMAGE_CASES.append(
+        {
+            "id": name,
+            "program": f"search synth, mixer\n{chain}.write(o0)\nrender(o0)\n",
+            "width": 32,
+            "height": 32,
+            "seed": 7,
+            "time": 0,
+        }
+    )
 for name, effect in (
     ("scatter-anisotropic", "scatter(seed: 7, mode: anisotropic)"),
     ("reverb-mirror", "reverb(wrap: mirror)"),
