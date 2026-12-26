@@ -54,3 +54,25 @@ def test_median_preserves_negative_packed_channels():
     )
 
     assert result.data[:4].tolist() == [-0.5, 0.25, 0.5, 1.0]
+
+
+def test_chrome_blur_reciprocal_matches_pinned_cpu_oracle_across_smoothness():
+    # Pinned noisemaker-for-cpu authority frames (32x32, seed 1, time 0.25) for
+    # `noise(seed: 1).chrome(smoothness: S).write(o0)`. Metal lowers
+    # `smoothness / 100.0` to `float(smoothness) * float(1.0 / 100.0)`, which
+    # changes the tap-count threshold at smoothness 20/40/60/80.
+    expected = {
+        20: "a5d074f8101cbd2411ae41db63bcbfe3dbd3901d58d163c58855a656d999090c",
+        40: "71f7c1be06acbf75ee0715fa6f12e3b22ff659268a5f0020b09f097ffef52491",
+        60: "09fc647b956c2dcd6fb787a3d75eb18d55c09e69c144449ba51f4e9a7b0a3a66",
+        80: "9a5e3144a6c4fe28bbd9c4b9051166a8780f7e042194eb3e1b7c9584de32eb51",
+    }
+
+    for smoothness, expected_hash in expected.items():
+        program = (
+            f"search synth, filter\n"
+            f"noise(seed: 1).chrome(smoothness: {smoothness}).write(o0)\n"
+            f"render(o0)\n"
+        )
+        result = render_dsl(program, width=32, height=32, seed=1, time=0.25)
+        assert hashlib.sha256(result.to_rgba8()).hexdigest() == expected_hash, f"smoothness={smoothness}"

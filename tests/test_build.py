@@ -1458,3 +1458,33 @@ def test_adapt_source_is_idempotent_on_2x_upstream_shader_shapes_and_fails_close
     )
     assert build_module._adapt_source("synth3d/heightmap3d", "precompute", hm_2x) == hm_2x
 
+
+def test_adapt_source_rewrites_chrome_blur_reciprocal_and_bundled_kernels_match():
+    src_h = "vec2 dirPx = vec2(1.0, 0.0);\nfloat radius = mix(1.0, 16.0, smoothness / 100.0);"
+    src_v = "vec2 dirPx = vec2(0.0, 1.0);\nfloat radius = mix(1.0, 16.0, smoothness / 100.0);"
+    expected_rhs = "mix(1.0, 16.0, float(float(smoothness) * float(1.0 / 100.0)))"
+
+    for prog, src in (("chBlurH", src_h), ("chBlurV", src_v)):
+        adapted = build_module._adapt_source("filter/chrome", prog, src)
+        assert expected_rhs in adapted
+        assert "smoothness / 100.0" not in adapted
+        assert build_module._adapt_source("filter/chrome", prog, adapted) == adapted
+
+    with pytest.raises(ValueError, match="filter/chrome blur radius source changed"):
+        build_module._adapt_source("filter/chrome", "chBlurH", "vec2 dirPx = vec2(1.0, 0.0);\nfloat radius = 1.0;")
+
+    # Non-blur chrome pass and unrelated effects remain untouched.
+    map_src = "float radius = mix(1.0, 16.0, smoothness / 100.0);"
+    assert build_module._adapt_source("filter/chrome", "chMap", map_src) == map_src
+    assert build_module._adapt_source("filter/blur", "blur", src_h) == src_h
+
+    # Bundled kernels carry the float32 reciprocal multiplication, not `/ 100.0`.
+    expected_py = (
+        'rt.construct(1, rt.binary("*", rt.construct(1, _u_smoothness), '
+        'rt.construct(1, rt.f(0.01)), 1, "float"))'
+    )
+    for name in ("filter__chrome__chBlurH.py", "filter__chrome__chBlurV.py"):
+        kernel = (Path(build_module.BUNDLE) / "kernels" / "python" / name).read_text()
+        assert expected_py in kernel, name
+        assert 'rt.binary("/", _u_smoothness, rt.f(100.0), 1, "float")' not in kernel, name
+

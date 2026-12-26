@@ -332,6 +332,18 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
             pass
         else:
             raise ValueError("navierStokes hash11 source changed")
+    if effect_id == "filter/chrome" and "vec2 dirPx =" in source:
+        # Metal lowers `smoothness / 100.0` to float32 reciprocal multiplication
+        # `float(smoothness) * float(1.0 / 100.0)`. At smoothness=40 this produces
+        # radius=6.9999995 (6 taps instead of 7); mirrors compile-glsl.js.
+        ratio = "mix(1.0, 16.0, smoothness / 100.0)"
+        ratio_new = "mix(1.0, 16.0, float(float(smoothness) * float(1.0 / 100.0)))"
+        if source.count(ratio) == 1:
+            source = source.replace(ratio, ratio_new)
+        elif source.count(ratio) == 0 and source.count(ratio_new) == 1:
+            pass
+        else:
+            raise ValueError("filter/chrome blur radius source changed")
     if effect_id == "filter/extrude":
         replacements = [
             ("float s = 1.0 + h * (depth / 100.0) * 0.4;", "float s = float(1.0 + h * (depth / 100.0) * 0.4);"),

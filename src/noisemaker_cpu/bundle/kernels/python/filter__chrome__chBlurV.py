@@ -12,7 +12,7 @@ def run_pixel(ctx, out):
     def main__void():
         uv = rt.construct(2, rt.fdiv(rt.swizzle(ctx.frag_coord, "xy"), _u_resolution, 2))
         dirPx = rt.construct(2, rt.f(0.0), rt.f(1.0))
-        radius = rt.component_wise("mix", rt.f(1.0), rt.f(16.0), rt.binary("/", _u_smoothness, rt.f(100.0), 1, "float"), width=1)
+        radius = rt.component_wise("mix", rt.f(1.0), rt.f(16.0), rt.construct(1, rt.binary("*", rt.construct(1, _u_smoothness), rt.construct(1, rt.f(0.01)), 1, "float")), width=1)
         sigma = rt.component_wise("max", rt.binary("*", radius, rt.f(0.5), 1, "float"), rt.f(0.001), width=1)
         fTaps = rt.component_wise("min", radius, rt.f(32.0), width=1)
         sum = rt.texture(_u_inputTex, uv)
