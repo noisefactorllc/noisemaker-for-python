@@ -1,10 +1,12 @@
 import numpy as np
+import pytest
 
 from noisemaker_cpu.draw_ops import (
     dla_deposit_grid,
     flow3d_deposit,
     get_draw_op,
     lenia_deposit,
+    physarum_deposit,
     points_billboard_render_deposit,
     points_render_deposit,
     scatter_point_pixel,
@@ -86,6 +88,27 @@ def test_lenia_and_points_render_deposit_alive_agents():
 
     assert np.array_equal(lenia_destination.data, np.array([2.0, 0.0, 0.0, 1.0], dtype=np.float32))
     assert np.allclose(points_destination.data, rgba.data)
+
+
+@pytest.mark.parametrize("deposit", [points_render_deposit, physarum_deposit])
+@pytest.mark.parametrize("fmt", ["rgba16f", "rgba16float", "rgba32f"])
+def test_trail_pixel_boundary_and_blending_match_cpu(deposit, fmt):
+    inputs = {
+        "xyzTex": _surface(3, 1, [[0.5, 0.5, 0, 1]] * 3),
+        "rgbaTex": _surface(3, 1, [[0.3, 0.4, 0.8, 1]] * 3),
+    }
+    destination = Surface(2, 2)
+    destination.format = fmt
+    deposit(inputs, destination, {"density": 100, "deposit": 1, "viewMode": 0}, {})
+
+    # The CPU oracle rounds each addition into the attachment. Rounding
+    # the final sum alone changes the red channel.
+    expected = np.zeros(16, dtype=np.float32)
+    if fmt == "rgba32f":
+        expected[4:8] = [0.9000000357627869, 1.2000000476837158, 2.4000000953674316, 3]
+    else:
+        expected[8:12] = [0.8994140625, 1.19921875, 2.3984375, 3]
+    assert np.array_equal(destination.data, expected)
 
 
 def test_points_render_density_cull_rounds_cull_value_to_f32_at_65536_agents():

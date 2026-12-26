@@ -133,10 +133,10 @@
       "pythonRgba8Sha256": "9e12750660f4ed6cab652d1d5b369c2d68cd72f370dbc402e969df66c29af8f8"
     },
     "filter/crt": {
-      "oraclePngSha256": "523fcfcc1c2c44c787130daee5625793471b7a15e5d44f5dbb1965ca7edb2457",
-      "oracleRgba8Sha256": "01836d600b8cd4aecb150d1886dff2eff7b7eb4dc6a095a33186ba7f3ce73ab2",
-      "pythonPngSha256": "523fcfcc1c2c44c787130daee5625793471b7a15e5d44f5dbb1965ca7edb2457",
-      "pythonRgba8Sha256": "01836d600b8cd4aecb150d1886dff2eff7b7eb4dc6a095a33186ba7f3ce73ab2"
+      "oraclePngSha256": "4c14f69cf5d4579ed71a37b1fc0b464c08bfa6de8a9f25a3da582d1ae94577e0",
+      "oracleRgba8Sha256": "016c09b461cd931f412adc02242ff54e36c32a5ca9f7dadf5ce20b5d6b684c5b",
+      "pythonPngSha256": "4c14f69cf5d4579ed71a37b1fc0b464c08bfa6de8a9f25a3da582d1ae94577e0",
+      "pythonRgba8Sha256": "016c09b461cd931f412adc02242ff54e36c32a5ca9f7dadf5ce20b5d6b684c5b"
     },
     "filter/degauss": {
       "oraclePngSha256": "02aea643711b59b7f35a7bb1a5719fa741fc052bff92b5e78a085c327169f9f8",
@@ -205,10 +205,10 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "filter/glyphMap": {
-      "oraclePngSha256": "aa367d95dccccf13b2aee2154a13e26a4ccb02291824767f78e637b94384e644",
-      "oracleRgba8Sha256": "c54335e2024b57b28504cd7a6081b9429e021347f0acc3a7dc9bd594356f9d77",
-      "pythonPngSha256": "aa367d95dccccf13b2aee2154a13e26a4ccb02291824767f78e637b94384e644",
-      "pythonRgba8Sha256": "c54335e2024b57b28504cd7a6081b9429e021347f0acc3a7dc9bd594356f9d77"
+      "oraclePngSha256": "ee274cfd162dc014edb267e4a0982d9db2a6ace119ea1e821b8270548a2db7eb",
+      "oracleRgba8Sha256": "271c429ed89044f43fb8a3d1289f93941c598c1b117e31986ef12e4f2227130a",
+      "pythonPngSha256": "ee274cfd162dc014edb267e4a0982d9db2a6ace119ea1e821b8270548a2db7eb",
+      "pythonRgba8Sha256": "271c429ed89044f43fb8a3d1289f93941c598c1b117e31986ef12e4f2227130a"
     },
     "filter/grade": {
       "oraclePngSha256": "02aea643711b59b7f35a7bb1a5719fa741fc052bff92b5e78a085c327169f9f8",
@@ -217,16 +217,16 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "filter/grain": {
-      "oraclePngSha256": "309f726c7ec2224c00ea75ef10976252f9221f6699865e70ac856115f6b412e8",
-      "oracleRgba8Sha256": "048256d207aba24130e29280e223bbfe56038e656be0d9be95646387b0eb889c",
-      "pythonPngSha256": "309f726c7ec2224c00ea75ef10976252f9221f6699865e70ac856115f6b412e8",
-      "pythonRgba8Sha256": "048256d207aba24130e29280e223bbfe56038e656be0d9be95646387b0eb889c"
+      "oraclePngSha256": "cb63d05af5f70e420255f6ad47c6137f3964c773fde83bbf2841ddcaa3f821b0",
+      "oracleRgba8Sha256": "24bcfdce13491470438810c5d68c883ae7cc49f2314176b2220eb7a6e75d0b34",
+      "pythonPngSha256": "cb63d05af5f70e420255f6ad47c6137f3964c773fde83bbf2841ddcaa3f821b0",
+      "pythonRgba8Sha256": "24bcfdce13491470438810c5d68c883ae7cc49f2314176b2220eb7a6e75d0b34"
     },
     "filter/grime": {
-      "oraclePngSha256": "45079fcc8a8ad2d62ceb22218e67a5b686f69abe452da12b2af35b031beef5c3",
-      "oracleRgba8Sha256": "21b9f8e2681ae263321aa63dfe43f1db0abe6873d5d582b57bb399f753db6210",
-      "pythonPngSha256": "45079fcc8a8ad2d62ceb22218e67a5b686f69abe452da12b2af35b031beef5c3",
-      "pythonRgba8Sha256": "21b9f8e2681ae263321aa63dfe43f1db0abe6873d5d582b57bb399f753db6210"
+      "oraclePngSha256": "685971a0cf24da38e870dd70c66f950a60d0f67f8f8fbcf27b0268983f0f6105",
+      "oracleRgba8Sha256": "24dfe4a1ce04dce9ad7c44ea48e17fc5536198bba44bcba1c1b497d2ac6d4e73",
+      "pythonPngSha256": "685971a0cf24da38e870dd70c66f950a60d0f67f8f8fbcf27b0268983f0f6105",
+      "pythonRgba8Sha256": "24dfe4a1ce04dce9ad7c44ea48e17fc5536198bba44bcba1c1b497d2ac6d4e73"
     },
     "filter/halftone": {
       "oraclePngSha256": "61187ed7b15ac76dd310d8d492c510125e471bc0e74ac2666c3dcb5da36edefc",
@@ -235,10 +235,10 @@
       "pythonRgba8Sha256": "e3ce7b09cb3672a118622247d5f39472c204c9340ad05290d81ad4053a92aaf3"
     },
     "filter/hatch": {
-      "oraclePngSha256": "9102d988ec8cc0b4e406b2d6cfcdaceaf39f893243697ba61f3af5acf346739f",
-      "oracleRgba8Sha256": "f2a074fa2d336458ee4f9037897c410dfd879e53a1ff16b079777082b0dcf52f",
-      "pythonPngSha256": "9102d988ec8cc0b4e406b2d6cfcdaceaf39f893243697ba61f3af5acf346739f",
-      "pythonRgba8Sha256": "f2a074fa2d336458ee4f9037897c410dfd879e53a1ff16b079777082b0dcf52f"
+      "oraclePngSha256": "6747838da291a2da4809b65a51043325494620b46c30b09c6574d1f8ec9fe4ae",
+      "oracleRgba8Sha256": "d14f9b40d5de3346451054a9b94799c847b969125e4e2cfd4b50ec3cb590bca0",
+      "pythonPngSha256": "6747838da291a2da4809b65a51043325494620b46c30b09c6574d1f8ec9fe4ae",
+      "pythonRgba8Sha256": "d14f9b40d5de3346451054a9b94799c847b969125e4e2cfd4b50ec3cb590bca0"
     },
     "filter/highPass": {
       "oraclePngSha256": "ed045ee7662a6a4dff4ebe3c726968812a07f2b72bd5ccb3af99475c452d0c14",
@@ -271,7 +271,7 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "filter/lensFlare": {
-      "oraclePngSha256": "9940a9e5b87de2b217580a3324a53ef06f4659d5c7901637f47686970e870f32",
+      "oraclePngSha256": "d7fc931c146395cf819e0091afa04aff55788d67d9d1faef95436c24b3864932",
       "oracleRgba8Sha256": "d38db707790fddb06f0cb1d9f11378fad6a172d48af4345839c901149ce99d9e",
       "pythonPngSha256": "9940a9e5b87de2b217580a3324a53ef06f4659d5c7901637f47686970e870f32",
       "pythonRgba8Sha256": "d38db707790fddb06f0cb1d9f11378fad6a172d48af4345839c901149ce99d9e"
@@ -283,10 +283,10 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "filter/lightLeak": {
-      "oraclePngSha256": "59245200d4e1089ad826a06adbd843442fe27c573d3f2f782752e901b86b0262",
-      "oracleRgba8Sha256": "8c2471e953e61c3fd5757c404898a1c79347ada69deb9642c6c2f6c0facdb24c",
-      "pythonPngSha256": "59245200d4e1089ad826a06adbd843442fe27c573d3f2f782752e901b86b0262",
-      "pythonRgba8Sha256": "8c2471e953e61c3fd5757c404898a1c79347ada69deb9642c6c2f6c0facdb24c"
+      "oraclePngSha256": "18f6121aba65dc4520115055bdce06b70771ffdd2a5b869c9e391ae38b95f187",
+      "oracleRgba8Sha256": "cfe2eab88b03979131d671ad32c7f4e57b92454b2a650da3662bbb4aa72e582d",
+      "pythonPngSha256": "04c45d5d4de41cd0243263666a2315dad36e2a0df7aadea0e01f087ba53a5e71",
+      "pythonRgba8Sha256": "cfe2eab88b03979131d671ad32c7f4e57b92454b2a650da3662bbb4aa72e582d"
     },
     "filter/lighting": {
       "oraclePngSha256": "66c3701262662377e74275fada86ace74f499a765826b80afb70beedb4ed4ff4",
@@ -295,10 +295,10 @@
       "pythonRgba8Sha256": "789f199e500ccf2913d7994fc28c1713e685adc610af7d1e718791d41e87f98f"
     },
     "filter/lowPoly": {
-      "oraclePngSha256": "3ae0575b6aea5283a86b7ba68515eb3a33c359e1a049d32001e09634427d527c",
-      "oracleRgba8Sha256": "bd8205e8e7a466d3fc8ecdb3e0f7edc3a546c7d07cc417d95ec62e5b27a8b8aa",
-      "pythonPngSha256": "3ae0575b6aea5283a86b7ba68515eb3a33c359e1a049d32001e09634427d527c",
-      "pythonRgba8Sha256": "bd8205e8e7a466d3fc8ecdb3e0f7edc3a546c7d07cc417d95ec62e5b27a8b8aa"
+      "oraclePngSha256": "257eccf82388fc92cef425bd70bc365a5f4549a4ef30a8d46c9ae94c526f8ff3",
+      "oracleRgba8Sha256": "4ed3725d6abe5fe9efe4fb5bf9040e0612f42b71a471b7a98106cc331a4acedf",
+      "pythonPngSha256": "257eccf82388fc92cef425bd70bc365a5f4549a4ef30a8d46c9ae94c526f8ff3",
+      "pythonRgba8Sha256": "4ed3725d6abe5fe9efe4fb5bf9040e0612f42b71a471b7a98106cc331a4acedf"
     },
     "filter/median": {
       "oraclePngSha256": "02aea643711b59b7f35a7bb1a5719fa741fc052bff92b5e78a085c327169f9f8",
@@ -313,10 +313,10 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "filter/mosaicTiles": {
-      "oraclePngSha256": "83bcb3be91bdadd4f3806d6ef3fd118a913f55c798d45e49020b51ae865b6463",
-      "oracleRgba8Sha256": "ff921199a8102fe56724852232c959ee01b3dfbfaaa4c4061488186e19115d53",
-      "pythonPngSha256": "83bcb3be91bdadd4f3806d6ef3fd118a913f55c798d45e49020b51ae865b6463",
-      "pythonRgba8Sha256": "ff921199a8102fe56724852232c959ee01b3dfbfaaa4c4061488186e19115d53"
+      "oraclePngSha256": "02aea643711b59b7f35a7bb1a5719fa741fc052bff92b5e78a085c327169f9f8",
+      "oracleRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7",
+      "pythonPngSha256": "02aea643711b59b7f35a7bb1a5719fa741fc052bff92b5e78a085c327169f9f8",
+      "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "filter/normalMap": {
       "oraclePngSha256": "1757cdc24e2419f3b1016d990de4d3045775e282c4a182f7c20e0412c43522d7",
@@ -337,10 +337,10 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "filter/oilPaint": {
-      "oraclePngSha256": "bc17d867c1ce3be36b32b4be9d0fb5dd8be45c369a4f41a4d3eb524d1085b1d6",
-      "oracleRgba8Sha256": "22e659f896e1800f8bc7e35edd32bc92302e1b4f23190919e7dc6cfe06da3875",
-      "pythonPngSha256": "bc17d867c1ce3be36b32b4be9d0fb5dd8be45c369a4f41a4d3eb524d1085b1d6",
-      "pythonRgba8Sha256": "22e659f896e1800f8bc7e35edd32bc92302e1b4f23190919e7dc6cfe06da3875"
+      "oraclePngSha256": "a7e436367c5a34155334257abe739f78ad796e8c3a52bfdefed9f75ed8cbab35",
+      "oracleRgba8Sha256": "4f673ef11e9431a3838c1ea4d249467e30518b92fc30bc472a48264789f470bf",
+      "pythonPngSha256": "a7e436367c5a34155334257abe739f78ad796e8c3a52bfdefed9f75ed8cbab35",
+      "pythonRgba8Sha256": "4f673ef11e9431a3838c1ea4d249467e30518b92fc30bc472a48264789f470bf"
     },
     "filter/osd": {
       "oraclePngSha256": "9630036261471a0f41ab2e7c0ec4df416e88e7d7131611eefd643378352ab604",
@@ -475,10 +475,10 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "filter/scanlineError": {
-      "oraclePngSha256": "1c2fceca867ce94afd4c18fd81479afb91822458b7b5d32cd20736c454ee365c",
-      "oracleRgba8Sha256": "3f63c898ed221d5341c1fa8ebc87b94a5657c4b9b05536adc5506843ccbee393",
-      "pythonPngSha256": "1c2fceca867ce94afd4c18fd81479afb91822458b7b5d32cd20736c454ee365c",
-      "pythonRgba8Sha256": "3f63c898ed221d5341c1fa8ebc87b94a5657c4b9b05536adc5506843ccbee393"
+      "oraclePngSha256": "7a0d016be3c30f4b3e237f5cca767f06da9e39231631e871b84dc2ac4bac5128",
+      "oracleRgba8Sha256": "07bfbc26a2e0ef33b2cfc389f4ab49b0eae51ac612eb5f3f9c67bd34140d8dbd",
+      "pythonPngSha256": "7a0d016be3c30f4b3e237f5cca767f06da9e39231631e871b84dc2ac4bac5128",
+      "pythonRgba8Sha256": "07bfbc26a2e0ef33b2cfc389f4ab49b0eae51ac612eb5f3f9c67bd34140d8dbd"
     },
     "filter/scatter": {
       "oraclePngSha256": "02aea643711b59b7f35a7bb1a5719fa741fc052bff92b5e78a085c327169f9f8",
@@ -541,10 +541,10 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "filter/snow": {
-      "oraclePngSha256": "9192c9aa9e32a689dcfbac9da9136b39712253c029a83bac3974dcf50de1e950",
-      "oracleRgba8Sha256": "4496e83280aadf3f260f4daf9682c33e9d2d6ae32f298fa32dedf003b724bf67",
-      "pythonPngSha256": "9192c9aa9e32a689dcfbac9da9136b39712253c029a83bac3974dcf50de1e950",
-      "pythonRgba8Sha256": "4496e83280aadf3f260f4daf9682c33e9d2d6ae32f298fa32dedf003b724bf67"
+      "oraclePngSha256": "e0d9ef55f56bb2fce4a82b58dbcf21c7c9155f9bc753f14478099da49c1cb26b",
+      "oracleRgba8Sha256": "20e960835b757dfdf37525705259d07153edef9e978920b74fdd97e6576e9c01",
+      "pythonPngSha256": "e0d9ef55f56bb2fce4a82b58dbcf21c7c9155f9bc753f14478099da49c1cb26b",
+      "pythonRgba8Sha256": "20e960835b757dfdf37525705259d07153edef9e978920b74fdd97e6576e9c01"
     },
     "filter/sobel": {
       "oraclePngSha256": "30160553fec73b75e7b8948d5428297344cd48e60c534725b9c7b035469e14bd",
@@ -571,10 +571,10 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "filter/spookyTicker": {
-      "oraclePngSha256": "02aea643711b59b7f35a7bb1a5719fa741fc052bff92b5e78a085c327169f9f8",
-      "oracleRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7",
-      "pythonPngSha256": "02aea643711b59b7f35a7bb1a5719fa741fc052bff92b5e78a085c327169f9f8",
-      "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
+      "oraclePngSha256": "eaa89bb149f98216473cdcd2492cc4869107129ec2e6e25ff32a7f7820ca3ed8",
+      "oracleRgba8Sha256": "bd330ee64d358ae7d3347fe0d45e58a33697caf8f5dd2389d5d8e11b13eee936",
+      "pythonPngSha256": "eaa89bb149f98216473cdcd2492cc4869107129ec2e6e25ff32a7f7820ca3ed8",
+      "pythonRgba8Sha256": "bd330ee64d358ae7d3347fe0d45e58a33697caf8f5dd2389d5d8e11b13eee936"
     },
     "filter/stamp": {
       "oraclePngSha256": "77789c5efab72527d0a580e55696a1651c2db4890b8923d5ce1c79c93ca4404c",
@@ -589,7 +589,7 @@
       "pythonRgba8Sha256": "2c893cd47b6757133987906e00c55e6dcce3c567b9df9e7f91ffecd3604cc6a6"
     },
     "filter/stipple": {
-      "oraclePngSha256": "b8131a991db537d0239b84531e0c202eac1187764065c31dddc8b0325e283561",
+      "oraclePngSha256": "79e7ec0a4c82a9c998ff4f2cd45c4677773d90f9fbf93ad05daa496d945b2cb0",
       "oracleRgba8Sha256": "490fd59c2c07aecd4f56c859916c8e052317d1fcdbc5f12552f13117268c806a",
       "pythonPngSha256": "b8131a991db537d0239b84531e0c202eac1187764065c31dddc8b0325e283561",
       "pythonRgba8Sha256": "490fd59c2c07aecd4f56c859916c8e052317d1fcdbc5f12552f13117268c806a"
@@ -601,10 +601,10 @@
       "pythonRgba8Sha256": "17b1ebb24df23d43eaca2738067a36267aa731792a666792b301f38b5b536c1d"
     },
     "filter/strokes": {
-      "oraclePngSha256": "a393061a359a052ed38b0710bc90f40ece44b7c803f0d554f0e74d213db8e9f2",
-      "oracleRgba8Sha256": "1db4b44f266edaa231a269e0a1f7dde859ca047061ff793c75c4969767238860",
-      "pythonPngSha256": "a393061a359a052ed38b0710bc90f40ece44b7c803f0d554f0e74d213db8e9f2",
-      "pythonRgba8Sha256": "1db4b44f266edaa231a269e0a1f7dde859ca047061ff793c75c4969767238860"
+      "oraclePngSha256": "1131cd1b1167a3cc79c18a4d99fc8fcfad81a3a9ebf5de13be126c402afab23b",
+      "oracleRgba8Sha256": "ae10d1ee8d145caffd6f434fb8ea54f2ef7693e2ae0dadc6ffb553cff9fb755e",
+      "pythonPngSha256": "1131cd1b1167a3cc79c18a4d99fc8fcfad81a3a9ebf5de13be126c402afab23b",
+      "pythonRgba8Sha256": "ae10d1ee8d145caffd6f434fb8ea54f2ef7693e2ae0dadc6ffb553cff9fb755e"
     },
     "filter/tetraColorArray": {
       "oraclePngSha256": "5012fcd60d4f99a379d23c17ffd2b2e1af0613b252d1677d0a51fb9e5082cb32",
@@ -619,7 +619,7 @@
       "pythonRgba8Sha256": "58add41839db0e9a6f57ff130990d1a1eec009ded484896e17f705c27ae3f58b"
     },
     "filter/text": {
-      "oraclePngSha256": "c51475864ca1c44282dcbb281b3dbe84ad734c7d78287b0d9697fb044f710ff3",
+      "oraclePngSha256": "5c70451a0f42ab2782dfde4b9788fbf414af5db3448033f649a0c02ceea55b72",
       "oracleRgba8Sha256": "61f073cb6102414ff1b9fb20737cf462c062dc299cf88648ce9670cf0189859a",
       "pythonPngSha256": "c51475864ca1c44282dcbb281b3dbe84ad734c7d78287b0d9697fb044f710ff3",
       "pythonRgba8Sha256": "61f073cb6102414ff1b9fb20737cf462c062dc299cf88648ce9670cf0189859a"
@@ -685,10 +685,10 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "filter/watercolor": {
-      "oraclePngSha256": "2e367b544821096cee468f8bfeb264d4ec738ce3c38bb19b69f79d267881db02",
-      "oracleRgba8Sha256": "a56e121a1681051bcaa8ee9c8c84d18fea68c1a3b1cc2c786566ee1188f2c628",
-      "pythonPngSha256": "2e367b544821096cee468f8bfeb264d4ec738ce3c38bb19b69f79d267881db02",
-      "pythonRgba8Sha256": "a56e121a1681051bcaa8ee9c8c84d18fea68c1a3b1cc2c786566ee1188f2c628"
+      "oraclePngSha256": "0ff20d39aa663dd3e172b147980d456f54312b500936601499d571b4e5faf665",
+      "oracleRgba8Sha256": "413f80564071180aa295927fcf50b7c5a239641227f0a5072959725cabc874cb",
+      "pythonPngSha256": "736aa828598c26ba39ef35537e550828e403ad5eb6441ec67901cdaf4bc01ca2",
+      "pythonRgba8Sha256": "413f80564071180aa295927fcf50b7c5a239641227f0a5072959725cabc874cb"
     },
     "filter/waves": {
       "oraclePngSha256": "02aea643711b59b7f35a7bb1a5719fa741fc052bff92b5e78a085c327169f9f8",
@@ -829,7 +829,7 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "render/meshLoader": {
-      "oraclePngSha256": "66d132eab4d3f2b1f4d4dc384efefc0c39312212c721f5287ce3f50b9b6e3f05",
+      "oraclePngSha256": "ffaf764868498300e5d22b120d1d491cd3e6170380a76fbb478068e79ff647e3",
       "oracleRgba8Sha256": "c58783bed8dc82583f3c4201b387242ea0d88c8e1d334cb02f77cbde1873e2ac",
       "pythonPngSha256": "66d132eab4d3f2b1f4d4dc384efefc0c39312212c721f5287ce3f50b9b6e3f05",
       "pythonRgba8Sha256": "c58783bed8dc82583f3c4201b387242ea0d88c8e1d334cb02f77cbde1873e2ac"
@@ -853,10 +853,10 @@
       "pythonRgba8Sha256": "dad730b0d1ba6ff174092a5839782c5275854dcbe73875a746d4bb83a1b851f0"
     },
     "synth/curl": {
-      "oraclePngSha256": "46c8064d8645295619baf974a4a77728319408f3fc66bed4c6379d0e07e7837a",
-      "oracleRgba8Sha256": "34ecafb104f64eae53ca0b46a7ec5309dccaabb726611c5d64c2244e01e75a94",
-      "pythonPngSha256": "46c8064d8645295619baf974a4a77728319408f3fc66bed4c6379d0e07e7837a",
-      "pythonRgba8Sha256": "34ecafb104f64eae53ca0b46a7ec5309dccaabb726611c5d64c2244e01e75a94"
+      "oraclePngSha256": "bcd64122c7ff3d31eeefc13ec396a01aa19905ce531abe262500482e18d93992",
+      "oracleRgba8Sha256": "52592078fd6a4be224b8c05ed897bbb5e2cf4dd6f8036f21cedf99447d8efbc0",
+      "pythonPngSha256": "bcd64122c7ff3d31eeefc13ec396a01aa19905ce531abe262500482e18d93992",
+      "pythonRgba8Sha256": "52592078fd6a4be224b8c05ed897bbb5e2cf4dd6f8036f21cedf99447d8efbc0"
     },
     "synth/gabor": {
       "oraclePngSha256": "568bc7f4688f7d55f1656f7c95aa0939f06ba1b584cc68cbb1d17b98924c147d",
@@ -865,7 +865,7 @@
       "pythonRgba8Sha256": "cf05e710ab16a3845130bc3a9df97bdf99ab05ad1c74fc2c13251ef8a5b82b19"
     },
     "synth/gradient": {
-      "oraclePngSha256": "7e36a1fac45581c4e8408f750bbb32f741ce7cccb01a1987ea4b616b95d56e54",
+      "oraclePngSha256": "243471dbdf40609e8f7610438243ac56aeb35a98b8a5403728db27b7c8655570",
       "oracleRgba8Sha256": "0db61089289fbf832b71ced05683f7676c27e04dc494e31a9633df33f5f68b60",
       "pythonPngSha256": "7e36a1fac45581c4e8408f750bbb32f741ce7cccb01a1987ea4b616b95d56e54",
       "pythonRgba8Sha256": "0db61089289fbf832b71ced05683f7676c27e04dc494e31a9633df33f5f68b60"
@@ -889,7 +889,7 @@
       "pythonRgba8Sha256": "e177195ba045bb481908b96415107db3ce3830e85b16bb24e57be58b23b04b87"
     },
     "synth/media": {
-      "oraclePngSha256": "cbf6a8ee9d70e140e24931fdb7721f0f6e1523e7b235d86ca2ec9979f4a51427",
+      "oraclePngSha256": "8afb26d345b42dcf048c2c0848c43de653a15dba1880a0c2d167bfe031623bf1",
       "oracleRgba8Sha256": "ddec95bf956a98d67258db2fb514052ce213f574764c73fee5414eac7af1d931",
       "pythonPngSha256": "cbf6a8ee9d70e140e24931fdb7721f0f6e1523e7b235d86ca2ec9979f4a51427",
       "pythonRgba8Sha256": "ddec95bf956a98d67258db2fb514052ce213f574764c73fee5414eac7af1d931"
@@ -925,10 +925,10 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "synth/perlin": {
-      "oraclePngSha256": "420ec4e88c7bc085cc8d08df8894f9a283a991a94d18cf1f80029aff70a28ec1",
-      "oracleRgba8Sha256": "fcb719c3d4cef26f0a237e73507f168ca214cc76fb968e6ed17deafd71131667",
-      "pythonPngSha256": "420ec4e88c7bc085cc8d08df8894f9a283a991a94d18cf1f80029aff70a28ec1",
-      "pythonRgba8Sha256": "fcb719c3d4cef26f0a237e73507f168ca214cc76fb968e6ed17deafd71131667"
+      "oraclePngSha256": "a780db54f53a48e7c473a3f0f8fa4df2abe0640a1328f58bb6bef15cd80f7bba",
+      "oracleRgba8Sha256": "5d305fbce91671298d9435d33535b4708a00425d1cd558bd0e389161dde5588b",
+      "pythonPngSha256": "ddb158a3afadc591fdbad28d8f626e97e640766679bb1bcf96c630ff05eec761",
+      "pythonRgba8Sha256": "5d305fbce91671298d9435d33535b4708a00425d1cd558bd0e389161dde5588b"
     },
     "synth/polygon": {
       "oraclePngSha256": "43ff23e2b4be7be5d02870f0db0292d413d097bbc4def2e6913e9eb280703ba3",
@@ -955,7 +955,7 @@
       "pythonRgba8Sha256": "f86f5c0858d0f4d77f06ab3e23b4d00d645171a9fe5482e6996c49a0e392cadb"
     },
     "synth/scope": {
-      "oraclePngSha256": "422a699bc3259471e7da3809a158f61e7fc9fc49b9935a715ba815edc0181f76",
+      "oraclePngSha256": "72b436f2b0797755f5d1f02acc26d506a70988e8e9dcbeae12e3405e9dcb8ac6",
       "oracleRgba8Sha256": "bece2e29a866fd450be48e7743fb78dcf70bad111313b83d00fb94a8719f2b78",
       "pythonPngSha256": "422a699bc3259471e7da3809a158f61e7fc9fc49b9935a715ba815edc0181f76",
       "pythonRgba8Sha256": "bece2e29a866fd450be48e7743fb78dcf70bad111313b83d00fb94a8719f2b78"
@@ -973,7 +973,7 @@
       "pythonRgba8Sha256": "eec68212ac4794baa76cf2d4520d0401aeb7156ee1ee28dabbc0bf0fdec54cb7"
     },
     "synth/spectrum": {
-      "oraclePngSha256": "b739ade76022b02c15e352e2905be6709abf9c15f92fe817b213ec8c5a4d62b4",
+      "oraclePngSha256": "8bcfbd41b7608c1536c5b8111844b09643a240481f2c21480f92248ecbafb716",
       "oracleRgba8Sha256": "836bd62b51b39bd318f565abe59ac1c83e72ecbb10de7d37fb13b8d849c0295a",
       "pythonPngSha256": "b739ade76022b02c15e352e2905be6709abf9c15f92fe817b213ec8c5a4d62b4",
       "pythonRgba8Sha256": "836bd62b51b39bd318f565abe59ac1c83e72ecbb10de7d37fb13b8d849c0295a"
@@ -1000,11 +1000,11 @@
     "skipped": 38
   },
   "cpu": {
-    "cpuHead": "ad503b2eaf35ba84d74034717d3548980ad1a4d6",
-    "cpuTree": "5ccb5ff5feab92923fe440bb01a99fa7f3089823",
-    "revision": "50d8877f11a9870994274e0213eebb9b06729733",
-    "snapshotRevision": "50d8877f11a9870994274e0213eebb9b06729733",
-    "sourceDigest": "ce3059a0b7ae3508e93a5a557878a3f5b6132435bc12206a3b6861a12aececea"
+    "cpuHead": "e5744a1054a165200aa50c026b09dcdf5af16520",
+    "cpuTree": "e222fedc519eb363db8a9f8328fd534839a3c88c",
+    "revision": "0bd35aa1adf866a17d22f4cbff1a3d0597625f7c",
+    "snapshotRevision": "0bd35aa1adf866a17d22f4cbff1a3d0597625f7c",
+    "sourceDigest": "f18fb089b6cb88c47dc3c706a96d5e4487d9e017ad85ad84e91cc0710683dc9c"
   },
   "diffs": [],
   "errors": {},

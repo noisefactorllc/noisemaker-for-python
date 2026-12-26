@@ -127,12 +127,15 @@ def run_pixel(ctx, out):
         freq = rt.copy(freq, "float")
         base_seed = seed
         base_value = sample_raw_value_noise__vec2_vec2_uint_float_float_uint(uv, freq, base_seed, time_value, speed_value, spline_order)
-        if (bool(rt.binary("==", speed_value, rt.f(0.0))) or bool(rt.binary("==", time_value, rt.f(0.0)))):
+        if rt.binary("==", speed_value, rt.f(0.0)):
             return base_value
         time_seed = rt.binary("+", base_seed, rt.i(2654435761), 1, "uint")
         time_field = sample_raw_value_noise__vec2_vec2_uint_float_float_uint(uv, freq, time_seed, rt.f(0.0), rt.f(1.0), spline_order)
         scaled_time = rt.binary("*", periodic_value__float_float(time_value, time_field), speed_value, 1, "float")
-        return periodic_value__float_float(scaled_time, base_value)
+        warped = periodic_value__float_float(scaled_time, base_value)
+        anchor_s = rt.component_wise("sin", rt.binary("*", time_value, g.PI, 1, "float"), width=1)
+        anchor = rt.binary("*", anchor_s, anchor_s, 1, "float")
+        return rt.binary("+", base_value, rt.binary("*", rt.binary("-", warped, base_value, 1, "float"), anchor, 1, "float"), 1, "float")
     def sample_grain_noise__uvec2_vec2_float_float(pixel_coords, dims, time_value, speed_value):
         pixel_coords = rt.copy(pixel_coords, "uint")
         dims = rt.copy(dims, "float")
@@ -156,7 +159,7 @@ def run_pixel(ctx, out):
         if rt.binary("<=", blend_alpha, rt.f(0.0)):
             g.fragColor[:] = texel
             return
-        effective_time = (rt.f(0.0) if rt.binary(">", _u_pause, rt.f(0.5)) else _u_time)
+        effective_time = (rt.f(0.0) if rt.binary(">", _u_pause, rt.f(0.5)) else rt.component_wise("fract", _u_time, width=1))
         rs = rt.component_wise("max", _u_renderScale, rt.f(1.0), width=1)
         noise_value = sample_grain_noise__uvec2_vec2_float_float(global_pixel, rt.construct(2, rt.fdiv(rt.construct(1, u_width), rs, 1), rt.fdiv(rt.construct(1, u_height), rs, 1)), effective_time, rt.f(100.0))
         noise_rgb = rt.construct(3, noise_value)

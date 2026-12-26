@@ -1557,3 +1557,26 @@ def test_adapt_source_and_lowering_for_rotate_and_halftone_and_bundled_kernels()
     assert 'return rt.metal_rotate_mat2_vec2((co, rt.unary("-", si), si, co), v)' in halftone_kernel
     assert "rt.matrix_mult" not in halftone_kernel
 
+
+
+def test_integer_perlin_lowers_metal_angle_and_interpolation():
+    source = (Path(__file__).parent / "data/perlin-boundary-source.glsl").read_text(encoding="utf-8")
+    defines = {"DIMENSIONS": "int"}
+    norm = build_module.normalize(source, defines)
+    raw = build_module.emit_python(
+        build_module.parse(norm["source"]),
+        norm["outputs"],
+        norm["varyings"],
+        effect_id="synth/perlin",
+        constant_divisors=defines,
+    )
+    lower = build_module._adapt_emitted_python
+    emitted = lower("synth/perlin", "perlin", raw)
+    assert "rt.metal_cos(angle), rt.metal_sin(angle)" in emitted
+    assert "rt.fma32(quintic__float(x), rt.f32(b - a), a)" in emitted
+    assert "rt.f32(rt.f32(_u_time * _u_speed) * g.TAU)" in emitted
+    assert emitted == (Path(build_module.BUNDLE) / "kernels/python/synth__perlin__perlin.py").read_text()
+    assert lower("synth/perlin", "perlin", emitted) == emitted
+    assert lower("synth/other", "perlin", raw) == raw
+    with pytest.raises(ValueError, match="synth/perlin"):
+        lower("synth/perlin", "perlin", raw.replace("timeAngle =", "renamed ="))

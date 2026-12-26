@@ -1,14 +1,7 @@
 """filter/snow:snow adapter — port of noisemaker-cpu src/effects/adapters/snow.js.
 
-The reference engine renders `filter/snow` entirely through this hand-written
-CPU adapter instead of the transpiled GLSL kernel (`filter__snow__snow.py`), so
-this is a **full reimplementation**: `base_kernel` is ignored and every pixel
-is computed here, mirroring snow.js's helper functions verbatim — including
-the exact points where it rounds to float32 (``Math.fround``) versus where it
-leaves an expression as raw float64 (plain JS ``+ - * /``).
-
-The hash uses the M4 Metal fused multiply-add chain and retains the float32
-cosine value at quarter turns. Coordinates are raw ``fragCoord.xy``.
+The 2.x adapter hashes global pixel coordinates and the bits of the
+animated depth with the shared integer noise functions.
 """
 
 from __future__ import annotations
@@ -17,6 +10,8 @@ import math
 
 import numpy as np
 
+from .. import legacy_1x as _legacy_1x
+from .. import uintmath
 from . import register
 from .crt import fma32
 
@@ -84,18 +79,26 @@ def _snow_hash(x, y, z):
     return _clamp01(_fract(_mul(_add(_add(sx, sy), 2 * dot), _add(sz, dot))))
 
 
-def _snow_noise(x, y, time, speed, seed):
+def _pixel_hash(x, y, z):
+    def fold(value):
+        return int(value) * 2 if value >= 0 else -int(value) * 2 + 1
+
+    lanes = uintmath.pcg3d([fold(x), fold(y), uintmath.float_bits_to_uint(z)])
+    return uintmath.hash_to_unorm(lanes[0])
+
+
+def _snow_noise(x, y, time, speed, seed, noise_hash, cosine):
     angle = _mul(time, _TAU)
-    cosine_value = _cosine(angle)
+    cosine_value = cosine(angle)
     z_base = _mul(cosine_value, speed)
-    base_value = _snow_hash(_add(x, seed[0]), _add(y, seed[1]), _add(z_base, seed[2]))
+    base_value = noise_hash(_add(x, seed[0]), _add(y, seed[1]), _add(z_base, seed[2]))
     if speed == 0 or time == 0:
         return base_value
 
     time_seed_x = _add(seed[0], _TIME_SEED_OFFSETS[0])
     time_seed_y = _add(seed[1], _TIME_SEED_OFFSETS[1])
     time_seed_z = _add(seed[2], _TIME_SEED_OFFSETS[2])
-    time_value = _snow_hash(_add(x, time_seed_x), _add(y, time_seed_y), _add(1.0, time_seed_z))
+    time_value = noise_hash(_add(x, time_seed_x), _add(y, time_seed_y), _add(1.0, time_seed_z))
     scaled_time = _mul(_periodic_value(time, time_value), speed)
     return _clamp01(_periodic_value(scaled_time, base_value))
 
@@ -117,9 +120,16 @@ def snow_factory(rt, base_kernel):
 
         pause = ctx.uniforms.get("pause", False)
         time = 0.0 if pause > 0.5 else ctx.uniforms.get("time", ctx.time)
+        if _legacy_1x.current_edition() is None:
+            time = _fract(time)
+            offset = ctx.uniforms.get("tileOffset", (0, 0))
+            x, y = _add(x, float(offset[0])), _add(y, float(offset[1]))
+            noise_hash, cosine = _pixel_hash, rt.metal_cos
+        else:
+            noise_hash, cosine = _snow_hash, _cosine
         speed = _f32(100.0)
-        static_value = _snow_noise(x, y, time, speed, _STATIC_SEED)
-        limiter_value = _snow_noise(x, y, time, speed, _LIMITER_SEED)
+        static_value = _snow_noise(x, y, time, speed, _STATIC_SEED, noise_hash, cosine)
+        limiter_value = _snow_noise(x, y, time, speed, _LIMITER_SEED, noise_hash, cosine)
         density = max(_mul(ctx.uniforms.get("density", 0.0), _f32(0.01)), _f32(0.0001))
         exponent = _div(_sub(1.0, density), density)
         limiter_mask = _mul(_f32(math.pow(min(limiter_value, _f32(0.99)), exponent)), alpha)

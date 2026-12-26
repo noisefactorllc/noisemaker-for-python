@@ -169,6 +169,11 @@ def hash_uint_lcg(x) -> int:
 hash_uint = hash_uint32
 
 
+def hash_to_unorm(value: int) -> float:
+    """Upper bits as an exact float32 fraction, matching nm_hash_to_unorm."""
+    return (u32(value) >> 8) / 16777216.0
+
+
 def float_bits_to_uint(f) -> int:
     """Reinterpret a float32's bits as a uint32 (GLSL `floatBitsToUint`).
 

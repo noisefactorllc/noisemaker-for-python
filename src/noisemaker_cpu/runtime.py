@@ -1051,6 +1051,8 @@ class Runtime:
         return np.asarray(mat, dtype=F32)[c * n : (c + 1) * n].astype(F32)
 
     # ---- Metal-matching trig and fused 2x2 rotation (mirrors glsl-runtime.js) ----
+    fma32 = staticmethod(_fma32)
+
     @staticmethod
     def metal_sin(value) -> float:
         return _metal_quarter_turn_sin(value)

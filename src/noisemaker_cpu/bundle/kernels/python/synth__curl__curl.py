@@ -74,7 +74,7 @@ def run_pixel(ctx, out):
         sum = rt.f(0.0)
         amp = rt.f(1.0)
         freq = rt.f(1.0)
-        maxAmp = rt.f(0.0)
+        weightNormAcc = rt.f(0.0)
         i = rt.i(0)
         _for0_first = True
         for _for0 in range(1048576):
@@ -85,10 +85,10 @@ def run_pixel(ctx, out):
                 break
             n = simplex3D__vec3(rt.construct(3, rt.binary("*", p, freq, 3, 'float')))
             sum = rt.binary("+", sum, rt.binary("*", n, amp, 1, "float"), 1, "float")
-            maxAmp = rt.binary("+", maxAmp, amp, 1, "float")
+            weightNormAcc = rt.binary("+", weightNormAcc, rt.binary("*", amp, amp, 1, "float"), 1, "float")
             freq = rt.binary("*", freq, rt.f(2.0), 1, "float")
             amp = rt.binary("*", amp, rt.f(0.5), 1, "float")
-        return rt.binary("/", sum, maxAmp, 1, "float")
+        return rt.binary("/", sum, rt.component_wise("sqrt", rt.component_wise("max", weightNormAcc, rt.f(1e-12), width=1), width=1), 1, "float")
     def curlNoise3D__vec3(p):
         p = rt.copy(p, "float")
         eps = rt.f(1.0)
@@ -122,7 +122,10 @@ def run_pixel(ctx, out):
         aspect = rt.fdiv(rt.swizzle(_u_fullResolution, "x"), rt.swizzle(_u_fullResolution, "y"), 1)
         centered = rt.construct(2, rt.binary("*", rt.binary("-", uv, rt.f(0.5), 2, 'float'), rt.construct_raw(2, aspect, rt.f(1.0)), 2, 'float'))
         p = rt.construct(3, rt.binary("*", centered, rt.binary("-", rt.f(21.0), _u_scale, 1, "float"), 2, 'float'), rt.f(0.5))
-        curl = curlNoise3D__vec3(p)
+        pd = rt.copy_decl(p, "float")
+        if _u_RIDGES:
+            pd = rt.assign_swizzle(pd, "xy", rt.construct(2, rt.binary("+", rt.component_wise("floor", rt.swizzle(p, "xy"), width=2), rt.construct(2, rt.binary("-", rt.f(1.0), rt.component_wise("abs", rt.construct(2, rt.binary("-", rt.construct(2, rt.binary("*", rt.f(2.0), rt.component_wise("fract", rt.swizzle(p, "xy"), width=2), 2, 'float')), rt.f(1.0), 2, 'float')), width=2), 2, 'float')), 2, 'float')))
+        curl = curlNoise3D__vec3(pd)
         ((_vector_write_1_0 := rt.binary("+", rt.binary("*", rt.swizzle(rt.component_wise("tanh", rt.binary("*", curl, _u_intensity, 3, 'float'), width=3), "x"), rt.f(0.5), 1, "float"), rt.f(0.5), 1, "float")), (_vector_write_1_1 := rt.binary("+", rt.binary("*", rt.swizzle(rt.component_wise("tanh", rt.binary("*", curl, _u_intensity, 3, 'float'), width=3), "y"), rt.f(0.5), 1, "float"), rt.f(0.5), 1, "float")), (_vector_write_1_2 := rt.binary("+", rt.binary("*", rt.swizzle(rt.component_wise("tanh", rt.binary("*", curl, _u_intensity, 3, 'float'), width=3), "z"), rt.f(0.5), 1, "float"), rt.f(0.5), 1, "float")), curl.__setitem__(0, _vector_write_1_0), curl.__setitem__(1, _vector_write_1_1), curl.__setitem__(2, _vector_write_1_2), curl)[-1]
         color = rt.construct(3, 0.0)
         if rt.binary("==", _u_OUTPUT_MODE, rt.i(0)):
@@ -140,8 +143,6 @@ def run_pixel(ctx, out):
                         curlCentered = rt.construct(3, rt.binary("-", rt.binary("*", curl, rt.f(2.0), 3, 'float'), rt.f(1.0), 3, 'float'))
                         mag = rt.length(curlCentered)
                         color[:] = rt.construct(3, mag)
-        if _u_RIDGES:
-            ((_vector_write_2_0 := rt.binary("-", rt.f(1.0), rt.swizzle(rt.component_wise("abs", rt.binary("-", rt.binary("*", color, rt.f(2.0), 3, 'float'), rt.f(1.0), 3, 'float'), width=3), "x"), 1, "float")), (_vector_write_2_1 := rt.binary("-", rt.f(1.0), rt.swizzle(rt.component_wise("abs", rt.binary("-", rt.binary("*", color, rt.f(2.0), 3, 'float'), rt.f(1.0), 3, 'float'), width=3), "y"), 1, "float")), (_vector_write_2_2 := rt.binary("-", rt.f(1.0), rt.swizzle(rt.component_wise("abs", rt.binary("-", rt.binary("*", color, rt.f(2.0), 3, 'float'), rt.f(1.0), 3, 'float'), width=3), "z"), 1, "float")), color.__setitem__(0, _vector_write_2_0), color.__setitem__(1, _vector_write_2_1), color.__setitem__(2, _vector_write_2_2), color)[-1]
         g.fragColor[:] = rt.construct(4, color, rt.f(1.0))
     main__void()
     _c = g.fragColor

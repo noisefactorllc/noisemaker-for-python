@@ -72,6 +72,20 @@ _COALESCE_HUE_AB_PROGRAM = (
 )
 
 
+_CHANNEL_INLINE = "search synth, mixer\nnoise().channelCombine().write(o0)\nrender(o0)\n"
+_CHANNEL_EXPLICIT = (
+    "search synth, mixer\nnoise().write(o1)\nchannelCombine(rTex: read(o1)).write(o0)\nrender(o0)\n"
+)
+_CHANNEL_THREE = (
+    "search mixer, synth, filter\n"
+    "noise(seed: 1, ridges: true, colorMode: mono).write(o0)\n"
+    "perlin(seed: 0, colorMode: mono).write(o1)\n"
+    "gradient(seed: 1, type: linear).write(o2)\n"
+    "channelCombine(rTex: read(o0), gTex: read(o1), bTex: read(o2)).write(o3)\n"
+    "render(o3)\n"
+)
+
+
 def _oracle_batch_jobs():
     """Every oracle render this module needs, as one manifest for
     scripts/parity-js-batch.mjs: a single node process renders all of them, so
@@ -84,6 +98,8 @@ def _oracle_batch_jobs():
         job["id"] = key
         jobs.append(job)
 
+    add("channel-inline", program=_CHANNEL_INLINE, width=32, seed=1, time=0)
+    add("channel-three", program=_CHANNEL_THREE, width=32, seed=1, time=0)
     add("synth/solid", params=["color=#4080c0"], width=16, seed=1, time=0)
     for effect_id in ("classicNoisedeck/shapes3d",):
         add(effect_id, width=8, seed=1, time=0.25)
@@ -151,6 +167,18 @@ def oracle_batch(tmp_path_factory):
         return surfaces[key]
 
     return render
+
+
+def test_channel_combine_inline_binds_the_first_input(oracle_batch):
+    inline = render_dsl(_CHANNEL_INLINE, width=32, height=32)
+    explicit = render_dsl(_CHANNEL_EXPLICIT, width=32, height=32)
+    assert _max_diff(inline, explicit) == 0
+    assert _max_diff(inline, oracle_batch("channel-inline")) == 0
+
+
+def test_channel_combine_three_inputs_byte_parity(oracle_batch):
+    combined = render_dsl(_CHANNEL_THREE, width=32, height=32)
+    assert _max_diff(combined, oracle_batch("channel-three")) == 0
 
 
 def test_solid_parity(oracle_batch):

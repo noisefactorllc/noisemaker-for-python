@@ -6,6 +6,8 @@ def run_pixel(ctx, out):
         pass
     g = _G()
     _u_inputTex = T["inputTex"]
+    _u_tileOffset = U.get("tileOffset", rt.construct(2, 0.0))
+    _u_fullResolution = U.get("fullResolution", rt.construct(2, 0.0))
     _u_renderScale = U.get("renderScale", rt.f(0.0))
     _u_time = U.get("time", rt.f(0.0))
     _u_speed = U.get("speed", rt.f(0.0))
@@ -32,13 +34,15 @@ def run_pixel(ctx, out):
             return rt.f(0.0)
         row = rt.array_read(g.GLYPHS, rt.js_scalar_binary("+", rt.js_scalar_binary("*", digit, rt.i(8)), gy))
         return rt.construct(1, rt.js_scalar_binary("&", rt.js_scalar_binary(">>", row, rt.js_scalar_binary("-", rt.i(6), gx)), rt.i(1)))
-    def ticker_row_mask__int_int_int_float_int_int(pixelX, pixelY, rowSeed, t, CELL_W, iScale):
-        scrollSpeed = rt.binary("+", rt.f(0.5), rt.binary("*", rt.binary("/", rt.construct(1, rt.js_scalar_binary("&", rt.hash_uint(rt.js_scalar_binary("^", rt.construct(1, rowSeed, base="uint"), rt.i(17))), rt.i(65535))), rt.f(65535.0), 1, "float"), rt.f(1.5), 1, "float"), 1, "float")
-        offset = rt.construct(1, rt.component_wise("floor", rt.binary("*", rt.binary("*", t, scrollSpeed, 1, "float"), rt.f(120.0), 1, "float"), width=1), base="int")
+    def ticker_row_mask__int_int_int_float_float_int_int(pixelX, pixelY, rowSeed, loopT, spd, CELL_W, iScale):
+        baseCells = rt.js_scalar_binary("+", rt.i(12), rt.construct(1, rt.js_scalar_binary("%", rt.hash_uint(rt.js_scalar_binary("^", rt.construct(1, rowSeed, base="uint"), rt.i(17))), rt.i(13)), base="int"))
+        loopCells = (rt.i(0) if rt.binary("<=", spd, rt.f(0.0)) else rt.component_wise("max", rt.construct(1, rt.component_wise("round", rt.binary("*", rt.construct(1, baseCells), spd, 1, "float"), width=1), base="int"), rt.i(1), width=1))
+        offset = (rt.construct(1, rt.component_wise("floor", rt.binary("*", loopT, rt.construct(1, rt.js_scalar_binary("*", loopCells, CELL_W)), 1, "float"), width=1), base="int") if rt.binary(">", loopCells, rt.i(0)) else rt.i(0))
         sx = rt.js_scalar_binary("+", pixelX, offset)
         cellX = (rt.trunc64(rt.js_scalar_binary("/", sx, CELL_W)) if rt.binary(">=", sx, rt.i(0)) else rt.trunc64(rt.js_scalar_binary("/", rt.js_scalar_binary("+", rt.js_scalar_binary("-", sx, CELL_W), rt.i(1)), CELL_W)))
         localX = rt.js_scalar_binary("-", sx, rt.js_scalar_binary("*", cellX, CELL_W))
-        h = rt.hash_uint(rt.js_scalar_binary("^", rt.construct(1, cellX, base="uint"), rt.binary("*", rt.construct(1, rowSeed, base="uint"), rt.i(997), 1, "uint")))
+        wrappedCellX = (rt.js_scalar_binary("%", rt.js_scalar_binary("+", rt.js_scalar_binary("%", cellX, loopCells), loopCells), loopCells) if rt.binary(">", loopCells, rt.i(0)) else cellX)
+        h = rt.hash_uint(rt.js_scalar_binary("^", rt.construct(1, wrappedCellX, base="uint"), rt.binary("*", rt.construct(1, rowSeed, base="uint"), rt.i(997), 1, "uint")))
         digit = rt.construct(1, rt.js_scalar_binary("%", h, rt.i(10)), base="int")
         return sample_glyph__int_int_int_int(digit, localX, pixelY, iScale)
     def main__void():
@@ -47,12 +51,15 @@ def run_pixel(ctx, out):
         CELL_H = rt.js_scalar_binary("*", g.GLYPH_H, iScale)
         ROW_GAP = rt.component_wise("max", rt.construct(1, rt.binary("*", rt.construct(1, g.BASE_ROW_GAP), _u_renderScale, 1, "float"), base="int"), rt.i(1), width=1)
         dims = rt.construct(2, rt.texture_size(_u_inputTex))
-        src = rt.texture(_u_inputTex, ctx.uv)
-        t = rt.binary("*", _u_time, _u_speed, 1, "float")
+        fullRes = rt.construct(2, (_u_fullResolution if rt.binary(">", rt.swizzle(_u_fullResolution, "x"), rt.f(0.0)) else dims))
+        globalCoord = rt.construct(2, rt.binary("+", rt.swizzle(ctx.frag_coord, "xy"), _u_tileOffset, 2, 'float'))
+        src = rt.texel_fetch(_u_inputTex, rt.construct(2, rt.swizzle(ctx.frag_coord, "xy"), base="int"), rt.i(0))
+        loopT = rt.component_wise("fract", _u_time, width=1)
+        spd = rt.component_wise("max", _u_speed, rt.f(0.0), width=1)
         baseSeed = rt.hash_uint(rt.binary("*", rt.construct(1, _u_seed, base="uint"), rt.i(7919), 1, "uint"))
         totalH = rt.js_scalar_binary("*", _u_rows, rt.js_scalar_binary("+", CELL_H, ROW_GAP))
-        px = rt.construct(1, rt.component_wise("floor", rt.binary("*", rt.swizzle(ctx.uv, "x"), rt.swizzle(dims, "x"), 1, "float"), width=1), base="int")
-        pyFromBottom = rt.construct(1, rt.component_wise("floor", rt.binary("*", rt.binary("-", rt.f(1.0), rt.swizzle(ctx.uv, "y"), 1, "float"), rt.swizzle(dims, "y"), 1, "float"), width=1), base="int")
+        px = rt.construct(1, rt.component_wise("floor", rt.swizzle(globalCoord, "x"), width=1), base="int")
+        pyFromBottom = rt.construct(1, rt.component_wise("floor", rt.binary("-", rt.swizzle(fullRes, "y"), rt.swizzle(globalCoord, "y"), 1, "float"), width=1), base="int")
         if rt.binary(">=", pyFromBottom, totalH):
             g.fragColor[:] = src
             return
@@ -63,12 +70,12 @@ def run_pixel(ctx, out):
             g.fragColor[:] = src
             return
         rowSeed = rt.construct(1, rt.hash_uint(rt.js_scalar_binary("+", rt.construct(1, rowIdx, base="uint"), baseSeed)), base="int")
-        mask = ticker_row_mask__int_int_int_float_int_int(px, localY, rowSeed, t, CELL_W, iScale)
+        mask = ticker_row_mask__int_int_int_float_float_int_int(px, localY, rowSeed, loopT, spd, CELL_W, iScale)
         shadow = rt.f(0.0)
         shadowOff = rt.component_wise("max", rt.construct(1, rt.binary("*", rt.f(2.0), _u_renderScale, 1, "float"), base="int"), rt.i(1), width=1)
         shadowLocalY = rt.js_scalar_binary("+", localY, shadowOff)
         if rt.binary("<", shadowLocalY, CELL_H):
-            shadow = ticker_row_mask__int_int_int_float_int_int(rt.js_scalar_binary("+", px, shadowOff), shadowLocalY, rowSeed, t, CELL_W, iScale)
+            shadow = ticker_row_mask__int_int_int_float_float_int_int(rt.js_scalar_binary("+", px, shadowOff), shadowLocalY, rowSeed, loopT, spd, CELL_W, iScale)
         result = rt.swizzle(src, "rgb")
         (result.__setitem__(0, rt.binary("*", rt.swizzle(result, "x"), rt.binary("-", rt.f(1.0), rt.binary("*", rt.binary("*", shadow, rt.f(0.4), 1, "float"), _u_alpha, 1, "float"), 1, "float"), 1, "float")), result.__setitem__(1, rt.binary("*", rt.swizzle(result, "y"), rt.binary("-", rt.f(1.0), rt.binary("*", rt.binary("*", shadow, rt.f(0.4), 1, "float"), _u_alpha, 1, "float"), 1, "float"), 1, "float")), result.__setitem__(2, rt.binary("*", rt.swizzle(result, "z"), rt.binary("-", rt.f(1.0), rt.binary("*", rt.binary("*", shadow, rt.f(0.4), 1, "float"), _u_alpha, 1, "float"), 1, "float"), 1, "float")), result)[-1]
         result[:] = rt.component_wise("max", result, rt.binary("*", rt.construct_raw(3, mask), _u_alpha, 3, 'float'), width=3)

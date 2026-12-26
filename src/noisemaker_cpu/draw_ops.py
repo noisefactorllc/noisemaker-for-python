@@ -11,6 +11,7 @@ import math
 
 import numpy as np
 
+from . import legacy_1x as _legacy_1x
 from .automation import _js_round
 from .sampler import sample_bilinear, sample_nearest_bottom_left
 from .texture_format import _float16_truncate
@@ -132,15 +133,15 @@ def texel_fetch_agent(surface, sx, sy):
     return [float(value) for value in surface.data[offset : offset + 4]]
 
 
-def scatter_point_pixel(clip_x, clip_y, clip_w, dest_width, dest_height):
+def scatter_point_pixel(clip_x, clip_y, clip_w, dest_width, dest_height, bias=0.0):
     if not clip_w > 0:
         return None
     pixel_x = (clip_x / clip_w * 0.5 + 0.5) * dest_width
     pixel_y = (clip_y / clip_w * 0.5 + 0.5) * dest_height
     if not math.isfinite(pixel_x) or not math.isfinite(pixel_y):
         return None
-    gl_col = math.floor(pixel_x)
-    gl_row = math.floor(pixel_y)
+    gl_col = math.floor(pixel_x - bias)
+    gl_row = math.floor(pixel_y - bias)
     if gl_col < 0 or gl_col >= dest_width or gl_row < 0 or gl_row >= dest_height:
         return None
     storage_row = dest_height - 1 - gl_row
@@ -343,7 +344,22 @@ def lenia_deposit(inputs, destination, uniforms, _render_pass):
             _accumulate(destination.data, offset, (deposit_amount, 0.0, 0.0, 1.0))
 
 
+# The half-float trail covers the lower pixel at a subpixel boundary.
+_POINT_HALF_SUBPIXEL = 0.5 / 256
+
+
+def _metal_trail(destination):
+    return destination.format in ("rgba16f", "rgba16float") and _legacy_1x.current_edition() is None
+
+
+def _add_trail_color(data, offset, color, amount, half):
+    _accumulate(data, offset, [float(c) * amount for c in color])
+    if half:
+        data[offset : offset + 4] = _float16_truncate(data[offset : offset + 4])
+
+
 def physarum_deposit(inputs, destination, uniforms, _render_pass):
+    half = _metal_trail(destination)
     xyz_tex = inputs["xyzTex"]
     rgba_tex = inputs["rgbaTex"]
     for vertex in range(xyz_tex.width * xyz_tex.height):
@@ -358,15 +374,17 @@ def physarum_deposit(inputs, destination, uniforms, _render_pass):
             1,
             destination.width,
             destination.height,
+            _POINT_HALF_SUBPIXEL if half else 0.0,
         )
         if offset is None:
             continue
         rgba = np.asarray(texel_fetch_agent(rgba_tex, sx, sy), dtype=F32)
         deposit = float(uniforms["deposit"])
-        _accumulate(destination.data, offset, [float(c) * deposit for c in rgba])
+        _add_trail_color(destination.data, offset, rgba, deposit, half)
 
 
 def points_render_deposit(inputs, destination, uniforms, _render_pass):
+    half = _metal_trail(destination)
     xyz_tex = inputs["xyzTex"]
     rgba_tex = inputs["rgbaTex"]
     threshold = uniforms["density"] / 100
@@ -391,10 +409,12 @@ def points_render_deposit(inputs, destination, uniforms, _render_pass):
             offset = scatter_point_pixel(clip_x, clip_y, 1, destination.width, destination.height)
         else:
             cx, cy, cw = image_to_clip(clip_x, clip_y, view)
-            offset = scatter_point_pixel(cx, cy, cw, destination.width, destination.height)
+            offset = scatter_point_pixel(
+                cx, cy, cw, destination.width, destination.height, _POINT_HALF_SUBPIXEL if half else 0.0
+            )
         if offset is None:
             continue
-        _accumulate(destination.data, offset, texel_fetch_agent(rgba_tex, sx, sy))
+        _add_trail_color(destination.data, offset, texel_fetch_agent(rgba_tex, sx, sy), 1.0, half)
 
 
 def flow3d_deposit(inputs, destination, uniforms, render_pass):

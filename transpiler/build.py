@@ -844,6 +844,48 @@ _ROTATE_LOWERED_RE = re.compile(r"rt\.metal_rotate_mat2_vec2\(rotate2D__float\([
 
 def _adapt_emitted_python(effect_id: str, program: str, py: str) -> str:
     """Post-emit Python lowerings mirroring compile-glsl.js factorySource."""
+    if effect_id == "synth/perlin" and program == "perlin" and "def latticeHash__ivec3_int_int(" in py:
+        # The CPU factory fuses the phase and lattice angle, then rounds
+        # the interpolation weight before blending the corner samples.
+        lattice = (
+            'nm_hash_to_unorm__uint(nm_hash_uvec3__uvec3('
+            'foldIvec3__ivec3(rt.construct(3, cellI, rt.i(1), base="int"))))'
+        )
+        targets = (
+            (
+                'timeAngle = rt.binary("*", rt.binary("*", _u_time, _u_speed, 1, "float"), g.TAU, 1, "float")',
+                'timeAngle = rt.f32(rt.f32(_u_time * _u_speed) * g.TAU)',
+            ),
+            (
+                f'angle = rt.binary("*", {lattice}, g.TAU, 1, "float")',
+                'phase = rt.fma32(channelOffset, g.TAU, timeAngle)',
+            ),
+            (
+                'angle = rt.binary("+", angle, rt.binary("+", timeAngle, rt.binary("*", channelOffset, g.TAU, '
+                '1, "float"), 1, "float"), 1, "float")',
+                f'angle = rt.fma32({lattice}, g.TAU, phase)',
+            ),
+            (
+                'rt.component_wise("cos", angle, width=1), rt.component_wise("sin", angle, width=1)',
+                'rt.metal_cos(angle), rt.metal_sin(angle)',
+            ),
+            (
+                'return rt.binary("*", rt.binary("*", rt.binary("*", t, t, 1, "float"), t, 1, "float"), '
+                'rt.binary("+", rt.binary("*", t, rt.binary("-", rt.binary("*", t, rt.f(6.0), 1, "float"), '
+                'rt.f(15.0), 1, "float"), 1, "float"), rt.f(10.0), 1, "float"), 1, "float")',
+                'return rt.f32(rt.f32(rt.f32(t * t) * t) * rt.fma32(t, rt.fma32(t, 6.0, -15.0), 10.0))',
+            ),
+            (
+                'return rt.binary("+", a, rt.binary("*", quintic__float(x), rt.binary("-", b, a, 1, "float"), '
+                '1, "float"), 1, "float")',
+                'return rt.fma32(quintic__float(x), rt.f32(b - a), a)',
+            ),
+        )
+        if all(py.count(old) == 1 and new not in py for old, new in targets):
+            for old, new in targets:
+                py = py.replace(old, new)
+        elif not all(old not in py and py.count(new) == 1 for old, new in targets):
+            raise ValueError("synth/perlin integer lattice lowering target changed")
     if effect_id == "filter/halftone" and program == "halftone":
         # A rounded dot product can move a diagonal fragment into the next
         # screen cell. Use the same Metal multiply-add order as filter/rotate.

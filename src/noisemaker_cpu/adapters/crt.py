@@ -8,6 +8,7 @@ import struct
 import numpy as np
 
 from .. import legacy_1x as _legacy_1x
+from .. import uintmath
 from ..automation import _js_round
 from ..js_trig import js_sin
 from . import register
@@ -352,12 +353,20 @@ def _lerp(a, b, t):
     return fma32(_sub(b, a), t, a)
 
 
-def _value_noise_3d(x, y, z, seed, sin_fn):
+def _cell_hash(x, y, z, seed):
+    # nm_cell_hash3 folds the seed through the lanes from last to first.
+    value = uintmath.hash_uint_lcg(seed)
+    for lane in (z, y, x):
+        value = uintmath.hash_uint_lcg(uintmath.u32(lane) ^ value)
+    return uintmath.hash_to_unorm(value)
+
+
+def _value_noise_3d(x, y, z, noise_hash):
     cx, cy, cz = _floor(x), _floor(y), _floor(z)
     tx, ty, tz = _fade(_sub(x, cx)), _fade(_sub(y, cy)), _fade(_sub(z, cz))
 
     def h(dx, dy, dz):
-        return _value_noise_hash(cx + dx, cy + dy, cz + dz, seed, sin_fn)
+        return noise_hash(cx + dx, cy + dy, cz + dz)
 
     x00 = _lerp(h(0, 0, 0), h(1, 0, 0), tx)
     x10 = _lerp(h(0, 1, 0), h(1, 1, 0), tx)
@@ -436,6 +445,8 @@ def crt_factory(rt, base_kernel):
             return
 
         legacy = _legacy_1x.current_edition() is not None
+        if not legacy:
+            time = _fract(time)
         sin_fn = _legacy_sin if legacy else _metal_quarter_turn_sin
         sin_turns_fn = _legacy_sin_turns if legacy else (lambda turns: sin_fn(_mul(turns, _TAU)))
         cos_turns_fn = _legacy_cos_turns if legacy else (lambda turns: _metal_quarter_turn_cos(_mul(turns, _TAU)))
@@ -450,13 +461,17 @@ def crt_factory(rt, base_kernel):
         base_seed_x, base_seed_y, base_seed_z = _add(17, s), fma32(s, _f(1.1), 29), fma32(s, _f(0.7), 47)
         time_seed_x, time_seed_y, time_seed_z = _add(base_seed_x, 54), _add(base_seed_y, 82), _add(base_seed_z, 124)
 
+        anchor_sin = 1 if legacy else sin_turns_fn(_mul(time, 0.5))
+        anchor = _mul(anchor_sin, anchor_sin)
+
         def animated_simplex_value(u, v):
             base_noise = _simplex_noise(_add(u, base_seed_x), _add(v, base_seed_y), _add(z_base, base_seed_z))
             value = _clamp01(fma32(base_noise, 0.5, 0.5))
-            if speed != 0 and time != 0:
+            if speed != 0 and (not legacy or time != 0):
                 time_noise = _simplex_noise(_add(u, time_seed_x), _add(v, time_seed_y), time_seed_z)
                 time_value = _clamp01(fma32(time_noise, 0.5, 0.5))
-                value = _clamp01(periodic_value(_mul(periodic_value(time, time_value), speed), value))
+                warped = _clamp01(periodic_value(_mul(periodic_value(time, time_value), speed), value))
+                value = warped if legacy else fma32(_sub(warped, value), anchor, value)
             return _clamp01(value)
 
         aspect = _div(width, height)
@@ -476,10 +491,25 @@ def crt_factory(rt, base_kernel):
             distortion = _mul(fma32(noise, 2, -1), mask)
             return _mul(_mul(cos_turns_fn(distortion), 0.0625), width), _mul(_mul(sin_turns_fn(distortion), 0.0625), height)
 
-        time_scaled = _mul(_mul(time, speed), _f(0.1))
-        noise_seed = fma32(seed, 31, _f(19.37))
-        scan_base0 = _value_noise_3d(0, 0, time_scaled, noise_seed, sin_fn)
-        scan_base1 = _value_noise_3d(1, 0, time_scaled, noise_seed, sin_fn)
+        seed_u = uintmath.u32(seed)
+        if legacy:
+            y_offset = 0
+            z_offset = _mul(_mul(time, speed), _f(0.1))
+            noise_seed = fma32(seed, 31, _f(19.37))
+
+            def noise_hash(x, y, z):
+                return _value_noise_hash(x, y, z, noise_seed, sin_fn)
+        else:
+            radius = _mul(speed, _f(0.1))
+            y_offset = _mul(_sub(cos_turns_fn(time), 1), radius)
+            z_offset = _mul(sin_turns_fn(time), radius)
+            noise_seed = seed_u ^ 0x517CC1B7
+
+            def noise_hash(x, y, z):
+                return _cell_hash(x, y, z, noise_seed)
+
+        scan_base0 = _value_noise_3d(0, y_offset, z_offset, noise_hash)
+        scan_base1 = _value_noise_3d(1, y_offset, z_offset, noise_hash)
 
         def scan_row(row):
             return scan_base0 if _trunc(_floor(_div(row, 2.5))) % 2 == 0 else scan_base1
@@ -498,18 +528,17 @@ def crt_factory(rt, base_kernel):
             top, bottom = scan_row(y0), scan_row(y1)
             return _mix(_mix(top, top, xf), _mix(bottom, bottom, xf), yf)
 
-        def seed_hash(offset):
+        def seed_hash(index, offset):
+            if not legacy:
+                return uintmath.hash_to_unorm(uintmath.hash_uint_lcg(seed_u ^ uintmath.hash_uint_lcg(index)))
             base = _add(17, _f(offset))
-            if legacy:
-                value = _quadrant_sine(_quadrant_of_turns(fma32(seed, _f(73 * _INV_TAU), _mul(base, _INV_TAU))))
-            else:
-                value = sin_fn(_add(s, base))
+            value = _quadrant_sine(_quadrant_of_turns(fma32(seed, _f(73 * _INV_TAU), _mul(base, _INV_TAU))))
             return _fract(_mul(value, _HASH))
 
-        displacement_base = fma32(seed_hash(0.37), _f(0.00625), _f(0.0125))
-        displacement_pixels = _mul(_mul(displacement_base, width), seed_hash(0.73))
-        hue_shift = fma32(seed_hash(1.91), 0.25, -0.125)
-        vignette_alpha = _mul(seed_hash(3.17), _f(0.175))
+        displacement_base = fma32(seed_hash(0, 0.37), _f(0.00625), _f(0.0125))
+        displacement_pixels = _mul(_mul(displacement_base, width), seed_hash(1, 0.73))
+        hue_shift = fma32(seed_hash(2, 1.91), 0.25, -0.125)
+        vignette_alpha = _mul(seed_hash(3, 3.17), _f(0.175))
 
         def blend_cosine(a, b, value):
             if legacy:
