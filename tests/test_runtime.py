@@ -1,3 +1,6 @@
+import math
+import struct
+
 import numpy as np
 import pytest
 
@@ -328,3 +331,64 @@ def test_a_non_surface_sampler_binding_still_fails():
         runtime.texture({"width": 2}, [0.25, 0.75])
     with pytest.raises(TypeError, match="GLSL texelFetch sampler must be a Surface"):
         runtime.texel_fetch({"width": 2}, [0, 0])
+
+
+def _f32_bits(value: float) -> int:
+    return struct.unpack("<I", struct.pack("<f", np.float32(value)))[0]
+
+
+def _from_f32_bits(bits: int) -> float:
+    return struct.unpack("<f", struct.pack("<I", bits))[0]
+
+
+def test_metal_trig_and_rotate_mat2_vec2_match_pinned_cpu_runtime():
+    runtime = Runtime()
+
+    trig_vectors = [
+        (0x00000000, 0x3F800000, 0x00000000),  # +0.0
+        (0x80000000, 0x3F800000, 0x80000000),  # -0.0
+        (0x2EDBE6FF, 0x3F800000, 0x2EDBE6FF),  # 1e-10
+        (0xAEDBE6FF, 0x3F800000, 0xAEDBE6FF),  # -1e-10
+        (0xBF490FDC, 0x3F3504F3, 0xBF3504F4),  # -45 deg folded factor
+        (0x3F490FDC, 0x3F3504F3, 0x3F3504F4),  # +45 deg folded factor
+        (0xC016CBE5, 0xBF3504F5, 0xBF3504F0),  # -135 deg folded factor
+        (0x3FC90FDB, 0xB33BBD2E, 0x3F800000),  # pi/2
+        (0x40490FDB, 0xBF800000, 0xB3BBBD2E),  # pi
+        (0x4096CBE4, 0x324CDE2F, 0xBF800000),  # 3*pi/2
+        (0x447A0800, 0x3EE8E8AE, 0x3F63FA97),  # 1000.125
+        (0xC47A0800, 0x3EE8E8AE, 0xBF63FA97),  # -1000.125
+        (0x4B989680, 0x3F25728D, 0xBF435A99),  # 2e7 (|q| > 2^23 branch)
+        (0xCB989680, 0x3F25728D, 0x3F435A99),  # -2e7 (|q| > 2^23 branch)
+    ]
+    for a_bits, expected_cos_bits, expected_sin_bits in trig_vectors:
+        angle = _from_f32_bits(a_bits)
+        assert _f32_bits(runtime.metal_cos(angle)) == expected_cos_bits, hex(a_bits)
+        assert _f32_bits(runtime.metal_sin(angle)) == expected_sin_bits, hex(a_bits)
+
+    for non_finite in (float("inf"), float("-inf"), float("nan")):
+        assert math.isnan(runtime.metal_cos(non_finite))
+        assert math.isnan(runtime.metal_sin(non_finite))
+
+    rot_vectors = [
+        (
+            (0x3F3504F3, 0x3F3504F4, 0xBF3504F4, 0x3F3504F3),
+            (0xBE900000, 0x3E900000),
+            (0xBECBA592, 0xB2200000),
+        ),
+        (
+            (0x3F3504F3, 0xBF3504F3, 0x3F3504F3, 0x3F3504F3),
+            (0x41380000, 0x41380000),
+            (0x41821B8F, 0xB4B00000),
+        ),
+        (
+            (0xBE9E377B, 0xBF737871, 0x3F737871, 0xBE9E377B),
+            (0x41BC0000, 0x40F00000),
+            (0xBE041255, 0xC1C556F3),
+        ),
+    ]
+    for mat_bits, in_bits, out_bits in rot_vectors:
+        mat = [_from_f32_bits(b) for b in mat_bits]
+        uv = np.array([_from_f32_bits(in_bits[0]), _from_f32_bits(in_bits[1])], dtype=np.float32)
+        returned = runtime.metal_rotate_mat2_vec2(mat, uv)
+        assert returned is uv
+        assert (_f32_bits(float(uv[0])), _f32_bits(float(uv[1]))) == out_bits

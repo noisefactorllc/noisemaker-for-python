@@ -43,7 +43,7 @@ def run_pixel(ctx, out):
         a = rt.component_wise("radians", angleDeg, width=1)
         co = rt.component_wise("cos", a, width=1)
         si = rt.component_wise("sin", a, width=1)
-        return rt.construct(2, rt.matrix_mult(rt.construct(4, co, rt.unary("-", si), si, co), v, 2))
+        return rt.metal_rotate_mat2_vec2((co, rt.unary("-", si), si, co), v)
     def boxBlur3__vec2_vec2_vec2_ivec2(fullUV, fullSize, fullTexel, maxCoord):
         fullUV = rt.copy(fullUV, "float")
         fullSize = rt.copy(fullSize, "float")

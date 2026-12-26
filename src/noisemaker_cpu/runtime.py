@@ -15,11 +15,13 @@ from __future__ import annotations
 import itertools
 import math
 import os
+import struct
 from pathlib import Path
 
 import numpy as np
 
 from . import uintmath
+from .js_trig import js_sin
 
 F32 = np.float32
 _U32 = 0xFFFFFFFF
@@ -28,6 +30,113 @@ _U32 = 0xFFFFFFFF
 def f32(x) -> float:
     """Round a Python/np scalar to float32 (matches JS Math.fround)."""
     return float(np.float32(x))
+
+
+_TWO_OVER_PI = 2.0 / math.pi
+_HALF_PI = math.pi / 2.0
+_TWO_OVER_PI_HI = f32(_TWO_OVER_PI)
+_TWO_OVER_PI_LO = f32(_TWO_OVER_PI - _TWO_OVER_PI_HI)
+_TWO_OVER_PI_LO2 = f32((_TWO_OVER_PI - _TWO_OVER_PI_HI) - _TWO_OVER_PI_LO)
+_UQ0_23_SCALE = 8388608.0
+_SIN_PT2_BIAS = 2.0**-26
+_SUBNORMAL_F32_MIN = struct.unpack("<f", struct.pack("<I", 1))[0]
+
+
+def _js_round(value: float) -> float:
+    """JavaScript Math.round semantics (ties toward +Infinity) for finite doubles."""
+    if -0.5 <= value < 0.0:
+        return -0.0
+    floor_val = math.floor(value)
+    return floor_val + 1.0 if (value - floor_val) >= 0.5 else floor_val
+
+
+def _fma32(a: float, b: float, c: float) -> float:
+    """Exactly rounded float32 fused multiply-add of float32 operands."""
+    product = a * b
+    total = product + c
+    if not math.isfinite(total):
+        return f32(total)
+    back = total - product
+    error = (product - (total - back)) + (c - back)
+    rounded = f32(total)
+    if error == 0.0 or rounded == total or not math.isfinite(rounded):
+        return rounded
+    toward_sum = 1 if total > rounded else -1
+    if rounded == 0.0:
+        neighbor = toward_sum * _SUBNORMAL_F32_MIN
+    else:
+        bits = struct.unpack("<I", struct.pack("<f", rounded))[0]
+        bits += 1 if (rounded > 0.0) == (toward_sum > 0) else -1
+        neighbor = struct.unpack("<f", struct.pack("<I", bits))[0]
+    if (rounded + neighbor) / 2.0 != total:
+        return rounded
+    return max(rounded, neighbor) if error > 0.0 else min(rounded, neighbor)
+
+
+def _metal_sin_pt2_unrounded(y: float) -> float:
+    if y == 0.0:
+        return 0.0
+    yq = math.floor(y * _UQ0_23_SCALE) / _UQ0_23_SCALE
+    quotient = _HALF_PI if yq == 0.0 else js_sin(yq * _HALF_PI) / yq
+    return y * f32(quotient - _SIN_PT2_BIAS)
+
+
+def _metal_sin_pt2_product(y: float) -> float:
+    return f32(_metal_sin_pt2_unrounded(y))
+
+
+def _metal_reduce_quarter_turn(value: float) -> tuple[float, float]:
+    x = f32(value)
+    q = _js_round(x * _TWO_OVER_PI)
+    if abs(q) <= _UQ0_23_SCALE:
+        t = _fma32(x, _TWO_OVER_PI_LO2, _fma32(x, _TWO_OVER_PI_LO, _fma32(x, _TWO_OVER_PI_HI, -q)))
+    else:
+        t = f32(x * _TWO_OVER_PI - q)
+    return q, t
+
+
+def _is_neg_or_neg_zero(value: float) -> bool:
+    return value < 0.0 or math.copysign(1.0, value) < 0.0
+
+
+def _metal_quarter_turn_sin(value: float) -> float:
+    v = float(value)
+    if not math.isfinite(v):
+        return math.nan
+    if v == 0.0:
+        return v
+    q, t = _metal_reduce_quarter_turn(v)
+    quad = int(q) % 4
+    ys = abs(t)
+    if quad & 1:
+        mag = _metal_sin_pt2_product(f32(1.0 - ys))
+        neg = quad == 3
+    else:
+        mag = _metal_sin_pt2_product(ys)
+        neg = (quad == 2) != _is_neg_or_neg_zero(t)
+    return -mag if neg else mag
+
+
+def _metal_cos_product(value: float) -> float:
+    v = float(value)
+    if not math.isfinite(v):
+        return math.nan
+    if v == 0.0:
+        return 1.0
+    q, t = _metal_reduce_quarter_turn(v)
+    quad = int(q) % 4
+    ys = abs(t)
+    if quad & 1:
+        mag = _metal_sin_pt2_unrounded(ys)
+        neg = (quad == 1) != _is_neg_or_neg_zero(t)
+    else:
+        mag = _metal_sin_pt2_unrounded(f32(1.0 - ys))
+        neg = quad == 2
+    return -mag if neg else mag
+
+
+def _metal_quarter_turn_cos(value: float) -> float:
+    return f32(_metal_cos_product(value))
 
 
 def _dot64(a, b, fma=False) -> float:
@@ -940,6 +1049,28 @@ class Runtime:
         n = int(dim)
         c = int(i)
         return np.asarray(mat, dtype=F32)[c * n : (c + 1) * n].astype(F32)
+
+    # ---- Metal-matching trig and fused 2x2 rotation (mirrors glsl-runtime.js) ----
+    @staticmethod
+    def metal_sin(value) -> float:
+        return _metal_quarter_turn_sin(value)
+
+    @staticmethod
+    def metal_cos(value) -> float:
+        return _metal_quarter_turn_cos(value)
+
+    @staticmethod
+    def metal_rotate_mat2_vec2(matrix, uv):
+        """Column-major 2x2 rotation multiply matching Metal's FMA schedule."""
+        vx = f32(float(uv[0]))
+        vy = f32(float(uv[1]))
+        x = _fma32(f32(float(matrix[0])), vx, f32(f32(float(matrix[2])) * vy))
+        y = _fma32(f32(float(matrix[3])), vy, f32(f32(float(matrix[1])) * vx))
+        if isinstance(uv, np.ndarray) and uv.dtype == F32:
+            uv[0] = x
+            uv[1] = y
+            return uv
+        return np.array([x, y], dtype=F32)
 
     # ---- arrays (GLSL fixed-size arrays -> Python lists) ----
     @staticmethod

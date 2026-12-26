@@ -1488,3 +1488,72 @@ def test_adapt_source_rewrites_chrome_blur_reciprocal_and_bundled_kernels_match(
         assert expected_py in kernel, name
         assert 'rt.binary("/", _u_smoothness, rt.f(100.0), 1, "float")' not in kernel, name
 
+
+def test_adapt_source_and_lowering_for_rotate_and_halftone_and_bundled_kernels():
+    rotate_src = (
+        "mat2 rotate2D(float angle) {\n"
+        "    float c = cos(angle);\n"
+        "    float s = sin(angle);\n"
+        "    return mat2(c, -s, s, c);\n"
+        "}\n"
+        "void main() {\n"
+        "    uv = rotate2D(-angle * TAU / 360.0) * uv;\n"
+        "}\n"
+    )
+    adapted_rotate = build_module._adapt_source("filter/rotate", "rot", rotate_src)
+    assert "rotate2D(float(-angle * float(TAU * float(1.0 / 360.0))))" in adapted_rotate
+    assert "rotate2D(-angle * TAU / 360.0)" not in adapted_rotate
+    assert build_module._adapt_source("filter/rotate", "rot", adapted_rotate) == adapted_rotate
+
+    with pytest.raises(ValueError, match="filter/rotate angle expression changed"):
+        build_module._adapt_source("filter/rotate", "rot", "void main() { uv = uv; }\n")
+
+    # Unrelated effects and programs stay untouched by the filter/rotate source rule.
+    assert build_module._adapt_source("filter/blur", "rot", rotate_src) == rotate_src
+    assert build_module._adapt_source("filter/rotate", "other", rotate_src) == rotate_src
+
+    rotate_py = (
+        '    def rotate2D__float(angle):\n'
+        '        c = rt.component_wise("cos", angle, width=1)\n'
+        '        s = rt.component_wise("sin", angle, width=1)\n'
+        '        return rt.construct(4, c, rt.unary("-", s), s, c)\n'
+        '    def main__void():\n'
+        '        ((_vector_write_0_0 := rt.swizzle(rt.matrix_mult(rotate2D__float(expr), uv, 2), "x")), '
+        '(_vector_write_0_1 := rt.swizzle(rt.matrix_mult(rotate2D__float(expr), uv, 2), "y")), '
+        'uv.__setitem__(0, _vector_write_0_0), uv.__setitem__(1, _vector_write_0_1), uv)[-1]\n'
+    )
+    lowered_rotate = build_module._adapt_emitted_python("filter/rotate", "rot", rotate_py)
+    assert "c = rt.metal_cos(angle)" in lowered_rotate
+    assert "s = rt.metal_sin(angle)" in lowered_rotate
+    assert "rt.metal_rotate_mat2_vec2(rotate2D__float(expr), uv)" in lowered_rotate
+    assert "rt.matrix_mult" not in lowered_rotate
+    assert build_module._adapt_emitted_python("filter/rotate", "rot", lowered_rotate) == lowered_rotate
+
+    with pytest.raises(ValueError, match="filter/rotate rotate2D lowering target changed"):
+        build_module._adapt_emitted_python("filter/rotate", "rot", "def main__void():\n    pass\n")
+
+    halftone_py = (
+        '    def rotate2D__vec2_float(v, angleDeg):\n'
+        '        v = rt.copy(v, "float")\n'
+        '        return rt.construct(2, rt.matrix_mult(rt.construct(4, co, rt.unary("-", si), si, co), v, 2))\n'
+    )
+    lowered_halftone = build_module._adapt_emitted_python("filter/halftone", "halftone", halftone_py)
+    assert 'return rt.metal_rotate_mat2_vec2((co, rt.unary("-", si), si, co), v)' in lowered_halftone
+    assert "rt.matrix_mult" not in lowered_halftone
+    assert build_module._adapt_emitted_python("filter/halftone", "halftone", lowered_halftone) == lowered_halftone
+
+    with pytest.raises(ValueError, match="filter/halftone rotate2D lowering target changed"):
+        build_module._adapt_emitted_python("filter/halftone", "halftone", "def main__void():\n    pass\n")
+
+    # Bundled kernels carry the Metal trig and fused 2x2 rotation lowerings.
+    rotate_kernel = (Path(build_module.BUNDLE) / "kernels" / "python" / "filter__rotate__rot.py").read_text()
+    assert "c = rt.metal_cos(angle)" in rotate_kernel
+    assert "s = rt.metal_sin(angle)" in rotate_kernel
+    assert "rt.metal_rotate_mat2_vec2(rotate2D__float(" in rotate_kernel
+    assert "rt.f(0.002777777777777778)" in rotate_kernel
+    assert "rt.matrix_mult" not in rotate_kernel
+
+    halftone_kernel = (Path(build_module.BUNDLE) / "kernels" / "python" / "filter__halftone__halftone.py").read_text()
+    assert 'return rt.metal_rotate_mat2_vec2((co, rt.unary("-", si), si, co), v)' in halftone_kernel
+    assert "rt.matrix_mult" not in halftone_kernel
+

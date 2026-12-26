@@ -344,6 +344,18 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
             pass
         else:
             raise ValueError("filter/chrome blur radius source changed")
+    if effect_id == "filter/rotate" and program == "rot":
+        # Metal lowers `-angle * TAU / 360.0` by folding the constant factor
+        # `TAU * float(1.0 / 360.0)` before multiplying `-angle`; mirrors
+        # compile-glsl.js.
+        rad_expr = "rotate2D(-angle * TAU / 360.0)"
+        rad_expr_new = "rotate2D(float(-angle * float(TAU * float(1.0 / 360.0))))"
+        if source.count(rad_expr) == 1:
+            source = source.replace(rad_expr, rad_expr_new)
+        elif source.count(rad_expr) == 0 and source.count(rad_expr_new) == 1:
+            pass
+        else:
+            raise ValueError("filter/rotate angle expression changed")
     if effect_id == "filter/extrude":
         replacements = [
             ("float s = 1.0 + h * (depth / 100.0) * 0.4;", "float s = float(1.0 + h * (depth / 100.0) * 0.4);"),
@@ -821,6 +833,51 @@ def _adapt_source(effect_id: str, program: str, source: str) -> str:
     return preserve_vector_assignment_reads(source)
 
 
+_ROTATE_MAT_MUL_RE = re.compile(
+    r"\(\(_vector_write_(?P<id>\d+)_0 := "
+    r'rt\.swizzle\(rt\.matrix_mult\((?P<mat>rotate2D__float\([^\n]+\)), uv, 2\), "x"\)\), '
+    r'\(_vector_write_(?P=id)_1 := rt\.swizzle\(rt\.matrix_mult\((?P=mat), uv, 2\), "y"\)\), '
+    r"uv\.__setitem__\(0, _vector_write_(?P=id)_0\), uv\.__setitem__\(1, _vector_write_(?P=id)_1\), uv\)\[-1\]"
+)
+_ROTATE_LOWERED_RE = re.compile(r"rt\.metal_rotate_mat2_vec2\(rotate2D__float\([^\n]+\), uv\)")
+
+
+def _adapt_emitted_python(effect_id: str, program: str, py: str) -> str:
+    """Post-emit Python lowerings mirroring compile-glsl.js factorySource."""
+    if effect_id == "filter/halftone" and program == "halftone":
+        # A rounded dot product can move a diagonal fragment into the next
+        # screen cell. Use the same Metal multiply-add order as filter/rotate.
+        rotation = 'return rt.construct(2, rt.matrix_mult(rt.construct(4, co, rt.unary("-", si), si, co), v, 2))'
+        lowered = 'return rt.metal_rotate_mat2_vec2((co, rt.unary("-", si), si, co), v)'
+        if py.count(rotation) == 1:
+            py = py.replace(rotation, lowered)
+        elif py.count(rotation) == 0 and py.count(lowered) == 1:
+            pass
+        else:
+            raise ValueError("filter/halftone rotate2D lowering target changed")
+    if effect_id == "filter/rotate" and program == "rot":
+        rot_cos = 'c = rt.component_wise("cos", angle, width=1)'
+        rot_sin = 's = rt.component_wise("sin", angle, width=1)'
+        rot_cos_new = "c = rt.metal_cos(angle)"
+        rot_sin_new = "s = rt.metal_sin(angle)"
+        mat_matches = list(_ROTATE_MAT_MUL_RE.finditer(py))
+        if py.count(rot_cos) == 1 and py.count(rot_sin) == 1 and len(mat_matches) == 1:
+            py = py.replace(rot_cos, rot_cos_new).replace(rot_sin, rot_sin_new)
+            py = _ROTATE_MAT_MUL_RE.sub(r"rt.metal_rotate_mat2_vec2(\g<mat>, uv)", py, count=1)
+        elif (
+            py.count(rot_cos) == 0
+            and py.count(rot_sin) == 0
+            and len(mat_matches) == 0
+            and py.count(rot_cos_new) == 1
+            and py.count(rot_sin_new) == 1
+            and len(list(_ROTATE_LOWERED_RE.finditer(py))) == 1
+        ):
+            pass
+        else:
+            raise ValueError("filter/rotate rotate2D lowering target changed")
+    return py
+
+
 _VECTOR_ASSIGNMENT = re.compile(
     r"^(\s*)([A-Za-z_]\w*)\s*=\s*((?:[biu]?vec[234])\s*\([^;\n]*\)[^;\n]*)\s*;$",
     re.M,
@@ -1068,6 +1125,7 @@ def build(ids, out_dir=BUNDLE, update_lock=False):
                         effect_id=eid,
                         constant_divisors=defines,
                     )
+                    py = _adapt_emitted_python(eid, p["program"], py)
                 except Exception as e:
                     failures.append(f"{key}: {type(e).__name__}: {str(e)[:80]}")
                     continue
