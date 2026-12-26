@@ -675,11 +675,14 @@ def _render_effect_once(
     effect_uniforms = {}
     param_values = {}
     surface_params = {}  # sampler-name -> provided Surface (or None)
+    surface_param_sources = {}  # param-name or sampler-name -> provided Surface (or None)
     for pname, spec in eff["params"].items():
         if spec.get("type") == "surface":
             sampler = spec.get("uniform") or spec.get("texture") or pname
             surf = inputs.get(sampler) or inputs.get(pname)
             surface_params[sampler] = surf
+            surface_param_sources[pname] = surf
+            surface_param_sources[sampler] = surf
             # colorModeUniform (e.g. mashup's layerN_active): 1 when the surface
             # is wired, 0 when unbound, so the kernel can fall back per band.
             if spec.get("colorModeUniform"):
@@ -841,8 +844,10 @@ def _render_effect_once(
                     surf = previous_output
                 elif source == "inputTex" and inputs.get("inputTex") is not None:
                     surf = inputs["inputTex"]
+                elif source in surface_param_sources:
+                    surf = surface_param_sources[source]
                 else:
-                    surf = attachments.get(source) or inputs.get(source) or inputs.get(sampler_name) or result
+                    surf = attachments.get(source) or inputs.get(source) or inputs.get(sampler_name)
                 if surf is None and is_particle_state_name(source):
                     particle_width, particle_height = _particle_state_dimensions(param_values)
                     surf = Surface(particle_width, particle_height)
