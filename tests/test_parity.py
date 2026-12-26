@@ -515,6 +515,21 @@ def test_invert_parity(oracle_batch, mode):
     assert _max_diff(js, py) <= 2
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "solid(color: #ff0000).refract(blendMode: colorBurn, mix: 100)",
+        "solid(color: #ff0000).write(o1)\n"
+        "solid(color: #ff11ff).coalesce(blendTex: read(o1), blendMode: colorBurn, mix: 100)",
+    ],
+)
+def test_color_burn_handles_zero_components_without_dividing_by_zero(body):
+    program = f"search synth, filter, mixer\n{body}.write(o0)\nrender(o0)\n"
+    with np.errstate(divide="raise", invalid="raise"):
+        pixels = render_dsl(program, width=4, height=4).to_rgba8()
+    assert pixels == bytes([255, 0, 0, 255]) * 16
+
+
 def test_coalesce_hue_ab_byte_parity(oracle_batch):
     js = oracle_batch("coalesce-hue-ab")
     py = render_dsl(_COALESCE_HUE_AB_PROGRAM, width=16, height=16)

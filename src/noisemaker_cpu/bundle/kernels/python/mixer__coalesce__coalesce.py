@@ -112,6 +112,8 @@ def run_pixel(ctx, out):
         if rt.binary(">=", mode, rt.i(1000)):
             a = rt.assign_swizzle(a, "rgb", rgb2hsv__vec3(rt.swizzle(color1, "rgb")))
             b = rt.assign_swizzle(b, "rgb", rgb2hsv__vec3(rt.swizzle(color2, "rgb")))
+        zeroMask = rt.construct(4, 0.0)
+        safeDenom = rt.construct(4, 0.0)
         if rt.binary("==", mode, rt.i(0)):
             middle[:] = rt.component_wise("min", rt.binary("+", color1, color2, 4, 'float'), rt.f(1.0), width=4)
         else:
@@ -122,7 +124,9 @@ def run_pixel(ctx, out):
                     return rt.swizzle(rt.component_wise("mix", rt.binary("+", rt.binary("*", color1, rt.construct_raw(4, rt.binary("-", rt.f(1.0), rt.swizzle(color2, "a"), 1, "float")), 4, 'float'), rt.binary("*", color2, rt.construct_raw(4, rt.swizzle(color2, "a")), 4, 'float'), 4, 'float'), color2, map__float_float_float_float_float(_u_mixAmt, rt.f(0.0), rt.f(100.0), rt.f(0.0), rt.f(1.0)), width=4), "rgb")
             else:
                 if rt.binary("==", mode, rt.i(2)):
-                    middle[:] = (color2 if rt.binary("==", color2, rt.construct(4, rt.f(0.0))) else rt.component_wise("max", rt.binary("-", rt.f(1.0), rt.binary("/", rt.binary("-", rt.f(1.0), color1, 4, 'float'), color2, 4, 'float'), 4, 'float'), rt.construct(4, rt.f(0.0)), width=4))
+                    zeroMask = rt.component_wise("equal", color2, rt.construct(4, rt.f(0.0)), width=4)
+                    safeDenom = rt.component_wise("mix", color2, rt.construct(4, rt.f(1.0)), zeroMask, width=4)
+                    middle[:] = rt.component_wise("mix", rt.component_wise("max", rt.binary("-", rt.f(1.0), rt.binary("/", rt.binary("-", rt.f(1.0), color1, 4, 'float'), safeDenom, 4, 'float'), 4, 'float'), rt.construct(4, rt.f(0.0)), width=4), rt.construct(4, rt.f(0.0)), zeroMask, width=4)
                 else:
                     if rt.binary("==", mode, rt.i(3)):
                         middle[:] = (color2 if rt.binary("==", color2, rt.construct(4, rt.f(1.0))) else rt.component_wise("min", rt.binary("/", color1, rt.binary("-", rt.f(1.0), color2, 4, 'float'), 4, 'float'), rt.construct(4, rt.f(1.0)), width=4))

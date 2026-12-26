@@ -96,11 +96,15 @@ def run_pixel(ctx, out):
         color = rt.construct(4, 0.0)
         middle = rt.construct(4, 0.0)
         amt = map__float_float_float_float_float(_u_mixAmt, rt.f(0.0), rt.f(100.0), rt.f(0.0), rt.f(1.0))
+        zeroMask = rt.construct(4, 0.0)
+        safeDenom = rt.construct(4, 0.0)
         if rt.binary("==", _u_blendMode, rt.i(0)):
             middle[:] = rt.component_wise("min", rt.binary("+", color1, color2, 4, 'float'), rt.f(1.0), width=4)
         else:
             if rt.binary("==", _u_blendMode, rt.i(2)):
-                middle[:] = (color2 if rt.binary("==", color2, rt.construct(4, rt.f(0.0))) else rt.component_wise("max", rt.binary("-", rt.f(1.0), rt.binary("/", rt.binary("-", rt.f(1.0), color1, 4, 'float'), color2, 4, 'float'), 4, 'float'), rt.construct(4, rt.f(0.0)), width=4))
+                zeroMask = rt.component_wise("equal", color2, rt.construct(4, rt.f(0.0)), width=4)
+                safeDenom = rt.component_wise("mix", color2, rt.construct(4, rt.f(1.0)), zeroMask, width=4)
+                middle[:] = rt.component_wise("mix", rt.component_wise("max", rt.binary("-", rt.f(1.0), rt.binary("/", rt.binary("-", rt.f(1.0), color1, 4, 'float'), safeDenom, 4, 'float'), 4, 'float'), rt.construct(4, rt.f(0.0)), width=4), rt.construct(4, rt.f(0.0)), zeroMask, width=4)
             else:
                 if rt.binary("==", _u_blendMode, rt.i(3)):
                     middle[:] = (color2 if rt.binary("==", color2, rt.construct(4, rt.f(1.0))) else rt.component_wise("min", rt.binary("/", color1, rt.binary("-", rt.f(1.0), color2, 4, 'float'), 4, 'float'), rt.construct(4, rt.f(1.0)), width=4))

@@ -53,6 +53,8 @@ for name, chain in (("mashup-inline", "noise().mashup()"), ("mashup-start", "mas
 for name, effect in (
     ("scatter-anisotropic", "scatter(seed: 7, mode: anisotropic)"),
     ("reverb-mirror", "reverb(wrap: mirror)"),
+    ("reverb-ridges", "reverb(wrap: mirror, ridges: true)"),
+    ("degauss-animated", "degauss(seed: 3, speed: 2)"),
     ("extrude-default", "extrude()"),
 ):
     IMAGE_CASES.append(
