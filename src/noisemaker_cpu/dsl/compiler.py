@@ -1350,12 +1350,72 @@ def _alias_binding(value, bindings):
     return None
 
 
+def _alias_of(name, bindings):
+    """Register a copy of `name`'s current binding under a fresh private name."""
+    captured = name
+    pending = bindings.pending_names or ()
+    while captured in bindings or captured in pending:
+        captured += "'"
+    bindings[captured] = bindings[name]
+    return captured
+
+
+def _capture_value(node, bindings, captured, in_arg=False):
+    """Copy a parsed let value, capturing the bound names its arguments mention.
+
+    `let c = blendMode(blendTex: c())` must keep the `c` that was bound when it
+    was declared, so a later `let c = ...` cannot change what this let reads.
+    Every bound name inside an argument is captured once per let, under a
+    private alias of its current binding. A callee outside the arguments (the
+    value's own call name, a chain's call names) is left to resolve where it is
+    used, so `let noise = 5` plus `noise(scaleX: noise)` still calls the effect.
+    A capture copies an earlier binding; it never re-reads the let being
+    declared, so this cannot recurse.
+    """
+    if isinstance(node, list):
+        return [_capture_value(item, bindings, captured, in_arg) for item in node]
+    if not isinstance(node, dict):
+        return node
+    kind = node.get("kind")
+    if kind == "identifier":
+        name = node["name"]
+        if in_arg and name in bindings:
+            if name not in captured:
+                captured[name] = _alias_of(name, bindings)
+            return {**node, "name": captured[name]}
+        return dict(node)
+    if kind == "Call":
+        out = dict(node)
+        name = out["name"]
+        # A bound *value* in callee position is a parameter alias, not an
+        # effect being shadowed: `let noise = 5` then `noise(scaleX: noise)`
+        # still calls the effect, with its arguments captured as usual.
+        if in_arg and name in bindings and bindings[name]["kind"] != "value":
+            if name not in captured:
+                captured[name] = _alias_of(name, bindings)
+            out["name"] = captured[name]
+        out["args"] = _capture_value(node.get("args") or [], bindings, captured, True)
+        return out
+    if kind == "Chain":
+        return {**node, "calls": _capture_value(node["calls"], bindings, captured, in_arg)}
+    if kind == "Subchain":
+        return {**node, "body": _capture_value(node.get("body") or [], bindings, captured, in_arg)}
+    return {key: _capture_value(value, bindings, captured, in_arg) for key, value in node.items()}
+
+
 def _declare_binding(binding, bindings):
     """Declares one let. Statement order (upstream 9cc041d0): a chain sees only the
     lets declared at or before its own statement index; a later `let` of the same
     name reassigns it for later statements; reading a pending name reports S003.
     A bare identifier value must name something resolvable now (an earlier
-    binding, an alias, or an effect), as upstream's declareVar requires."""
+    binding, an alias, or an effect), as upstream's declareVar requires.
+
+    A replacement let that reads a bound name in its arguments
+    (`let c = blendMode(blendTex: c())`) captures the binding that name had
+    before the let, so a later `let c = ...` cannot change what this let reads.
+    Every bound name in the let's arguments is captured at declaration under a
+    fresh private name; callee names are left to resolve where they are used."""
+    binding["value"] = _capture_value(binding["value"], bindings, {})
     value = binding["value"]
     _mark_let_ids(value)
     if isinstance(value, dict) and value.get("kind") == "Chain":
