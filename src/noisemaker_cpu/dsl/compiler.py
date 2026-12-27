@@ -362,11 +362,10 @@ class _CompileScope(dict):
             if scope and scope != held["scope"]:
                 key = f"{scope}/outer/{key}"
             return key
+        if not call.get("_counted"):
+            name = self.key_name_for(self.next_occurrence(effect.rsplit(".", 1)[-1]), label)
         if inline_key is not None:
-            if not call.get("_counted"):
-                self.next_occurrence(effect.rsplit(".", 1)[-1])
             return f"{inline_key}/e:{effect}"
-        name = self.key_name_for(self.next_occurrence(effect.rsplit(".", 1)[-1]), label)
         return "/".join(filter(None, (scope, f"{effect}@{name}")))
 
     def hold_draws(self, calls, let_key=None):

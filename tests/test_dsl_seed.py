@@ -132,3 +132,12 @@ def test_chain_let_reserves_its_labels_before_naming_elements(body, expected):
     steps = _steps(f"let b = {body}\nnoise().blendMode(blendTex: b).write(o0)")
     inner = steps[1]["inlineChains"][0]["chain"]["steps"]
     assert [step["params"]["seed"] for step in inner] == expected
+
+
+def test_direct_inline_effect_claims_its_label():
+    source = ('search synth, mixer\nseed 7\nnoise().blendMode(blendTex: noise(_id: "z")).write(o0)\n'
+              'noise(_id: "z").write(o1)\nrender(o0)')
+    first, second = compile_dsl(source, _meta()["effects"])["chains"]
+    assert first["steps"][0]["params"]["seed"] == 8
+    assert first["steps"][1]["inlineChains"][0]["chain"]["steps"][0]["params"]["seed"] == 93
+    assert second["steps"][0]["params"]["seed"] == 61
