@@ -1366,14 +1366,22 @@ def _declare_binding(binding, bindings):
     if isinstance(value, dict) and value.get("kind") == "Call" and value.get("name") not in _VALUE_CALLS:
         # A partial keeps its call unresolved. Its arguments resolve where it is
         # called, as upstream's validator substitutes a symbol at each use.
-        partial = {"kind": "partial", "call": value}
+        callee = value
+        if not value.get("namespace"):
+            # Calling a bare-name effect alias (`let a = noise` then `a()`) is a
+            # call of the effect itself: upstream substitutes the symbol at each
+            # use, so the partial is `noise(...)`, never an unknown effect `a`.
+            named = bindings.get(value["name"])
+            if isinstance(named, dict) and named.get("kind") == "alias":
+                callee = {**value, "name": named["name"]}
+        partial = {"kind": "partial", "call": callee}
         if bindings.program_seed is not None:
-            bindings.hold_draws([value], bindings.let_key(binding["name"]))
-            partial["draw"] = value.get("_held_draw")
+            bindings.hold_draws([callee], bindings.let_key(binding["name"]))
+            partial["draw"] = callee.get("_held_draw")
         if not value.get("namespace"):
             target = bindings.get(value["name"])
             if isinstance(target, dict) and target.get("kind") == "partial":
-                partial["call"] = _merge_partial(target["call"], value)
+                partial["call"] = _merge_partial(target["call"], callee)
         bindings[binding["name"]] = partial
         return
     alias = _alias_binding(value, bindings)
