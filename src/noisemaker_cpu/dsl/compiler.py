@@ -1600,6 +1600,29 @@ def _follow_surface_partial(name, declared, bindings, path, visited):
     return None
 
 
+def _follow_bare_alias(name, declared, bindings, path, visited):
+    """Follow a chain of bare effect-name aliases back to the let being declared.
+
+    `let a = noise` binds `a` to the effect itself; `let noise = a` would then
+    declare `noise` as an alias of an alias of the name it is declaring, so
+    expanding it never reaches an effect. Only alias bindings are followed, so a
+    copy of an already-bound partial (`let a = noise()` then `let noise = a`) is
+    not a cycle, and a visited set bounds the walk to one expansion per name.
+    """
+    if name in visited:
+        return None
+    visited.add(name)
+    entry = bindings.get(name)
+    if not isinstance(entry, dict) or entry.get("kind") != "alias":
+        return None
+    target = entry.get("name")
+    if not isinstance(target, str) or "." in target:
+        return None
+    if target == declared:
+        return [*path, declared]
+    return _follow_bare_alias(target, declared, bindings, [*path, target], visited)
+
+
 def _declaration_cycle(binding, bindings):
     """Follow a new let's bare surface arguments back to the let being declared.
 
@@ -1607,6 +1630,10 @@ def _declaration_cycle(binding, bindings):
     the let being declared forever, else None. `let b = blendMode(blendTex: b)`
     reads the binding it declares, so engine pre.47 reports S001 at declaration
     even when the let is never used.
+
+    A bare alias value is followed the same way: `let a = noise` then
+    `let noise = a` declares `noise` through an alias of itself, so it reports
+    S001 at the declaration even when neither let is used.
 
     Only a name this let is the first declaration of is checked; a redeclaration
     keeps its earlier capture (`_capture_value` aliases it), so `let b = noise()`
@@ -1621,6 +1648,17 @@ def _declaration_cycle(binding, bindings):
     declared = binding["name"]
     if declared in bindings:
         return None
+    value = binding["value"]
+    if isinstance(value, dict) and value.get("kind") == "identifier" and "." not in value["name"]:
+        # A bare effect-name alias chain back to this let: `let a = noise` then
+        # `let noise = a` never reaches an effect, so report it at declaration.
+        target = value["name"]
+        entry = bindings.get(target)
+        loc = value.get("loc")
+        if isinstance(entry, dict) and entry.get("kind") == "alias":
+            found = _follow_bare_alias(target, declared, bindings, [declared, target], set())
+            if found is not None:
+                return (found, loc)
     visited = set()
     for name, loc in _surface_reads(binding["value"], bindings):
         if name == declared:
