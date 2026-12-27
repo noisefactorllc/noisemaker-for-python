@@ -1427,6 +1427,27 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
     return {"steps": steps, "loc": chain["loc"]}
 
 
+def _rebinds_builtin_name(name, bindings):
+    """True when `name` was rebound to a partial built while it named something else.
+
+    `let c = solid()` captures the callee name `solid`. If a later `let` rebinds
+    `solid` to a constructed partial (`let solid = noise()`), a copy of `c` must
+    look the callee up again and use that rebound partial rather than falling
+    back to the built-in effect that still answers to `solid`.
+    """
+    builtin = _resolve_effect(name, bindings.search, bindings.effects)
+    if builtin is None:
+        return False
+    bound = bindings.get(name)
+    if not isinstance(bound, dict) or bound.get("kind") != "partial":
+        return False
+    call = bound.get("call")
+    if not isinstance(call, dict) or call.get("namespace"):
+        return False
+    effect_id = _resolve_effect(call["name"], bindings.search, bindings.effects)
+    return effect_id is not None and effect_id != builtin
+
+
 def _alias_binding(value, bindings):
     if not isinstance(value, dict) or value.get("kind") != "identifier" or "." in value["name"]:
         return None
@@ -1625,7 +1646,10 @@ def _declare_binding(binding, bindings):
             alias["kind"] == "partial"
             and isinstance(alias.get("call"), dict)
             and not alias["call"].get("namespace")
-            and _resolve_effect(alias["call"]["name"], bindings.search, bindings.effects) is None
+            and (
+                _resolve_effect(alias["call"]["name"], bindings.search, bindings.effects) is None
+                or _rebinds_builtin_name(alias["call"]["name"], bindings)
+            )
         ):
             # The copied capture's callee no longer names an effect (a later let
             # rebound it), so re-declare the held call under the destination name
