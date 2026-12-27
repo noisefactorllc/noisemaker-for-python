@@ -33,12 +33,13 @@ class BareAliasCallTest(unittest.TestCase):
         self.assertEqual(alias_seed, partial_seed)
         self.assertEqual(alias_seed, 50)
 
-    def test_bare_alias_does_not_count_as_a_call(self):
-        # `let a = noise` declares an alias, not a call: only `a()` draws, so the
-        # seed is the same as the program written without the alias let.
-        with_alias = _effect_steps("let a = noise\nlet d = a()\nd().write(o0)")[0]["params"]["seed"]
-        without_alias = _effect_steps("let d = noise()\nd().write(o0)")[0]["params"]["seed"]
-        self.assertEqual(with_alias, without_alias)
+    def test_bare_name_does_not_count_as_a_declaration(self):
+        # `let d = noise` binds an alias; only the `noise()` call draws. Counting
+        # the bare name as a call would shift these seeds to 49 and 47.
+        bare = _effect_steps("let d = noise\nlet d = noise()\nd().write(o0)")
+        prefixed = _effect_steps("let a = noise()\nlet d = noise\nlet d = noise()\nd().write(o0)")
+        self.assertEqual([step["params"]["seed"] for step in bare], [50])
+        self.assertEqual([step["params"]["seed"] for step in prefixed], [71])
 
     def test_explicit_override_still_wins(self):
         steps = _effect_steps("let a = noise\nlet d = a(seed: 3)\nd().write(o0)")
