@@ -25,7 +25,8 @@ class SingleQuotedTest(unittest.TestCase):
         self.assertEqual(values("'hello'"), ["hello"])
 
     def test_single_quote_holds_apostrophe(self):
-        self.assertEqual(values("'it\\'s'"), ["it's"])
+        token = strings("'it\\'s'")[0]
+        self.assertEqual((token["lexeme"], token["value"]), ("it\\'s", "it\\'s"))
 
     def test_single_quote_holds_double_quote(self):
         self.assertEqual(values("'say \"hi\"'"), ['say "hi"'])
@@ -49,7 +50,18 @@ class DoubleQuotedTest(unittest.TestCase):
         self.assertEqual(values('"""a\nb"""'), ["a\nb"])
 
     def test_escapes_preserved_in_single(self):
-        self.assertEqual(values("'a\\nb\\tc'"), ["a\nb\tc"])
+        token = strings("'a\\nb\\tc\\\\'")[0]
+        self.assertEqual((token["lexeme"], token["value"]), ("a\\nb\\tc\\\\", "a\\nb\\tc\\\\"))
+
+    def test_escapes_preserved_in_double(self):
+        token = strings('"a\\"b\\\\c\\\\"')[0]
+        self.assertEqual((token["lexeme"], token["value"]), ('a\\"b\\\\c\\\\', 'a\\"b\\\\c\\\\'))
+
+    def test_trailing_backslash_unterminated(self):
+        with self.assertRaises(DslError) as ctx:
+            tokenize_dsl("  'abc\\")
+        self.assertIn("Unterminated string", str(ctx.exception))
+        self.assertEqual((ctx.exception.line, ctx.exception.column), (1, 3))
 
 
 class ErrorTest(unittest.TestCase):

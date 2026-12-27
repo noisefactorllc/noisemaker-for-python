@@ -106,9 +106,12 @@ def tokenize_dsl(source, options=None):
                 if source[state["index"]] == "\n":
                     raise DslError("Unterminated string", location)
                 if source[state["index"]] == "\\":
-                    advance()
-                    escaped = advance()
-                    value += "\n" if escaped == "n" else "\t" if escaped == "t" else escaped
+                    # Backslash and the character it precedes stay verbatim:
+                    # no escape decoding, no backslash removal.
+                    value += advance()
+                    if state["index"] >= length:
+                        raise DslError("Unterminated string", location)
+                    value += advance()
                 else:
                     value += advance()
             if state["index"] >= length:
