@@ -1339,6 +1339,11 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
                 if legacy_1x or spec.get("starter") is False:
                     raise DslError(f"Generator {effect_id} must begin a chain", call["loc"])
                 inline_starter = True
+                # An inline starter opens a new 2D segment: the runtime bundle
+                # after it carries no volume/geometry (_effect_step_inputs
+                # releases them, _chain_bundle reports volume None), so a later
+                # volume-filter/renderer must not see the upstream volume.
+                has_volume = False
             else:
                 starts_with_generator = True
             has_image = True
