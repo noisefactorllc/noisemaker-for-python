@@ -15,7 +15,9 @@ from pathlib import Path
 
 import numpy as np
 
+from noisemaker_cpu.dsl.compiler import compile_dsl
 from noisemaker_cpu.png import decode_png
+from noisemaker_cpu.renderer import _coerce, _meta
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "export-kit" / "kit.config.json"
@@ -32,12 +34,12 @@ def _program_name():
     return json.loads(CONFIG.read_text(encoding="utf-8"))["inject"]["target"]
 
 
-def _render(directory, name, source):
+def _render(directory, name, source, flags=FLAGS):
     (directory / name).write_text(source, encoding="utf-8")
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT / "src")
     return subprocess.run(
-        [sys.executable, str(RUN_PY), str(directory / name), *FLAGS],
+        [sys.executable, str(RUN_PY), str(directory / name), *flags],
         cwd=directory,
         env=env,
         capture_output=True,
@@ -45,7 +47,41 @@ def _render(directory, name, source):
     )
 
 
+PERLIN = 'search synth\nperlin(_id: "hero", octaves: %s).write(o0)\nrender(o0)\n'
+
+
 class KitProgramTest(unittest.TestCase):
+    def test_labelled_perlin_fractional_octaves_round_to_three(self):
+        name = _program_name()
+        count = 8
+        flags = ("--width", str(count), "--height", str(count), "--output", "art.png")
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            result = _render(directory, name, PERLIN % "2.5", flags)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            plan = compile_dsl(PERLIN % "2.5", _meta()["effects"])
+            self.assertEqual(plan["diagnostics"], [])
+            steps = [step for step in plan["chains"][0]["steps"] if step["kind"] == "effect"]
+            self.assertEqual(len(steps), 1)
+            step = steps[0]
+            self.assertEqual(step["state_key"], "id_hero@synth.perlin")
+            self.assertEqual(plan["elementKeys"]["hero"], {"op": "synth.perlin", "key": "id_hero@synth.perlin"})
+            self.assertEqual(_coerce(_meta()["effects"]["synth/perlin"]["params"]["octaves"], step["params"]["octaves"]), 3)
+
+            fractional = (directory / "art.png").read_bytes()
+            for label in ("3", "2"):
+                written = _render(directory, name, PERLIN % label, flags)
+                self.assertEqual(written.returncode, 0, written.stderr)
+                (directory / ("art-%s.png" % label)).write_bytes((directory / "art.png").read_bytes())
+            three = decode_png((directory / "art-3.png").read_bytes())
+            two = decode_png((directory / "art-2.png").read_bytes())
+            self.assertEqual(fractional, (directory / "art-3.png").read_bytes())
+            self.assertNotEqual(fractional, (directory / "art-2.png").read_bytes())
+            two_pixels = np.frombuffer(two.to_rgba8(), dtype=np.uint8).reshape(-1, 4)
+            self.assertGreater(len(set(map(tuple, two_pixels.tolist()))), 1, "explicit 2 must not be degenerate")
+            self.assertEqual((three.width, three.height), (count, count))
+
     def test_program_renders_2x2_green_png(self):
         name = _program_name()
         with tempfile.TemporaryDirectory() as tmp:
