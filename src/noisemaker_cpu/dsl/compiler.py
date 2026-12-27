@@ -1010,6 +1010,24 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
             if isinstance(_diags, list):
                 _diags.append({"code": "S002", "severity": "warning", "message": message})
 
+        if ptype == "vec3" and isinstance(arg["value"], (list, _VectorValue)) and any(
+            _is_number(item) and not math.isfinite(item) for item in arg["value"]
+        ):
+            # A nonfinite (Infinity/NaN) vec3 component must never reach the
+            # plan as a usable vector. This runs before array/constructor
+            # normalization, which would otherwise zero the component and hide
+            # the fault. A value bound through ``let`` cannot be repaired in
+            # place, so the parameter compiles to null instead of a default.
+            _push_s002(f"Argument out of range for '{name}' in {call_name}()")
+            if from_let:
+                params[name] = None
+            else:
+                default_val = pspec.get("default")
+                params[name] = (
+                    list(default_val) if isinstance(default_val, (list, tuple)) else default_val
+                )
+            continue
+
         if ptype == "surface":
             if isinstance(arg["value"], str) and from_string:
                 raise DslError(f"String literal not allowed for surface parameter '{name}'", arg["loc"], "S001")
