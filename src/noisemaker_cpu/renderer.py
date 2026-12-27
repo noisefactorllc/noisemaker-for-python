@@ -1105,12 +1105,17 @@ def _effect_step_inputs(step, current, surfaces, external_textures, particle_sur
             else:
                 inputs.pop(external_tex, None)
     bundle = _chain_bundle(current)
+    # An inline starter (2.x) opens a new chain segment: it authors its own
+    # image and releases the inherited volume/geometry, so the stale 3D inputs
+    # from before the starter never reach its effect or its output bundle.
+    starts_fresh = effect is not None and step.get("inline_starter") is True
     if bundle["image"] is not None:
         inputs["inputTex"] = bundle["image"]
-    if bundle["volume"] is not None:
-        inputs["inputTex3d"] = bundle["volume"]
-    if bundle["geometry"] is not None:
-        inputs["inputGeo"] = bundle["geometry"]
+    if not starts_fresh:
+        if bundle["volume"] is not None:
+            inputs["inputTex3d"] = bundle["volume"]
+        if bundle["geometry"] is not None:
+            inputs["inputGeo"] = bundle["geometry"]
     for pname, marker in step["surfaces"].items():
         surf = _resolve_surface_marker(marker, current, surfaces)
         if surf is not None:
