@@ -58,6 +58,12 @@ def _binding_name(name: str) -> str:
     return name.rstrip("'") or name
 
 
+def _inline_key_label(key):
+    """Recover the binding name an active inline key was expanded under."""
+    head = key.split("/", 1)[0] if key else ""
+    return head[len("let:"):] if head.startswith("let:") else None
+
+
 def _binding_cycle(names) -> str:
     """Format a resolution cycle starting at the first repeated name."""
     stripped = [_binding_name(name) for name in names]
@@ -345,11 +351,13 @@ class _CompileScope(dict):
         self.legacy_1x = legacy_1x
         self.pending = None
         self.inline_count = 0
-        # Keys and binding names of the inline argument chains being expanded,
-        # innermost last, so a chain that reads the let it is declaring is caught
-        # before it recurses.
-        self.inline_keys = []
-        self.inline_names = []
+        # One entry per inline argument chain being expanded, innermost last:
+        # (chain, key or None, bare, label). A chain that is entered again while
+        # it is still expanding is a cycle; the cut is at that entry so every
+        # recursive name is listed once. Identity is the chain object, which is
+        # scoped to the active expansion, or — for a bare identifier argument —
+        # the draw key it expands under, which names the binding being read.
+        self.inline_active = []
         self.program_seed = None
         self.let_counts = {}
         self.seen_ids = set()
@@ -611,29 +619,30 @@ class _CompileScope(dict):
         # blendMode(blendTex: c)`), which would expand that same chain forever.
         # Detect the repeat here, before recursing: a bare identifier argument
         # takes the automation cycle path (S001), an explicit call the texture
-        # one (S005). Names are the bindings being expanded.
+        # one (S005). A repeat is the same chain object entering twice, or the
+        # same draw key for a bare name (no chain object of its own); the cycle
+        # starts at that entry.
         inline_key = draw_key or f"inline:{self.inline_count}"
-        if inline_key in self.inline_keys or (name is not None and name in self.inline_names):
-            # The repeated chain's own call names the binding it expands (`c()`).
-            label = name
-            if label is None:
-                head = inline_key.split("/", 1)[0]
-                label = head[len("let:"):] if head.startswith("let:") else None
-            cycle = _binding_cycle([label, *self.inline_names, label]) if label else inline_key
+        label = name if name is not None else _inline_key_label(inline_key)
+        for index, (entry_chain, entry_key, entry_bare, entry_label) in enumerate(self.inline_active):
+            same = entry_chain is chain if not bare else (entry_key == inline_key and entry_bare)
+            if not same:
+                continue
+            cycle_names = [entry_label or entry_key]
+            for _, key, _, inner_label in self.inline_active[index + 1:]:
+                cycle_names.append(inner_label or key)
+            cycle_names.append(label or inline_key)
+            cycle = _binding_cycle(cycle_names)
             if bare:
                 raise DslError(f"Automation cycle detected: {cycle}", chain["loc"], "S001")
             raise DslError(f"Texture argument cycle detected: {cycle}", chain["loc"], "S005")
-        self.inline_keys.append(inline_key)
-        if name is not None:
-            self.inline_names.append(name)
+        self.inline_active.append((chain, inline_key, bare, label))
         try:
             compiled = _compile_chain(
                 chain, self, self.search, self.effects, inline=True, legacy_1x=self.legacy_1x, inline_key=draw_key
             )
         finally:
-            if name is not None:
-                self.inline_names.pop()
-            self.inline_keys.pop()
+            self.inline_active.pop()
         surface = f"inline:{self.inline_count}"
         self.inline_count += 1
         self.pending.append({"surface": surface, "chain": compiled})

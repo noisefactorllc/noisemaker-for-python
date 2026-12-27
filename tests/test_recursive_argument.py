@@ -25,8 +25,8 @@ def _effects():
     return _meta()["effects"]
 
 
-def _compile(*statements, seed=7):
-    source = "\n".join(("search synth, mixer", f"seed {seed}", *statements, "render(o0)"))
+def _compile(*statements, seed=7, search="synth, mixer"):
+    source = "\n".join((f"search {search}", f"seed {seed}", *statements, "render(o0)"))
     return compile_dsl(source, _effects())
 
 
@@ -139,6 +139,104 @@ class UnboundRecursiveArgumentTest(unittest.TestCase):
         )
         self.assertEqual([step["effect_id"] for step in _steps(program) if step["kind"] == "effect"],
                          ["synth/noise"])
+
+    def test_a_recursive_texture_argument_after_a_generator_reports_s005(self):
+        # GAP-838: the recursive saved texture is not the first element of the
+        # chain. `noise().c()` inside the let that declares `c` still names the
+        # binding being expanded, so it is a texture recursion (S005), reported
+        # rather than overflowing.
+        with self.assertRaises(DslError) as caught:
+            _compile(
+                "let c = blendMode(blendTex: noise().c())",
+                "noise().c().write(o0)",
+            )
+        self.assertEqual(caught.exception.code, "S005")
+        self.assertIn("Texture argument cycle detected: c -> c", str(caught.exception))
+
+    def test_mutual_recursion_after_a_generator_reports_s005(self):
+        # Both lets are reached through a generator call (`noise().b()`,
+        # `noise().a()`) in the chain that starts the recursion, so the repeat is
+        # a texture cycle, not an automation one.
+        with self.assertRaises(DslError) as caught:
+            _compile(
+                "let a = blendMode(blendTex: noise().b())",
+                "let b = blendMode(blendTex: noise().a())",
+                "noise().a().write(o0)",
+            )
+        self.assertEqual(caught.exception.code, "S005")
+        self.assertIn("Texture argument cycle detected: a -> b -> a", str(caught.exception))
+
+    def test_three_way_generator_recursion_reports_the_whole_cycle(self):
+        # Each hop is through a generator call, so every repeat is a texture
+        # cycle; the label lists the bindings expanded, not just the repeat.
+        with self.assertRaises(DslError) as caught:
+            _compile(
+                "let a = blendMode(blendTex: noise().b())",
+                "let b = blendMode(blendTex: noise().c())",
+                "let c = blendMode(blendTex: noise().a())",
+                "noise().a().write(o0)",
+            )
+        self.assertEqual(caught.exception.code, "S005")
+        self.assertIn("Texture argument cycle detected: a -> b -> c -> a", str(caught.exception))
+
+    def test_a_saved_texture_read_twice_is_sibling_reuse_not_a_cycle(self):
+        # `a` is bound before the chain that reads it, so both reads capture the
+        # saved texture instead of expanding the let being declared. Engine
+        # pre.27 compiles this; the reads are one chain object entered twice
+        # sequentially, not a chain still expanding.
+        program = _compile(
+            "let a = blendMode(blendTex: noise())",
+            "noise().a(blendTex: noise().a()).write(o0)",
+            search="synth, mixer, filter",
+        )
+        self.assertEqual(
+            self._effect_ids(program),
+            ["synth/noise", "mixer/blendMode", "synth/noise", "mixer/blendMode", "synth/noise"],
+        )
+
+    def test_a_duplicate_label_cycle_lists_every_name_once(self):
+        # `b` is reached as `b'` (captured) and again as `b`, while `a` is the
+        # chain that started the expansion. The cycle starts at the entry that
+        # repeats, so no label is duplicated inside the cycle.
+        with self.assertRaises(DslError) as caught:
+            _compile(
+                "let b = blendMode(blendTex: solid().a(blendTex: noise().b()))",
+                "let a = b(blendTex: b)",
+                "noise().blur().a().write(o0)",
+                search="synth, mixer, filter",
+            )
+        self.assertEqual(caught.exception.code, "S005")
+        self.assertEqual(
+            str(caught.exception).split(": ", 1)[1],
+            "Texture argument cycle detected: b -> a -> b",
+        )
+
+    def test_a_saved_texture_chain_is_still_accepted(self):
+        # Preserved acceptance: `c` is bound before `d` reads it through a
+        # generator call, so `d` captures it and the program compiles.
+        program = _compile(
+            "let c = blur()",
+            "let d = blendMode(blendTex: noise().c())",
+            "noise().d().write(o0)",
+            search="synth, mixer, filter",
+        )
+        self.assertEqual(
+            [step["effect_id"] for step in _steps(program) if step["kind"] == "effect"],
+            ["synth/noise", "mixer/blendMode"],
+        )
+
+    @staticmethod
+    def _effect_ids(program):
+        def walk(steps):
+            found = []
+            for step in steps:
+                if step["kind"] == "effect":
+                    found.append(step["effect_id"])
+                for bundle in step.get("inlineChains") or []:
+                    found.extend(walk(bundle["chain"]["steps"]))
+            return found
+
+        return [effect_id for chain in program["chains"] for effect_id in walk(chain["steps"])]
 
     @staticmethod
     def _seeds(program):
