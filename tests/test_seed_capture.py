@@ -13,7 +13,7 @@ Capturing applies to arguments only: a callee keeps resolving where it is used.
 
 import unittest
 
-from noisemaker_cpu.dsl import compile_dsl
+from noisemaker_cpu.dsl import DslError, compile_dsl
 from noisemaker_cpu.renderer import _meta
 
 HEADER = "search synth, mixer\nseed 7\n"
@@ -167,6 +167,35 @@ class CalleeIsNotCapturedTest(unittest.TestCase):
         steps = [step for step in _steps(program["chains"][0]) if "effect_id" in step]
         # `a` is perlin by now; `b` still calls the captured noise chain.
         self.assertEqual([s["effect_id"] for s in steps], ["synth/noise", "synth/noise"])
+
+
+class DiagnosticNamesTest(unittest.TestCase):
+    """Errors name the authored binding, never the private capture alias."""
+
+    def test_calling_a_captured_value_names_the_authored_binding(self):
+        with self.assertRaises(DslError) as caught:
+            _compile("let a = 3\nlet c = blendMode(blendTex: a())")
+        self.assertEqual(str(caught.exception), '<dsl>:4:29: Binding "a" is not callable')
+        self.assertNotIn("'", str(caught.exception))
+
+    def test_uncalled_captured_argument_compiles(self):
+        program = _compile(
+            "let a = noise()\nlet c = blendMode(blendTex: a)\nlet a = noise().noise()",
+            "\nnoise().c().write(o0)\nrender(o0)",
+        )
+        self.assertEqual(_nested(program), [[("synth/noise", 96)]])
+        self.assertEqual(
+            _effects(program),
+            [("synth/noise", 33), ("mixer/blendMode", None), ("synth/noise", 96)],
+        )
+
+    def test_octaves_read_the_captured_number(self):
+        program = _compile(
+            "let n = 3\nlet c = noise(octaves: n)\nlet n = 5",
+            "\nc().write(o0)\nrender(o0)",
+        )
+        steps = [step for step in _steps(program["chains"][0]) if "effect_id" in step]
+        self.assertEqual([s["params"].get("octaves") for s in steps], [3.0])
 
 
 if __name__ == "__main__":

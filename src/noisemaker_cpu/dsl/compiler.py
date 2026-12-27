@@ -47,6 +47,28 @@ def _sanitize_enum_name(name: str) -> str | None:
     return cleaned if _SANITIZE_ENUM_RE.match(cleaned) else None
 
 
+def _binding_name(name: str) -> str:
+    """Format a binding name for a diagnostic.
+
+    A let's arguments capture their bound names under a private alias that adds
+    trailing apostrophes (`let c = blendMode(blendTex: c())` reads `c'`). Those
+    apostrophes are generated, so user diagnostics drop them; lookups keep the
+    raw name.
+    """
+    return name.rstrip("'") or name
+
+
+def _binding_cycle(names) -> str:
+    """Format a resolution cycle starting at the first repeated name."""
+    stripped = [_binding_name(name) for name in names]
+    for index, name in enumerate(stripped):
+        if name in stripped[index + 1:]:
+            end = stripped.index(name, index + 1)
+            stripped = stripped[index:end + 1]
+            break
+    return " -> ".join(stripped)
+
+
 def _condition_enums_for(effects: dict) -> tuple[dict, dict]:
     registered: dict = {}
     palette: dict = {}
@@ -602,7 +624,7 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None, dra
             return _UNSUPPORTED_INPUT
         if value["name"] == "osc":
             return _compile_oscillator(value, bindings, osc_depth, resolving)
-        raise DslError(f'Unsupported DSL value {kind} "{value["name"]}"', value.get("loc"))
+        raise DslError(f'Unsupported DSL value {kind} "{_binding_name(value["name"])}"', value.get("loc"))
     if kind == "identifier":
         name = value["name"]
         if name in bindings:
@@ -615,11 +637,11 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None, dra
                         "loc": value.get("loc"),
                     }
                     return bindings.compile_inline_chain(chain, draw_key)
-                raise DslError(f'Effect partial "{name}" cannot be used as a value', value.get("loc"))
+                raise DslError(f'Effect partial "{_binding_name(name)}" cannot be used as a value', value.get("loc"))
             if binding["kind"] == "chain":
                 if bindings.pending is not None:
                     return bindings.compile_inline_chain(binding["chain"], draw_key)
-                raise DslError(f'Effect partial "{name}" cannot be used as a value', value.get("loc"))
+                raise DslError(f'Effect partial "{_binding_name(name)}" cannot be used as a value', value.get("loc"))
             if binding["kind"] == "alias":
                 if meta is not None:
                     meta["from_string"] = False
@@ -637,7 +659,7 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None, dra
                     meta["from_let"] = True
                 return binding["value"]
             if name in resolving:
-                raise DslError(f"Automation cycle detected: {' -> '.join([*resolving, name])}", value.get("loc"))
+                raise DslError(f"Automation cycle detected: {_binding_cycle([*resolving, name])}", value.get("loc"))
             inner_meta = {"from_string": False, "from_bare_ident": False, "from_let": False}
             binding["value"] = _evaluate_value(binding["expr"], bindings, osc_depth, [*resolving, name], inner_meta)
             binding["from_string"] = inner_meta["from_string"]
@@ -649,7 +671,7 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None, dra
                 meta["from_let"] = True
             return binding["value"]
         if bindings.pending_names is not None and name in bindings.pending_names:
-            raise DslError(f"Variable used before assignment: '{name}'", value.get("loc"))
+            raise DslError(f"Variable used before assignment: '{_binding_name(name)}'", value.get("loc"))
         if meta is not None:
             meta["from_string"] = False
             meta["from_bare_ident"] = "." not in name
@@ -1206,7 +1228,7 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
                 namespaces = [call["namespace"]] if call.get("namespace") else search
                 is_builtin = not call.get("namespace") and call["name"] in {"read", "write", "write3d", "read3d"}
                 if not is_builtin and _resolve_effect(call["name"], namespaces, effects) is None:
-                    raise DslError(f'Binding "{call["name"]}" is not callable', call["loc"])
+                    raise DslError(f'Binding "{_binding_name(call["name"])}" is not callable', call["loc"])
         namespaces = [call["namespace"]] if call.get("namespace") else search
         effect_id = _resolve_effect(call["name"], namespaces, effects)
         spec = effects.get(effect_id)
@@ -1251,7 +1273,7 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
             has_volume = True
             return
         if effect_id is None:
-            raise DslError(f'Unknown effect "{call["name"]}" in search namespaces {", ".join(namespaces)}', call["loc"])
+            raise DslError(f'Unknown effect "{_binding_name(call["name"])}" in search namespaces {", ".join(namespaces)}', call["loc"])
         domain = spec.get("domain", "image")
         inline_starter = False
         received_image = has_image
