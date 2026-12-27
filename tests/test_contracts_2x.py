@@ -281,6 +281,27 @@ def test_shaders_pragma_enforces_1x_version_and_placement():
             parse_dsl(bad)
 
 
+@pytest.mark.parametrize(
+    ("src", "line", "column", "fragment"),
+    [
+        ("shaders 99", 2, 9, "The shaders version '99' must be a 1.x version"),
+        ("shaders version", 2, 9, "The shaders version must be a 1.x version"),
+        ("shaders 1", 1, 1, "'shaders' directive must follow the search directive"),
+        ("shaders 1.0 .353", 2, 13, "Unexpected token '.353' in shaders directive"),
+        ("shaders 1", 3, 1, "'shaders' directive must appear before other statements"),
+    ],
+)
+def test_shaders_directive_failures_report_p014(src, line, column, fragment):
+    program = f"search synth\n{src}\nnoise().write(o0)" if line == 2 else (
+        f"{src}\nsearch synth\nnoise().write(o0)" if column == 1 and line == 1
+        else f"search synth\nnoise().write(o0)\n{src}\nrender(o0)\n"
+    )
+    with pytest.raises(DslError) as exc:
+        parse_dsl(program)
+    assert (exc.value.code, exc.value.line, exc.value.column) == ("P014", line, column)
+    assert fragment in str(exc.value)
+
+
 def test_inline_starters_compile_on_2x_and_reject_under_shaders_1x_precisions():
     effects = _mini_effects()
 

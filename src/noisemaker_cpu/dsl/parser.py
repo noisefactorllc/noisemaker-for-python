@@ -220,16 +220,17 @@ class _Parser:
             return None
         self.current += 1
         if ast["shaders"] is not None:
-            raise DslError("Only one shaders directive is allowed per program", _location(start))
+            raise DslError("Only one shaders directive is allowed per program", _location(start), "P014")
         if ast["chains"] or ast["bindings"] or ast["parts"] or ast["cameraStatements"] or ast["render"] is not None:
-            raise DslError("'shaders' directive must appear before other statements", _location(start))
+            raise DslError("'shaders' directive must appear before other statements", _location(start), "P014")
         if not ast["search"]:
-            raise DslError("'shaders' directive must follow the search directive", _location(start))
+            raise DslError("'shaders' directive must follow the search directive", _location(start), "P014")
         first = self.peek()
         if first["type"] != "number" or first["line"] != start["line"]:
             raise DslError(
                 "The shaders version must be a 1.x version (1, 1.0, or 1.0.353)",
                 _location(first),
+                "P014",
             )
         prev = self.tokens[self.current]
         self.current += 1
@@ -252,11 +253,13 @@ class _Parser:
             raise DslError(
                 f"Unexpected token '{trailing['lexeme']}' in shaders directive",
                 _location(trailing),
+                "P014",
             )
         if not _SHADERS_VERSION_RE.match(version):
             raise DslError(
                 f"The shaders version '{version}' must be a 1.x version (1, 1.0, or 1.0.353)",
                 _location(first),
+                "P014",
             )
         parts = version.split(".")
         precision = "major" if len(parts) == 1 else ("minor" if len(parts) == 2 else "patch")
