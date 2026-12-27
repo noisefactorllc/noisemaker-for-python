@@ -975,6 +975,13 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
         if ptype == "surface":
             if isinstance(arg["value"], str) and from_string:
                 raise DslError(f"String literal not allowed for surface parameter '{name}'", arg["loc"], "S001")
+            bare = arg["value"]
+            if from_bare_ident and isinstance(bare, str) and bare not in ("none", "inputTex"):
+                # An unresolved bare token names a surface the chain may never
+                # write, so it is left unset like the CPU compiler and pre.27 do.
+                # s0..s7 stay rejected as before.
+                if not re.fullmatch(r"s[0-7]", bare):
+                    continue
             marker = _surface_marker(arg["value"], name, arg["loc"])
             if marker is not None:
                 surfaces[name] = marker
