@@ -1370,6 +1370,10 @@ def _declare_binding(binding, bindings):
         if bindings.program_seed is not None:
             bindings.hold_draws([value], bindings.let_key(binding["name"]))
             partial["draw"] = value.get("_held_draw")
+        if not value.get("namespace"):
+            target = bindings.get(value["name"])
+            if isinstance(target, dict) and target.get("kind") == "partial":
+                partial["call"] = _merge_partial(target["call"], value)
         bindings[binding["name"]] = partial
         return
     alias = _alias_binding(value, bindings)

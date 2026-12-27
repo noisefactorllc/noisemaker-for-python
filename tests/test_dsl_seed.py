@@ -124,6 +124,25 @@ def test_inline_argument_counts_once_at_partial_declaration():
     assert [step["inlineChains"][0]["chain"]["steps"][0]["params"]["seed"] for step in steps[1:3]] == [60, 60]
 
 
+def test_second_partial_draw_order():
+    steps = _steps("let a = noise()\nlet b = a()\nb().noise().write(o0)")
+    assert [step["params"]["seed"] for step in steps[:2]] == [22, 22]
+
+
+def test_second_partial_output_order():
+    source = (
+        "search synth\nseed 7\n"
+        "noise().write(o1)\nlet a = noise()\nnoise().write(o2)\n"
+        "let b = a()\nnoise().write(o3)\nb().write(o0)\nrender(o0)"
+    )
+    chains = compile_dsl(source, _meta()["effects"])["chains"]
+    assert [chain["steps"][0]["params"]["seed"] for chain in chains] == [8, 61, 33, 85]
+    labelled = 'search synth\nseed 7\nlet a = noise()\nlet b = a(_id: "q")\nb().write(o0)\nrender(o0)'
+    assert compile_dsl(labelled, _meta()["effects"])["chains"][0]["steps"][0]["params"]["seed"] == 88
+    unseeded = "search synth\nlet a = noise()\nlet b = a()\nb().write(o0)\nrender(o0)"
+    assert compile_dsl(unseeded, _meta()["effects"])["chains"][0]["steps"][0]["params"] == {}
+
+
 @pytest.mark.parametrize(("body", "expected"), [
     ('noise(_id: "k").noise()', [1, 85]),
     ('noise().noise(_id: "noise_1")', [47, 22]),
