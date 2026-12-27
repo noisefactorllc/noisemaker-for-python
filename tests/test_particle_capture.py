@@ -27,7 +27,8 @@ NOISE = "synth/noise"
 def _source(emit_args):
     return (
         "search synth, points, render\n"
-        f"noise(seed: 7).pointsEmit({emit_args}).life().pointsRender().write(o0)\n"
+        "seed 7\n"
+        f"noise().pointsEmit({emit_args}).life().pointsRender().write(o0)\n"
         "render(o0)\n"
     )
 
