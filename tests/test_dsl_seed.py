@@ -141,3 +141,9 @@ def test_direct_inline_effect_claims_its_label():
     assert first["steps"][0]["params"]["seed"] == 8
     assert first["steps"][1]["inlineChains"][0]["chain"]["steps"][0]["params"]["seed"] == 93
     assert second["steps"][0]["params"]["seed"] == 61
+
+
+def test_unknown_partial_with_inline_argument_reports_the_call_location():
+    with pytest.raises(DslError, match='Unknown effect "nope"') as exc:
+        _steps("let c = nope(noise())\nc().write(o0)")
+    assert (exc.value.line, exc.value.column) == (4, 1)

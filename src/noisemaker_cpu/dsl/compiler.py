@@ -362,6 +362,7 @@ class _CompileScope(dict):
             if scope and scope != held["scope"]:
                 key = f"{scope}/outer/{key}"
             return key
+        name = None
         if not call.get("_counted"):
             name = self.key_name_for(self.next_occurrence(effect.rsplit(".", 1)[-1]), label)
         if inline_key is not None:
