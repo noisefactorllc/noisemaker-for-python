@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from noisemaker_cpu.dsl.compiler import compile_dsl
+from noisemaker_cpu.iteration import compute_iteration_groups
 from noisemaker_cpu.png import decode_png
 from noisemaker_cpu.renderer import _coerce, _meta
 
@@ -96,6 +97,55 @@ class KitProgramTest(unittest.TestCase):
             pixels = np.frombuffer(surface.to_rgba8(), dtype=np.uint8).reshape(-1, 4)
             self.assertEqual(pixels.shape, (4, 4))
             self.assertEqual(pixels.tolist(), [[0, 255, 0, 255]] * 4)
+
+    def test_particle_program_keeps_its_seed(self):
+        name = _program_name()
+
+        source = (
+            'search synth, points, render\n'
+            'seed 7\n'
+            'noise().pointsEmit(_id: "emit").life().pointsRender().write(o0)\n'
+            'render(o0)\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            injected = directory / name
+            injected.write_text(source, encoding="utf-8")
+            # Read back what the injected file actually holds and compile that
+            # text with the real compiler; the rasterizer is not run here.
+            text = injected.read_text(encoding="utf-8")
+            plan = compile_dsl(text, _meta()["effects"])
+
+        self.assertEqual(plan["diagnostics"], [])
+        self.assertEqual([step["kind"] for step in plan["chains"][0]["steps"]], ["effect"] * 4 + ["write"])
+        steps = plan["chains"][0]["steps"]
+
+        # The `seed 7` program-level seed is derived to 8 for the synth step.
+        synth, emitter, life, points_render = steps[:4]
+        self.assertEqual(synth["effect_id"], "synth/noise")
+        self.assertEqual(synth["params"]["seed"], 8)
+
+        # The labelled emitter keeps its label through to the compiler handoff.
+        self.assertEqual(emitter["effect_id"], "render/pointsEmit")
+        self.assertEqual(emitter["element_id"], "emit")
+        self.assertEqual(emitter["state_key"], "id_emit@render.pointsEmit")
+        self.assertEqual(
+            plan["elementKeys"],
+            {"emit": {"op": "render.pointsEmit", "key": "id_emit@render.pointsEmit"}},
+        )
+
+        # The emitter owns the particle group, and the consumers link to it.
+        effects = _meta()["effects"]
+        groups = compute_iteration_groups(steps, effects)
+        group = next(entry for entry in groups if entry["iterated"])
+        owner = next(step for step in group["steps"] if effects[step["effect_id"]].get("iterated"))
+        self.assertEqual(owner["effect_id"], "render/pointsEmit")
+        self.assertEqual(owner["state_key"], "id_emit@render.pointsEmit")
+        self.assertEqual(owner["element_id"], "emit")
+        self.assertIn(life, group["steps"])
+        self.assertIn(points_render, group["steps"])
+        self.assertEqual(steps[4]["kind"], "write")
+        self.assertEqual(steps[4]["surface"], "o0")
 
     def test_unsupported_shaders_edition_fails_without_output(self):
         name = _program_name()
