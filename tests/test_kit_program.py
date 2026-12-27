@@ -5,6 +5,7 @@ kit's own vendored `engine/` is not used: the program is rendered by the code
 this checkout ships. Outputs go to a TemporaryDirectory outside the checkout.
 """
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -49,6 +51,14 @@ def _render(directory, name, source, flags=FLAGS):
 
 
 PERLIN = 'search synth\nperlin(_id: "hero", octaves: %s).write(o0)\nrender(o0)\n'
+
+
+class _StopBeforeRaster(Exception):
+    """Sentinel: the kit reached the render entry point; no pixels were evaluated."""
+
+    def __init__(self, plan):
+        super().__init__("stopped before rasterization")
+        self.plan = plan
 
 
 class KitProgramTest(unittest.TestCase):
@@ -107,14 +117,40 @@ class KitProgramTest(unittest.TestCase):
             'noise().pointsEmit(_id: "emit").life().pointsRender().write(o0)\n'
             'render(o0)\n'
         )
+        received = []
+
+        def stop_before_raster(text, **options):
+            received.append(text)
+            raise _StopBeforeRaster(compile_dsl(text, _meta()["effects"]))
+
+        # Load the real kit entry point and swap only its `render_dsl` entry for
+        # a callback that compiles the source it received with the real compiler
+        # and stops before rasterization. Loading run.py prepends its vendored
+        # `engine/` to `sys.path`; the patch below restores the original list
+        # afterwards, so the engine entry is removed again and `compile_dsl`
+        # stays this checkout's implementation.
+        spec = importlib.util.spec_from_file_location("kit_run_program_test", RUN_PY)
+        self.assertIsNotNone(spec, RUN_PY)
+        kit_run = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "path", list(sys.path)):
+            spec.loader.exec_module(kit_run)
+        self.assertTrue(callable(kit_run.main), "the kit module must define main")
+        self.assertTrue(callable(kit_run.render_dsl), "the kit must import the render entry point")
+
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             injected = directory / name
             injected.write_text(source, encoding="utf-8")
-            # Read back what the injected file actually holds and compile that
-            # text with the real compiler; the rasterizer is not run here.
             text = injected.read_text(encoding="utf-8")
-            plan = compile_dsl(text, _meta()["effects"])
+            with mock.patch.object(kit_run, "render_dsl", stop_before_raster):
+                with self.assertRaises(_StopBeforeRaster) as stopped:
+                    kit_run.main([str(directory / name), "--output", str(directory / "art.png")])
+            self.assertFalse((directory / "art.png").exists())
+
+        # The kit handed the file's own text to the render entry point.
+        self.assertEqual(received, [text])
+        self.assertEqual(text, source)
+        plan = stopped.exception.plan
 
         self.assertEqual(plan["diagnostics"], [])
         self.assertEqual([step["kind"] for step in plan["chains"][0]["steps"]], ["effect"] * 4 + ["write"])
