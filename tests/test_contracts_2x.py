@@ -745,3 +745,42 @@ def test_2x_fixed_step_iteration_time_and_animated_image_grouping():
     assert [s["effect_id"] for s in groups_1x[0]["steps"]] == ["synth/noise"]
     assert groups_1x[1]["iterated"] is True
     assert [s["effect_id"] for s in groups_1x[1]["steps"]] == ["filter/motionBlur"]
+
+
+def test_2x_lighting_explicit_heighttex_overrides_implicit_chain_input():
+    # 490dc2b9 / 16120fa6: filter/lighting heightTex must route an explicit
+    # read(o1) through the real DSL graph, beating the implicit "@current"
+    # chain input.
+    effects = _meta()["effects"]
+    plan = compile_dsl(
+        "search synth, filter\n"
+        "noise().write(o1)\n"
+        "read(o1).lighting(heightTex: read(o0)).write(o0)\n"
+        "render(o0)\n",
+        effects,
+    )
+    assert plan["migration"] is None
+    step = plan["chains"][1]["steps"][1]
+    assert step["effect_id"] == "filter/lighting"
+    assert step["surfaces"] == {"heightTex": ("surface", "o0")}
+    assert step["explicit_params"] == ["heightTex"]
+
+    # Without the explicit argument the same call keeps the implicit chain input.
+    implicit = compile_dsl(
+        "search synth, filter\n"
+        "noise().write(o1)\n"
+        "read(o1).lighting().write(o0)\n"
+        "render(o0)\n",
+        effects,
+    )
+    assert implicit["chains"][1]["steps"][1]["surfaces"] == {"heightTex": "@current"}
+
+    # The deprecated heightMap alias binds the same heightTex surface.
+    alias = compile_dsl(
+        "search synth, filter\n"
+        "noise().write(o1)\n"
+        "read(o1).lighting(heightMap: read(o2)).write(o0)\n"
+        "render(o0)\n",
+        effects,
+    )
+    assert alias["chains"][1]["steps"][1]["surfaces"] == {"heightTex": ("surface", "o2")}
