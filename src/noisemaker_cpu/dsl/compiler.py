@@ -1028,6 +1028,33 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
                 )
             continue
 
+        if (
+            ptype in {"mat3", "color"}
+            and not from_let
+            and isinstance(arg["value"], (list, _VectorValue))
+            and not isinstance(arg["value"], _HexColor)
+        ):
+            # Inline array literals for mat3 (e.g. renderCubemap3d.cubeBasis)
+            # and color (e.g. solid.color) must be repaired here, before the
+            # array normalization below would keep the raw Infinity/NaN. One
+            # S002 per offending element, then the parameter falls back to its
+            # whole identity/neutral declared default. A value bound through
+            # ``let`` keeps its existing normalization (zeroed components).
+            bad_items = [
+                item for item in arg["value"] if _is_number(item) and not math.isfinite(item)
+            ]
+            if bad_items:
+                for item in bad_items:
+                    label = "nan" if math.isnan(item) else ("inf" if item > 0 else "-inf")
+                    _push_s002(
+                        f"Array element {label} must be finite for '{name}' in {call_name}()"
+                    )
+                default_val = pspec.get("default")
+                params[name] = (
+                    list(default_val) if isinstance(default_val, (list, tuple)) else default_val
+                )
+                continue
+
         if ptype == "surface":
             if isinstance(arg["value"], str) and from_string:
                 raise DslError(f"String literal not allowed for surface parameter '{name}'", arg["loc"], "S001")
