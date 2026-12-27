@@ -1,0 +1,78 @@
+"""A copied effect partial or chain consumes one let draw index (stdlib unittest).
+
+With a program seed, `let d = a` where `a` is an effect partial or chain copies the
+binding's identity but still advances the binding index, so a later `let d = noise()`
+draws the next seed. The copy itself keeps the original seed.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+
+from noisemaker_cpu.dsl.compiler import compile_dsl
+from noisemaker_cpu.renderer import _meta
+
+
+def _effects():
+    return _meta()["effects"]
+
+
+def _seeds(body):
+    source = f"search synth\nseed 7\n{body}\nrender(o0)"
+    program = compile_dsl(source, _effects())
+    return [
+        step["params"]["seed"]
+        for chain in program["chains"]
+        for step in chain["steps"]
+        if step["kind"] == "effect"
+    ]
+
+
+def _final_seed(middle):
+    body = "let a = noise()\n" + middle + "let d = noise()\nd().write(o0)"
+    return _seeds(body)[-1]
+
+
+class CopiedBindingSeedTest(unittest.TestCase):
+    def test_baseline_without_a_copy(self):
+        self.assertEqual(_final_seed(""), 71)
+
+    def test_one_partial_copy_advances_the_index(self):
+        self.assertEqual(_final_seed("let d = a\n"), 47)
+
+    def test_two_partial_copies_advance_twice(self):
+        self.assertEqual(_final_seed("let d = a\nlet d = a\n"), 79)
+
+    def test_a_new_partial_in_the_middle_advances_the_binding_index(self):
+        self.assertEqual(_final_seed("let d = noise()\n"), 50)
+
+    def test_the_copy_keeps_the_original_seed(self):
+        self.assertEqual(_seeds("let a = noise()\nlet d = a\nd().write(o0)"), [96])
+        self.assertEqual(_seeds("let a = noise()\nlet d = a\nlet d = a\nd().write(o0)"), [96])
+
+    def test_chain_copy(self):
+        source = (
+            "search synth, mixer\n"
+            "seed 7\n"
+            "let a = noise().blendMode(blendTex: noise())\n"
+            "let d = a\n"
+            "let d = noise()\n"
+            "d().write(o0)\n"
+            "render(o0)"
+        )
+        program = compile_dsl(source, _effects())
+        seeds = [
+            step["params"]["seed"]
+            for chain in program["chains"]
+            for step in chain["steps"]
+            if step["kind"] == "effect"
+        ]
+        self.assertEqual(seeds, [50])
+
+
+if __name__ == "__main__":
+    unittest.main()

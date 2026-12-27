@@ -1374,6 +1374,10 @@ def _declare_binding(binding, bindings):
         return
     alias = _alias_binding(value, bindings)
     if alias is not None:
+        if bindings.program_seed is not None and alias["kind"] in {"partial", "chain"}:
+            # A copy of an effect partial or chain counts as its own let draw, so
+            # a later `let` draws the next index; the copy keeps the original binding.
+            bindings.let_key(binding["name"])
         bindings[binding["name"]] = alias
         return
     if (
