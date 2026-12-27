@@ -33,6 +33,18 @@ d().write(o0)
 render(o0)
 """
 
+# A bare effect name stays an alias, so `d` is a partial whose callee is the
+# alias itself. `c = a()` was declared while `a` still named a chain, so that
+# declaration saved the draw: the copy resolves it under `let:c` with `a_1`,
+# not under the copying let's own key.
+BARE_PROGRAM = PROGRAM.replace("let a = noise()\nlet d", "let a = noise\nlet d")
+
+BARE_PERLIN_PROGRAM = BARE_PROGRAM.replace("let a = noise\n", "let a = perlin\n")
+
+BLEND_TEX_COPY = BARE_PROGRAM.replace(
+    "search synth", "search synth, mixer"
+).replace("d().write(o0)", "noise().blendMode(blendTex: d).write(o0)")
+
 
 def _steps(source):
     return compile_dsl(source, EFFECTS)["chains"][0]["steps"]
@@ -40,6 +52,24 @@ def _steps(source):
 
 def _effects(source):
     return [step for step in _steps(source) if step["kind"] == "effect"]
+
+
+def _seeds(source):
+    return [effect["params"]["seed"] for effect in _effects(source) if "seed" in effect.get("params", {})]
+
+
+def _inline_effects(source):
+    inline = [
+        chain
+        for step in _steps(source)
+        for chain in step.get("inlineChains") or ()
+    ]
+    return [
+        inner
+        for chain in inline
+        for inner in chain["chain"]["steps"]
+        if inner["kind"] == "effect"
+    ]
 
 
 class ChainCallCopyTest(unittest.TestCase):
@@ -88,6 +118,65 @@ render(o0)
         with self.assertRaises(DslError) as raised:
             compile_dsl(source, EFFECTS)
         self.assertIn('Unknown effect "a"', str(raised.exception))
+
+
+class BareCalleeCopyTest(unittest.TestCase):
+    def test_a_bare_callee_partial_draws_under_the_saving_let(self):
+        self.assertEqual(_seeds(BARE_PROGRAM), [32])
+
+    def test_a_bare_perlin_callee_partial_draws_under_the_saving_let(self):
+        self.assertEqual(_seeds(BARE_PERLIN_PROGRAM), [43])
+
+    def test_copying_a_bare_partial_keeps_the_draw(self):
+        source = BARE_PROGRAM.replace("d().write(o0)", "let e = d\nd().write(o0)")
+        self.assertEqual(_seeds(source), [32])
+
+    def test_a_later_partial_let_draws_the_next_index(self):
+        source = BARE_PROGRAM.replace("d().write(o0)", "let d = noise()\nd().write(o0)")
+        self.assertEqual(_seeds(source), [50])
+
+    def test_copying_a_bare_partial_to_call_it_draws_its_own_let(self):
+        source = BARE_PROGRAM.replace("d().write(o0)", "let e = d()\ne().write(o0)")
+        self.assertEqual(_seeds(source), [52])
+
+    def test_a_bare_partial_called_with_an_id_draws_that_id(self):
+        source = BARE_PROGRAM.replace("d().write(o0)", 'd(_id: "z").write(o0)')
+        self.assertEqual(_seeds(source), [97])
+
+    def test_a_bare_partial_as_a_surface_argument_keeps_both_draws(self):
+        self.assertEqual(_seeds(BLEND_TEX_COPY), [61])
+        self.assertEqual([effect["params"]["seed"] for effect in _inline_effects(BLEND_TEX_COPY)], [32])
+
+
+def _card(declarations, tail="d().write(o0)"):
+    return "search synth\nseed 7\n" + declarations + tail + "\nrender(o0)\n"
+
+
+class SavedDeferredCopyTest(unittest.TestCase):
+    def test_copying_a_chain_capture_through_a_bare_callee_keeps_seed_7(self):
+        source = _card(
+            "let b = noise().noise()\nlet a = b()\nlet c = a()\nlet b = noise\nlet d = c\n"
+        )
+        self.assertEqual(_seeds(source), [7])
+
+    def test_a_saved_draw_takes_the_id_of_the_declaring_call(self):
+        source = _card(
+            'let b = noise().noise()\nlet a = b(_id: "q")\nlet c = a()\nlet b = noise\nlet d = c\n'
+        )
+        self.assertEqual(_seeds(source), [93])
+
+    def test_a_copy_with_an_id_resolves_the_saved_draw(self):
+        source = _card(
+            'let b = noise().noise()\nlet a = b()\nlet c = a(_id: "q")\nlet b = noise\nlet d = c\n'
+        )
+        self.assertEqual(_seeds(source), [93])
+
+    def test_two_copies_of_a_chain_draw_once(self):
+        source = _card(
+            "let a = noise().noise()\nlet c = a()\nlet d = c()\nlet a = noise\nlet e = d\n",
+            "e().write(o0)",
+        )
+        self.assertEqual(_seeds(source), [25])
 
 
 if __name__ == "__main__":

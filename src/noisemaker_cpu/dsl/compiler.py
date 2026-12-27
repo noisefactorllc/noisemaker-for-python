@@ -409,9 +409,17 @@ class _CompileScope(dict):
             func = binding["name"] if binding.get("kind") == "alias" else target["name"]
             namespace = call.get("namespace") or target.get("namespace")
             effect_id = _resolve_effect(func, [namespace] if namespace else self.search, self.effects)
+            deferred = call.get("_resolved_deferred") if let_key is not None else None
+            saved = target.get("_deferred_draw") if binding.get("kind") == "partial" else None
             if effect_id:
                 op = draw_key_effect_name(_literal_arg(target, "_drawOp") or effect_id.replace("/", "."))
-                occurrence = partial["name"] if partial else self.next_occurrence(op.rsplit(".", 1)[-1])
+                if deferred:
+                    # Resolve the deferred call against the occurrence and let
+                    # key saved when its callee still named a chain.
+                    occurrence, base_key = deferred["name"], deferred["let_key"]
+                else:
+                    occurrence = partial["name"] if partial else self.next_occurrence(op.rsplit(".", 1)[-1])
+                    base_key = let_key
                 if let_key is None:
                     # An argument chain draws under its parameter key at each use.
                     call["_counted"] = True
@@ -421,22 +429,39 @@ class _CompileScope(dict):
                         label = None
                     if label:
                         names.add(label)
-                    elements.append((call, op, occurrence, label))
+                    elements.append((call, op, occurrence, label, base_key))
+            elif (
+                let_key is not None
+                and not call.get("namespace")
+                and not call.get("_deferred_draw")
+                and (binding.get("kind") == "chain" or saved)
+            ):
+                # The callee is a bound chain or a partial whose declaration
+                # saved a stamp, so its effect is not known from the call text
+                # here. Save the occurrence without drawing; a later copy
+                # resolves the effect against it. A stamp already saved by an
+                # earlier declaration survives an extra copy.
+                call["_deferred_draw"] = {
+                    "let_key": let_key,
+                    "name": saved["name"] if saved else self.next_occurrence(call["name"]),
+                    "scope": self.draw_scope(),
+                    "names": set(),
+                }
             args = call["args"]
             if call.get("argMode") == "named":
                 args = {arg["name"]: arg for arg in args}.values()
             for arg in args:
                 self.count_let_value(arg["value"])
 
-        for call, op, occurrence, label in elements:
+        for call, op, occurrence, label, base_key in elements:
             name = label or occurrence
             if not label:
                 while name in names:
                     name += "'"
                 names.add(name)
             call["_held_draw"] = {
-                "key": f"{let_key}/{op}@{name}", "scope": self.draw_scope(),
-                "name": name, "names": names, "let_key": let_key,
+                "key": f"{base_key}/{op}@{name}", "scope": self.draw_scope(),
+                "name": name, "names": names, "let_key": base_key,
             }
 
     def count_let_value(self, value):
@@ -1579,6 +1604,9 @@ def _declare_binding(binding, bindings):
             named = bindings.get(value["name"])
             if isinstance(named, dict) and named.get("kind") == "alias":
                 callee = {**value, "name": named["name"]}
+                # The substitute resolves a bare alias, so the stamp an earlier
+                # chain declaration saved becomes resolvable now.
+                callee["_resolved_deferred"] = value.get("_deferred_draw")
         partial = {"kind": "partial", "call": callee}
         if bindings.program_seed is not None:
             bindings.hold_draws([callee], bindings.let_key(binding["name"]))
@@ -1587,6 +1615,8 @@ def _declare_binding(binding, bindings):
             target = bindings.get(value["name"])
             if isinstance(target, dict) and target.get("kind") == "partial":
                 partial["call"] = _merge_partial(target["call"], callee)
+                if callee.get("_deferred_draw"):
+                    partial["call"]["_deferred_draw"] = callee["_deferred_draw"]
         bindings[binding["name"]] = partial
         return
     alias = _alias_binding(value, bindings)
