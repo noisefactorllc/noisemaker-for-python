@@ -6,6 +6,10 @@ The pinned engine reports S001 `Automation cycle detected: noise -> a -> noise`
 at the declaration (line 4, column 13), even when neither let is used. A copy of
 an already-bound name or a call-valued alias still compiles, and an ordinary
 distinct-name copy still draws the effect.
+
+The same shapes are pinned for `perlin` and for a first declaration whose
+value is an effect partial (`let noise = blendMode(blendTex: a)`), each with
+the distinct-name control that must compile and draw what it drew before.
 """
 
 from __future__ import annotations
@@ -80,6 +84,58 @@ class IndirectAliasCycleTest(unittest.TestCase):
         self.assertEqual(
             _drawn(_compile("let noise = noise()\nlet a = noise\nlet noise = a\nnoise().write(o0)")),
             [("synth/noise", 8)],
+        )
+
+    def test_a_bare_perlin_alias_cycle_reports_s001_at_the_declaration(self):
+        with self.assertRaises(DslError) as caught:
+            _compile("let c = perlin\nlet perlin = c\nnoise().write(o0)")
+        error = caught.exception
+        self.assertEqual(error.code, "S001")
+        self.assertEqual((error.line, error.column), (4, 14))
+        self.assertIn("Automation cycle detected: perlin -> c -> perlin", str(error))
+
+    def test_a_bare_perlin_alias_of_a_distinct_name_still_draws_noise(self):
+        self.assertEqual(
+            _drawn(_compile("let c = perlin\nlet d = c\nnoise().write(o0)")),
+            [("synth/noise", 8)],
+        )
+
+    def test_a_bare_alias_pair_leaves_a_separate_output_unchanged(self):
+        # The pair from the cycle above with a distinct second name, drawn
+        # through neither let: perlin still draws its usual first seed.
+        self.assertEqual(
+            _drawn(_compile("let a = noise\nlet b = a\nperlin().write(o0)")),
+            [("synth/perlin", 60)],
+        )
+
+    def test_a_blend_cycle_declaring_the_noise_name_reports_s001(self):
+        # `noise` is declared for the first time through `a`, whose blendTex
+        # reads `noise`; neither let is used, so only the declaration can fail.
+        with self.assertRaises(DslError) as caught:
+            _compile("let a = blendMode(blendTex: noise)\nlet noise = blendMode(blendTex: a)")
+        error = caught.exception
+        self.assertEqual(error.code, "S001")
+        self.assertEqual((error.line, error.column), (4, 33))
+        self.assertIn("Automation cycle detected: noise -> a -> noise", str(error))
+
+    def test_a_blend_cycle_declaring_the_perlin_name_reports_s001(self):
+        with self.assertRaises(DslError) as caught:
+            _compile("let a = blendMode(blendTex: perlin)\nlet perlin = blendMode(blendTex: a)")
+        error = caught.exception
+        self.assertEqual(error.code, "S001")
+        self.assertEqual((error.line, error.column), (4, 34))
+        self.assertIn("Automation cycle detected: perlin -> a -> perlin", str(error))
+
+    def test_distinct_blend_alias_names_are_not_a_cycle(self):
+        self.assertEqual(
+            _drawn(_compile("let a = blendMode(blendTex: noise)\nlet b = blendMode(blendTex: a)")),
+            [],
+        )
+
+    def test_a_captured_blend_alias_still_draws_its_partial(self):
+        self.assertEqual(
+            _drawn(_compile("let a = noise()\nlet b = blendMode(blendTex: a)\nnoise().b().write(o0)")),
+            [("synth/noise", 22), ("mixer/blendMode", None)],
         )
 
     def test_a_bare_self_declaration_of_an_effect_name_still_compiles(self):
