@@ -98,10 +98,11 @@ def tokenize_dsl(source, options=None):
                 advance()
             push("string", value, location, value)
             continue
-        if char == '"':
+        if char in ('"', "'"):
+            quote = char
             advance()
             value = ""
-            while state["index"] < length and source[state["index"]] != '"':
+            while state["index"] < length and source[state["index"]] != quote:
                 if source[state["index"]] == "\n":
                     raise DslError("Unterminated string", location)
                 if source[state["index"]] == "\\":
