@@ -345,6 +345,11 @@ class _CompileScope(dict):
         self.legacy_1x = legacy_1x
         self.pending = None
         self.inline_count = 0
+        # Keys and binding names of the inline argument chains being expanded,
+        # innermost last, so a chain that reads the let it is declaring is caught
+        # before it recurses.
+        self.inline_keys = []
+        self.inline_names = []
         self.program_seed = None
         self.let_counts = {}
         self.seen_ids = set()
@@ -576,10 +581,34 @@ class _CompileScope(dict):
                     self.pop(name, None)
             self.occurrences, self.body_ids, self.claimed_ids, self.given_names = saved
 
-    def compile_inline_chain(self, chain, draw_key=None):
-        compiled = _compile_chain(
-            chain, self, self.search, self.effects, inline=True, legacy_1x=self.legacy_1x, inline_key=draw_key
-        )
+    def compile_inline_chain(self, chain, draw_key=None, *, bare=False, name=None):
+        # An argument chain can name the let being declared (`let c =
+        # blendMode(blendTex: c)`), which would expand that same chain forever.
+        # Detect the repeat here, before recursing: a bare identifier argument
+        # takes the automation cycle path (S001), an explicit call the texture
+        # one (S005). Names are the bindings being expanded.
+        inline_key = draw_key or f"inline:{self.inline_count}"
+        if inline_key in self.inline_keys or (name is not None and name in self.inline_names):
+            # The repeated chain's own call names the binding it expands (`c()`).
+            label = name
+            if label is None:
+                head = inline_key.split("/", 1)[0]
+                label = head[len("let:"):] if head.startswith("let:") else None
+            cycle = _binding_cycle([label, *self.inline_names, label]) if label else inline_key
+            if bare:
+                raise DslError(f"Automation cycle detected: {cycle}", chain["loc"], "S001")
+            raise DslError(f"Texture argument cycle detected: {cycle}", chain["loc"], "S005")
+        self.inline_keys.append(inline_key)
+        if name is not None:
+            self.inline_names.append(name)
+        try:
+            compiled = _compile_chain(
+                chain, self, self.search, self.effects, inline=True, legacy_1x=self.legacy_1x, inline_key=draw_key
+            )
+        finally:
+            if name is not None:
+                self.inline_names.pop()
+            self.inline_keys.pop()
         surface = f"inline:{self.inline_count}"
         self.inline_count += 1
         self.pending.append({"surface": surface, "chain": compiled})
@@ -636,11 +665,11 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None, dra
                         "calls": [{"kind": "Call", "name": name, "args": [], "argMode": None, "loc": value.get("loc")}],
                         "loc": value.get("loc"),
                     }
-                    return bindings.compile_inline_chain(chain, draw_key)
+                    return bindings.compile_inline_chain(chain, draw_key, bare=True, name=name)
                 raise DslError(f'Effect partial "{_binding_name(name)}" cannot be used as a value', value.get("loc"))
             if binding["kind"] == "chain":
                 if bindings.pending is not None:
-                    return bindings.compile_inline_chain(binding["chain"], draw_key)
+                    return bindings.compile_inline_chain(binding["chain"], draw_key, bare=True, name=name)
                 raise DslError(f'Effect partial "{_binding_name(name)}" cannot be used as a value', value.get("loc"))
             if binding["kind"] == "alias":
                 if meta is not None:
