@@ -1459,6 +1459,79 @@ def _capture_value(node, bindings, captured, in_arg=False):
     return {key: _capture_value(value, bindings, captured, in_arg) for key, value in node.items()}
 
 
+def _surface_reads(value, bindings):
+    """Bare surface argument reads of a let's effect partial value.
+
+    Only a declaration that is an unresolved effect call (a partial such as
+    `blendMode(blendTex: ...)`) has surface parameters; anything else, including
+    an oscillator or an enum literal, contributes no reads.
+    """
+    if not isinstance(value, dict) or value.get("kind") != "Call" or value.get("name") in _VALUE_CALLS:
+        return ()
+    effect = _resolve_effect(value["name"], bindings.search, bindings.effects)
+    params = ((bindings.effects.get(effect) or {}).get("params") or {}) if effect else {}
+    reads = []
+    for arg in value.get("args") or ():
+        if not isinstance(arg, dict):
+            continue
+        if (params.get(arg.get("name")) or {}).get("type") != "surface":
+            continue
+        read = arg.get("value")
+        if isinstance(read, dict) and read.get("kind") == "identifier":
+            reads.append((read["name"], read.get("loc")))
+    return reads
+
+
+def _follow_surface_partial(name, declared, bindings, path, visited):
+    """Follow one earlier partial's surface arguments, each name at most once."""
+    if name in visited:
+        return None
+    visited.add(name)
+    entry = bindings.get(name)
+    if not isinstance(entry, dict) or entry.get("kind") != "partial":
+        return None
+    for read, _loc in _surface_reads(entry.get("call"), bindings):
+        if read == declared:
+            return [*path, declared]
+        found = _follow_surface_partial(read, declared, bindings, [*path, read], visited)
+        if found is not None:
+            return found
+    return None
+
+
+def _declaration_cycle(binding, bindings):
+    """Follow a new let's bare surface arguments back to the let being declared.
+
+    Returns `(names, loc)` for the first surface argument read that would expand
+    the let being declared forever, else None. `let b = blendMode(blendTex: b)`
+    reads the binding it declares, so engine pre.47 reports S001 at declaration
+    even when the let is never used.
+
+    Only a name this let is the first declaration of is checked; a redeclaration
+    keeps its earlier capture (`_capture_value` aliases it), so `let b = noise()`
+    then `let b = blendMode(blendTex: b)` still compiles. Only an actual bare
+    surface parameter of an effect partial is followed, and only through
+    partials already declared: `let a = blendMode(blendTex: b)` then
+    `let b = blendMode(blendTex: a)` reports the cycle while declaring `b`,
+    because `a` is by then a captured partial. A forward name that no earlier
+    let declares is left alone, as is `c()` in callee position or any non-surface
+    argument. A visited set bounds the walk to one expansion per name.
+    """
+    declared = binding["name"]
+    if declared in bindings:
+        return None
+    visited = set()
+    for name, loc in _surface_reads(binding["value"], bindings):
+        if name == declared:
+            return ([declared, declared], loc)
+        if name in bindings:
+            found = _follow_surface_partial(name, declared, bindings, [declared, name], visited)
+            if found is not None:
+                return (found, loc)
+    return None
+
+
+
 def _declare_binding(binding, bindings):
     """Declares one let. Statement order (upstream 9cc041d0): a chain sees only the
     lets declared at or before its own statement index; a later `let` of the same
@@ -1471,6 +1544,15 @@ def _declare_binding(binding, bindings):
     before the let, so a later `let c = ...` cannot change what this let reads.
     Every bound name in the let's arguments is captured at declaration under a
     fresh private name; callee names are left to resolve where they are used."""
+    # A let whose own surface arguments read the name it declares (or a name an
+    # earlier partial reads back to it) can never resolve, so report the cycle
+    # at declaration rather than only if some later chain happens to expand it.
+    # This runs before capture, which would otherwise alias an earlier binding
+    # of the same name.
+    cycle = _declaration_cycle(binding, bindings)
+    if cycle is not None:
+        names, loc = cycle
+        raise DslError(f"Automation cycle detected: {_binding_cycle(names)}", loc, "S001")
     binding["value"] = _capture_value(binding["value"], bindings, {})
     value = binding["value"]
     _mark_let_ids(value)
