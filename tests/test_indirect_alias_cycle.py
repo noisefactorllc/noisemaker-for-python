@@ -57,6 +57,29 @@ class IndirectAliasCycleTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, "S001")
         self.assertIn("Automation cycle detected: noise -> a -> noise", str(caught.exception))
 
+    def test_the_declaration_fires_before_the_call_site(self):
+        # `noise` closes on `a` at its own declaration on line 4, so the error
+        # lands there and not on the `noise()` call site on line 5: the same
+        # program without the call reports the same code and location.
+        with self.assertRaises(DslError) as caught:
+            _compile("let a = noise\nlet noise = a\nnoise().write(o0)")
+        with_call = caught.exception
+        self.assertEqual(with_call.code, "S001")
+        self.assertEqual((with_call.line, with_call.column), (4, 13))
+        self.assertIn("Automation cycle detected: noise -> a -> noise", str(with_call))
+        with self.assertRaises(DslError) as declined:
+            _compile("let a = noise\nlet noise = a")
+        unused = declined.exception
+        self.assertEqual((unused.code, unused.line, unused.column), ("S001", 4, 13))
+
+    def test_rebinding_the_alias_name_is_not_a_cycle(self):
+        # `b` is first declared on line 3, so `let b = c` on line 5 is a
+        # redeclaration that keeps the earlier capture and still draws.
+        self.assertEqual(
+            _drawn(_compile("let b = noise\nlet c = b\nlet b = c\nb().write(o0)")),
+            [("synth/noise", 8)],
+        )
+
     def test_a_two_step_alias_chain_reports_the_cycle(self):
         with self.assertRaises(DslError) as caught:
             _compile("let a = noise\nlet b = a\nlet noise = b\nsolid().write(o0)")
