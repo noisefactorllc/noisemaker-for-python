@@ -468,7 +468,11 @@ class _CompileScope(dict):
                     name += "'"
                 names.add(name)
             call["_held_draw"] = {
-                "key": f"{base_key}/{op}@{name}", "scope": self.draw_scope(),
+                # A call resolving a saved stamp keeps the scope its
+                # declaration drew under, so element_key still applies the
+                # use's outer prefix.
+                "key": f"{base_key}/{op}@{name}",
+                "scope": deferred["scope"] if deferred else self.draw_scope(),
                 "name": name, "names": names, "let_key": base_key,
             }
 
@@ -1293,7 +1297,21 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
             if binding["kind"] == "alias":
                 call = {**call, "name": binding["name"]}
             elif binding["kind"] == "partial":
-                call = _merge_partial(binding["call"], call)
+                stored = binding["call"]
+                merged = _merge_partial(stored, call)
+                captured = stored.get("_deferred_draw")
+                if inline and captured is not None and not merged.get("namespace"):
+                    # A partial declared while its callee still named a chain
+                    # saved no draw but did stamp the occurrence its declaration
+                    # would resolve under. If a later let rebound that callee to
+                    # an effect alias, the saved call is the texture the
+                    # declaration captured: resolve it now against the saved
+                    # source and occurrence instead of reporting an unknown
+                    # effect under the old chain name.
+                    named = bindings.get(merged["name"])
+                    if isinstance(named, dict) and named.get("kind") == "alias":
+                        merged = {**merged, "name": named["name"], "_captured_draw": captured}
+                call = merged
             else:
                 namespaces = [call["namespace"]] if call.get("namespace") else search
                 is_builtin = not call.get("namespace") and call["name"] in {"read", "write", "write3d", "read3d"}
@@ -1305,8 +1323,30 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
         key = op = None
         if bindings.program_seed is not None and spec is not None:
             op = _literal_arg(call, "_drawOp") or effect_id.replace("/", ".")
-            held = raw_call.get("_held_draw") or (binding or {}).get("draw")
-            key = bindings.element_key(raw_call, op, held=held, inline_key=inline_key)
+            captured = call.get("_captured_draw")
+            if captured is not None:
+                # Only the stamp this inline site writes names a captured
+                # draw; an ordinary `_resolved_deferred` still draws through
+                # `element_key` as its own use.
+                label = _literal_arg(call, "_id")
+                if label:
+                    # The first use claims its `_id`, exactly as element_key
+                    # claims a held draw's; a repeat draws positionally under
+                    # the saved occurrence instead of reusing the same key.
+                    if label in bindings.claimed_ids:
+                        label = None
+                    else:
+                        bindings.claimed_ids.add(label)
+                occurrence = label or captured["name"]
+                key = f"{captured['let_key']}/{draw_key_effect_name(op)}@{occurrence}"
+                # A use inside a part draws under that use's scope, exactly as
+                # element_key stamps a held draw whose scope differs.
+                scope = bindings.draw_scope()
+                if scope and scope != captured["scope"]:
+                    key = f"{scope}/outer/{key}"
+            else:
+                held = raw_call.get("_held_draw") or (binding or {}).get("draw")
+                key = bindings.element_key(raw_call, op, held=held, inline_key=inline_key)
         outer_pending = bindings.pending
         bindings.pending = []
         try:
