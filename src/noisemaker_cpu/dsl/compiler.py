@@ -1386,6 +1386,16 @@ def _declare_binding(binding, bindings):
         return
     alias = _alias_binding(value, bindings)
     if alias is not None:
+        if (
+            alias["kind"] == "partial"
+            and isinstance(alias.get("call"), dict)
+            and not alias["call"].get("namespace")
+            and _resolve_effect(alias["call"]["name"], bindings.search, bindings.effects) is None
+        ):
+            # The copied capture's callee no longer names an effect (a later let
+            # rebound it), so re-declare the held call under the destination name
+            # to keep the captured chain reachable through the copy.
+            return _declare_binding({**binding, "value": alias["call"]}, bindings)
         if bindings.program_seed is not None and alias["kind"] in {"partial", "chain"}:
             # A copy of an effect partial or chain counts as its own let draw, so
             # a later `let` draws the next index; the copy keeps the original binding.
