@@ -1,0 +1,207 @@
+"""Labelled emitter surfaces for particle consumers (2.x, stdlib unittest, offline).
+
+`pointsEmit(_id: "emit")` names the emitter element. The compiled plan carries
+that identity on the emitter step (`state_key`) and in `elementKeys`; every
+later particle step in the same chain -- `life` and the points renderer --
+consumes the *same* `global_xyz` / `global_vel` / `global_rgba` surfaces,
+which the 2.x bundle metadata declares through `cooperatingGroups`. These
+tests pin the key, the iteration-group ownership, and the cooperation the real
+`renderer._meta()` definitions declare, and compare against an unlabelled
+emitter.
+"""
+
+from __future__ import annotations
+
+import unittest
+
+from noisemaker_cpu.dsl import compile_dsl
+from noisemaker_cpu.iteration import compute_iteration_groups, is_shared_global_texture
+from noisemaker_cpu.renderer import CpuRenderer, _meta
+
+EMITTER = "render/pointsEmit"
+LIFE = "points/life"
+POINTS_RENDER = "render/pointsRender"
+NOISE = "synth/noise"
+
+
+def _source(emit_args):
+    return (
+        "search synth, points, render\n"
+        f"noise(seed: 7).pointsEmit({emit_args}).life().pointsRender().write(o0)\n"
+        "render(o0)\n"
+    )
+
+
+LABELLED = _source('_id: "emit"')
+UNLABELLED = _source("")
+
+
+def _effects():
+    return _meta()["effects"]
+
+
+def _plan(source):
+    return compile_dsl(source, _effects())
+
+
+def _steps(source):
+    return _plan(source)["chains"][0]["steps"]
+
+
+def _step(source, effect_id):
+    for step in _steps(source):
+        if step.get("effect_id") == effect_id:
+            return step
+    raise AssertionError(f"compiled plan has no {effect_id} step")
+
+
+def _group_signature(source):
+    groups = compute_iteration_groups(_steps(source), _effects())
+    return [
+        ([step.get("effect_id") or step["kind"] for step in group["steps"]], group["iterated"], group.get("loop"))
+        for group in groups
+    ]
+
+
+def _sharing(source):
+    """Shared-resource flags for every global a step declares or pass-binds."""
+    effects = _effects()
+    flags = {}
+    for step in _steps(source):
+        effect_id = step.get("effect_id")
+        if effect_id is None:
+            continue
+        definition = effects[effect_id]
+        names = set(definition.get("textures") or {})
+        for render_pass in definition.get("passes") or []:
+            names.update((render_pass.get("inputs") or {}).values())
+            names.update((render_pass.get("outputs") or {}).values())
+        flags[effect_id] = {
+            name: is_shared_global_texture(definition, name) for name in sorted(names) if name.startswith("global_")
+        }
+    return flags
+
+
+class LabelledEmitterTests(unittest.TestCase):
+    def test_labelled_emitter_carries_state_key(self):
+        plan = _plan(LABELLED)
+        emitter = _step(LABELLED, EMITTER)
+        self.assertEqual(emitter["state_key"], "id_emit@render.pointsEmit")
+        self.assertEqual(emitter["element_id"], "emit")
+        self.assertEqual(
+            plan["elementKeys"],
+            {"emit": {"op": "render.pointsEmit", "key": "id_emit@render.pointsEmit"}},
+        )
+        self.assertEqual(plan["diagnostics"], [])
+
+    def test_unlabelled_emitter_has_no_identity(self):
+        plan = _plan(UNLABELLED)
+        self.assertIsNone(plan.get("elementKeys"))
+        for step in plan["chains"][0]["steps"]:
+            self.assertNotIn("state_key", step, step.get("effect_id"))
+            self.assertNotIn("element_id", step, step.get("effect_id"))
+
+    def test_label_does_not_change_grouping(self):
+        expected = [
+            ([NOISE, EMITTER, LIFE, POINTS_RENDER], True, None),
+            (["write"], False, None),
+        ]
+        self.assertEqual(_group_signature(LABELLED), expected)
+        self.assertEqual(_group_signature(UNLABELLED), expected)
+
+    def test_emitter_owns_the_particle_group(self):
+        effects = _effects()
+        steps = _steps(LABELLED)
+        groups = compute_iteration_groups(steps, effects)
+        self.assertEqual(len(groups), 2)
+        group = groups[0]
+        self.assertTrue(group["iterated"])
+        # The emitter is the only step declaring global_xyz, and the group owner
+        # (first iterated step) is that same labelled emitter.
+        declarers = [s for s in group["steps"] if "global_xyz" in (effects[s["effect_id"]].get("textures") or {})]
+        self.assertEqual([s["effect_id"] for s in declarers], [EMITTER])
+        owner = next(s for s in group["steps"] if effects[s["effect_id"]].get("iterated"))
+        self.assertEqual(owner["effect_id"], EMITTER)
+        self.assertEqual(owner["state_key"], "id_emit@render.pointsEmit")
+
+    def test_life_and_points_render_cooperate_on_emitter_surfaces(self):
+        effects = _effects()
+        life = effects[LIFE]
+        points_render = effects[POINTS_RENDER]
+        for name in ("global_xyz", "global_vel", "global_rgba"):
+            self.assertTrue(is_shared_global_texture(life, name), name)
+        for name in ("global_xyz", "global_rgba"):
+            self.assertTrue(is_shared_global_texture(points_render, name), name)
+        # Private per-step globals stay isolated in 2.x.
+        for definition, name in (
+            (life, "global_life_data"),
+            (life, "global_life_base_color"),
+            (life, "forceMatrix"),
+            (points_render, "global_points_trail"),
+        ):
+            self.assertFalse(is_shared_global_texture(definition, name), name)
+
+    def test_consumers_bind_the_emitter_surfaces(self):
+        effects = _effects()
+        life_inputs = {
+            pass_spec.get("program"): pass_spec.get("inputs") or {} for pass_spec in effects[LIFE].get("passes") or []
+        }
+        self.assertEqual(life_inputs["agent"]["xyzTex"], "global_xyz")
+        self.assertEqual(life_inputs["agent"]["velTex"], "global_vel")
+        self.assertEqual(life_inputs["agent"]["rgbaTex"], "global_rgba")
+        self.assertEqual(life_inputs["baseColor"]["xyzTex"], "global_xyz")
+        for pass_spec in effects[POINTS_RENDER].get("passes") or []:
+            if pass_spec.get("program") != "deposit":
+                continue
+            self.assertEqual(pass_spec["inputs"]["xyzTex"], "global_xyz")
+            self.assertEqual(pass_spec["inputs"]["rgbaTex"], "global_rgba")
+
+    def test_declared_cooperation_roles(self):
+        effects = _effects()
+        roles = {}
+        for effect_id in (EMITTER, LIFE, POINTS_RENDER):
+            groups = effects[effect_id].get("cooperatingGroups")
+            self.assertEqual([entry["group"] for entry in groups], ["particles"], effect_id)
+            roles[effect_id] = (groups[0]["role"], groups[0]["resources"])
+        self.assertEqual(roles[EMITTER][0], "owner")
+        self.assertEqual(roles[LIFE][0], "reader-writer")
+        self.assertEqual(roles[POINTS_RENDER][0], "reader")
+        self.assertEqual(sorted(roles[LIFE][1]), ["global_rgba", "global_vel", "global_xyz"])
+        self.assertEqual(sorted(roles[POINTS_RENDER][1]), ["global_rgba", "global_xyz"])
+
+    def test_labelled_and_unlabelled_share_the_same_surfaces(self):
+        labelled = _sharing(LABELLED)
+        unlabelled = _sharing(UNLABELLED)
+        self.assertEqual(labelled, unlabelled)
+        self.assertEqual(labelled[EMITTER], {"global_rgba": True, "global_vel": True, "global_xyz": True})
+        self.assertEqual(
+            labelled[LIFE],
+            {
+                "global_life_base_color": False,
+                "global_life_data": False,
+                "global_rgba": True,
+                "global_vel": True,
+                "global_xyz": True,
+            },
+        )
+        self.assertEqual(labelled[POINTS_RENDER], {"global_points_trail": False, "global_rgba": True, "global_xyz": True})
+
+    def test_unlabelled_keys_are_node_based(self):
+        renderer = CpuRenderer()
+        emitter = _step(UNLABELLED, EMITTER)
+        index = emitter["stepIndex"]
+        self.assertEqual(CpuRenderer.key_of(emitter, index), f"node_{index}")
+        self.assertEqual(
+            renderer.state_keys_of(emitter, index),
+            {
+                "global_xyz": f"node_{index}_global_xyz",
+                "global_vel": f"node_{index}_global_vel",
+                "global_rgba": f"node_{index}_global_rgba",
+            },
+        )
+        labelled = _step(LABELLED, EMITTER)
+        self.assertEqual(CpuRenderer.key_of(labelled, labelled["stepIndex"]), "id_emit@render.pointsEmit")
+
+
+if __name__ == "__main__":
+    unittest.main()
