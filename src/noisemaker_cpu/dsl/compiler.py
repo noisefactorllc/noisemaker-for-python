@@ -1509,7 +1509,13 @@ def _capture_value(node, bindings, captured, in_arg=False):
         return {**node, "calls": _capture_value(node["calls"], bindings, captured, in_arg)}
     if kind == "Subchain":
         return {**node, "body": _capture_value(node.get("body") or [], bindings, captured, in_arg)}
-    return {key: _capture_value(value, bindings, captured, in_arg) for key, value in node.items()}
+    # An `_id:` origin marker is shared, not copied: every copy of a saved call
+    # must charge the same marker, so a second use of that `_id:` raises S011
+    # instead of each copy getting a fresh, unused one.
+    return {
+        key: (value if key == "_id_origin" else _capture_value(value, bindings, captured, in_arg))
+        for key, value in node.items()
+    }
 
 
 def _surface_reads(value, bindings):
