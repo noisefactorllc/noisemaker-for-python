@@ -1428,24 +1428,17 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
 
 
 def _rebinds_builtin_name(name, bindings):
-    """True when `name` was rebound to a partial built while it named something else.
+    """True when `name` is bound to a let, so the built-in no longer answers to it.
 
-    `let c = solid()` captures the callee name `solid`. If a later `let` rebinds
-    `solid` to a constructed partial (`let solid = noise()`), a copy of `c` must
-    look the callee up again and use that rebound partial rather than falling
-    back to the built-in effect that still answers to `solid`.
+    `let c = solid()` captures the callee name `solid`. If any later `let` with
+    this name declares a constructed partial or a plain-name alias of one
+    (`let solid = noise()`, `let solid = noise`), a copy of `c` must look the
+    callee up again and use that binding rather than falling back to the
+    built-in effect that still answers to `solid` — even when the rebound let
+    ends up naming the same effect.
     """
-    builtin = _resolve_effect(name, bindings.search, bindings.effects)
-    if builtin is None:
-        return False
     bound = bindings.get(name)
-    if not isinstance(bound, dict) or bound.get("kind") != "partial":
-        return False
-    call = bound.get("call")
-    if not isinstance(call, dict) or call.get("namespace"):
-        return False
-    effect_id = _resolve_effect(call["name"], bindings.search, bindings.effects)
-    return effect_id is not None and effect_id != builtin
+    return isinstance(bound, dict) and bound.get("kind") in {"partial", "alias"}
 
 
 def _alias_binding(value, bindings):
@@ -1632,8 +1625,11 @@ def _declare_binding(binding, bindings):
             if isinstance(named, dict) and named.get("kind") == "alias":
                 callee = {**value, "name": named["name"]}
                 # The substitute resolves a bare alias, so the stamp an earlier
-                # chain declaration saved becomes resolvable now.
-                callee["_resolved_deferred"] = value.get("_deferred_draw")
+                # chain declaration saved becomes resolvable now. A copy through
+                # a plain name keeps the seed key of the saved call: the copy
+                # re-declares this call, so it must draw under the occurrence
+                # and let key the original declaration reserved.
+                callee["_resolved_deferred"] = value.get("_deferred_draw") or value.get("_held_draw")
         partial = {"kind": "partial", "call": callee}
         if bindings.program_seed is not None:
             bindings.hold_draws([callee], bindings.let_key(binding["name"]))

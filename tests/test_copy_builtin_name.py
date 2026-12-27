@@ -62,6 +62,25 @@ class CopiedBuiltinNameTest(unittest.TestCase):
             [("synth/noise", 60)],
         )
 
+    def test_a_copy_of_a_call_rebound_to_the_same_effect_keeps_its_args(self):
+        # `let noise = noise(scaleX: 40)` rebinds the callee to the same effect,
+        # so the copy must still look the name up again and pick up scaleX and
+        # the seed drawn for the copy itself rather than the builtin's.
+        effects = _effects("let c = noise()\nlet noise = noise(scaleX: 40)\nlet d = c\nd().write(o0)")
+        self.assertEqual([step["effect_id"] for step in effects], ["synth/noise"])
+        self.assertEqual(effects[0]["params"]["seed"], 71)
+        self.assertEqual(effects[0]["params"]["scaleX"], 40)
+
+    def test_a_copy_through_a_plain_name_keeps_the_saved_calls_seed(self):
+        effects = _effects("let c = solid()\nlet solid = noise\nlet d = c\nd().write(o0)")
+        self.assertEqual([step["effect_id"] for step in effects], ["synth/noise"])
+        self.assertEqual(effects[0]["params"]["seed"], 30)
+
+    def test_a_copy_through_a_plain_name_of_another_effect(self):
+        effects = _effects("let c = solid()\nlet solid = perlin\nlet d = c\nd().write(o0)")
+        self.assertEqual([step["effect_id"] for step in effects], ["synth/perlin"])
+        self.assertEqual(effects[0]["params"]["seed"], 82)
+
     def test_a_direct_call_of_a_chain_name_is_still_the_builtin(self):
         self.assertEqual(
             _drawn("let solid = noise().noise()\nlet d = solid()\nd().write(o0)"),
