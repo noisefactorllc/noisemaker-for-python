@@ -141,6 +141,30 @@ class _Parser:
         nxt = self.peek(1)
         return not (nxt["type"] == "punctuation" and nxt["lexeme"] in ("(", "."))
 
+    def _is_seed_directive_start(self):
+        start = self.peek()
+        if start["type"] != "identifier" or start["lexeme"] != "seed":
+            return False
+        nxt = self.peek(1)
+        return not (nxt["type"] == "punctuation" and nxt["lexeme"] in ("(", "."))
+
+    def parse_seed_directive(self, ast):
+        start = self.peek()
+        self.current += 1
+        if ast["seed"] is not None:
+            raise DslError("Only one seed directive is allowed per program", _location(start), "P011")
+        if ast["chains"] or ast["bindings"] or ast["parts"] or ast["cameraStatements"] or ast["render"] is not None:
+            raise DslError("'seed' directive must appear before other statements", _location(start), "P011")
+        if not ast["search"]:
+            raise DslError("'seed' directive must follow the search directive", _location(start), "P011")
+        token = self.peek()
+        digits = token["lexeme"].lstrip("0") or "0"
+        if (token["type"] != "number" or not re.fullmatch(r"[0-9]+", token["lexeme"])
+                or len(digits) > 10 or int(digits) > 0xFFFFFFFF):
+            raise DslError("The seed must be a whole number from 0 to 4294967295", _location(token), "P011")
+        self.current += 1
+        return {"value": int(digits), "loc": _location(start)}
+
     def _is_gamut_directive_start(self):
         start = self.peek()
         if start["type"] != "identifier" or start["lexeme"] != "gamut":
@@ -246,6 +270,7 @@ class _Parser:
             "search": [],
             "shaders": None,
             "gamut": None,
+            "seed": None,
             "migration": None,
             "bindings": [],
             "cameraStatements": [],
@@ -260,6 +285,8 @@ class _Parser:
             self.parse_gamut_directive(ast)
         if self._is_migration_directive_start():
             self.parse_migration_directive(ast)
+        if self._is_seed_directive_start():
+            self.parse_seed_directive(ast)
         if self.match("search"):
             while True:
                 namespace = self.peek()
@@ -277,6 +304,9 @@ class _Parser:
                 continue
             if self._is_shaders_directive_start():
                 ast["shaders"] = self.parse_shaders_pragma(ast)
+                continue
+            if self._is_seed_directive_start():
+                ast["seed"] = self.parse_seed_directive(ast)
                 continue
             if self._is_gamut_directive_start():
                 ast["gamut"] = self.parse_gamut_directive(ast)

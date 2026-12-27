@@ -22,7 +22,7 @@ from ..portable import normalize_passes
 from ..runtime import f32
 from ..shared_enums import SHARED_ENUMS
 from .error import DslError
-from .migration_entries import is_valid_draw_origin
+from .migration_entries import draw_key_effect_name, draw_key_param_name, is_valid_draw_origin
 from .parser import _HexColor, parse_dsl
 
 _ELEMENT_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
@@ -283,6 +283,38 @@ def _compile_oscillator(call, bindings, depth, resolving=None):
     }
 
 
+def _mix32(value):
+    value = (value + 0x9E3779B9) & 0xFFFFFFFF
+    value = ((value ^ (value >> 16)) * 0x21F0AAAD) & 0xFFFFFFFF
+    value = ((value ^ (value >> 15)) * 0x735A2D97) & 0xFFFFFFFF
+    return value ^ (value >> 15)
+
+
+def _draw_u32(seed, key):
+    """Match the CPU compiler's UTF-8 FNV-1a draw for this parameter."""
+    h = 0x811C9DC5
+    for byte in key.encode("utf-8"):
+        h = ((h ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return _mix32(_mix32(seed) ^ h)
+
+
+def _inherit_seeds(seed, key, op, spec, params, provided):
+    for name, param in spec["params"].items():
+        if name in provided or not param.get("inheritsSeed", name == "seed"):
+            continue
+        lo, hi = param.get("min"), param.get("max")
+        if not all(_is_number(n) and math.isfinite(n) for n in (lo, hi)):
+            continue
+        lo, hi = sorted((math.ceil(lo), math.floor(hi)))
+        field = draw_key_param_name(op, name)
+        params[name] = lo + _draw_u32(seed, f"{key}/{field}/inherit") % (hi - lo + 1)
+
+
+def _literal_arg(call, name):
+    return next((arg["value"] for arg in reversed(call["args"])
+                 if arg["name"] == name and isinstance(arg["value"], str)), None)
+
+
 class _CompileScope(dict):
     def __init__(self, effects, search, *, legacy_1x=False):
         super().__init__()
@@ -291,6 +323,8 @@ class _CompileScope(dict):
         self.legacy_1x = legacy_1x
         self.pending = None
         self.inline_count = 0
+        self.program_seed = None
+        self.let_counts = {}
         self.seen_ids = set()
         self.diagnostics = []
         # Names of the program's lets that a later statement declares. Reading one
@@ -304,6 +338,44 @@ class _CompileScope(dict):
         self.body_ids = set()
         self.claimed_ids = set()
         self.given_names = set()
+
+    def draw_scope(self):
+        return "/".join("use@" + entry["name"] for entry in self.use_path)
+
+    def let_key(self, name):
+        base = "/".join(filter(None, (self.draw_scope(), f"let:{name}")))
+        count = self.let_counts.get(base, 0) + 1
+        self.let_counts[base] = count
+        return base if count == 1 else f"{base}#{count}"
+
+    def element_key(self, call, op, *, held=None, inline_key=None):
+        scope = self.draw_scope()
+        effect = draw_key_effect_name(op)
+        label = _literal_arg(call, "_id")
+        if held:
+            key = held["key"]
+            if label and label not in self.claimed_ids:
+                self.claimed_ids.add(label)
+                if label == held["name"]:
+                    label += "'"
+                key = f"{held['let_key']}/{effect}@{label}"
+            if scope and scope != held["scope"]:
+                key = f"{scope}/outer/{key}"
+            return key
+        name = self.key_name_for(self.next_occurrence(effect.rsplit(".", 1)[-1]), label)
+        if inline_key is not None:
+            return f"{inline_key}/e:{effect}"
+        return "/".join(filter(None, (scope, f"{effect}@{name}")))
+
+    def hold_draw(self, call, let_key):
+        namespaces = [call["namespace"]] if call.get("namespace") else self.search
+        effect_id = _resolve_effect(call["name"], namespaces, self.effects)
+        if effect_id is None:
+            return None
+        op = draw_key_effect_name(_literal_arg(call, "_drawOp") or effect_id.replace("/", "."))
+        occurrence = self.next_occurrence(op.rsplit(".", 1)[-1])
+        name = self.key_name_for(occurrence, _literal_arg(call, "_id"))
+        return {"key": f"{let_key}/{op}@{name}", "scope": self.draw_scope(), "name": name, "let_key": let_key}
 
     def id_scope(self):
         return "/".join(entry["name"] for entry in self.use_path)
@@ -440,15 +512,17 @@ class _CompileScope(dict):
                     self.pop(name, None)
             self.occurrences, self.body_ids, self.claimed_ids, self.given_names = saved
 
-    def compile_inline_chain(self, chain):
-        compiled = _compile_chain(chain, self, self.search, self.effects, inline=True, legacy_1x=self.legacy_1x)
+    def compile_inline_chain(self, chain, draw_key=None):
+        compiled = _compile_chain(
+            chain, self, self.search, self.effects, inline=True, legacy_1x=self.legacy_1x, inline_key=draw_key
+        )
         surface = f"inline:{self.inline_count}"
         self.inline_count += 1
         self.pending.append({"surface": surface, "chain": compiled})
         return {"kind": "surface", "name": surface, "loc": chain["loc"]}
 
 
-def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None):
+def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None, draw_key=None):
     if resolving is None:
         resolving = []
     if isinstance(value, _HexColor):
@@ -498,11 +572,11 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None):
                         "calls": [{"kind": "Call", "name": name, "args": [], "argMode": None, "loc": value.get("loc")}],
                         "loc": value.get("loc"),
                     }
-                    return bindings.compile_inline_chain(chain)
+                    return bindings.compile_inline_chain(chain, draw_key)
                 raise DslError(f'Effect partial "{name}" cannot be used as a value', value.get("loc"))
             if binding["kind"] == "chain":
                 if bindings.pending is not None:
-                    return bindings.compile_inline_chain(binding["chain"])
+                    return bindings.compile_inline_chain(binding["chain"], draw_key)
                 raise DslError(f'Effect partial "{name}" cannot be used as a value', value.get("loc"))
             if binding["kind"] == "alias":
                 if meta is not None:
@@ -570,19 +644,28 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None):
             return left * right
         return _ieee_divide(left, right)
     if kind == "Chain" and bindings.pending is not None:
-        return bindings.compile_inline_chain(value)
+        return bindings.compile_inline_chain(value, draw_key)
     raise DslError(f"Unsupported DSL value {kind}", value.get("loc"))
 
 
-def _resolve_args(args, bindings):
+def _resolve_args(args, bindings, key, op, spec):
     resolved = []
-    for arg in args:
+    for index, arg in enumerate(args):
         if arg["name"] in {"_id", "_drawOp"}:
             meta = {"from_string": isinstance(arg["value"], str), "from_bare_ident": False, "from_let": False}
             resolved.append({**arg, "_meta": meta})
             continue
         meta = {"from_string": False, "from_bare_ident": False, "from_let": False}
-        resolved.append({**arg, "value": _evaluate_value(arg["value"], bindings, meta=meta), "_meta": meta})
+        draw_key = None
+        if key is not None:
+            name = arg["name"]
+            if name is None and index < len(spec["params"]):
+                name = list(spec["params"])[index]
+            if name:
+                name = (spec.get("paramAliases") or {}).get(name, name)
+                draw_key = f"{key}/{draw_key_param_name(op, name)}"
+        value = _evaluate_value(arg["value"], bindings, meta=meta, draw_key=draw_key)
+        resolved.append({**arg, "value": value, "_meta": meta})
     return resolved
 
 
@@ -1039,7 +1122,7 @@ def _writes(chain_node):
     return bool(calls) and calls[-1].get("kind") == "Call" and calls[-1].get("name") in {"write", "write3d"}
 
 
-def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=False):
+def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=False, inline_key=None):
     steps = []
     has_image = False
     has_volume = False
@@ -1082,10 +1165,18 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
                 is_builtin = not call.get("namespace") and call["name"] in {"read", "write", "write3d", "read3d"}
                 if not is_builtin and _resolve_effect(call["name"], namespaces, effects) is None:
                     raise DslError(f'Binding "{call["name"]}" is not callable', call["loc"])
+        namespaces = [call["namespace"]] if call.get("namespace") else search
+        effect_id = _resolve_effect(call["name"], namespaces, effects)
+        spec = effects.get(effect_id)
+        key = op = None
+        if bindings.program_seed is not None and spec is not None:
+            op = _literal_arg(call, "_drawOp") or effect_id.replace("/", ".")
+            held = (binding or {}).get("draw") or raw_call.get("_held_draw")
+            key = bindings.element_key(raw_call, op, held=held, inline_key=inline_key)
         outer_pending = bindings.pending
         bindings.pending = []
         try:
-            args = _resolve_args(call["args"], bindings)
+            args = _resolve_args(call["args"], bindings, key, op, spec)
         finally:
             inline_chains = bindings.pending
             bindings.pending = outer_pending
@@ -1117,11 +1208,8 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
             steps.append({"kind": "read3d", "volume": references[0], "geometry": references[1], "loc": call["loc"]})
             has_volume = True
             return
-        namespaces = [call["namespace"]] if call.get("namespace") else search
-        effect_id = _resolve_effect(call["name"], namespaces, effects)
         if effect_id is None:
             raise DslError(f'Unknown effect "{call["name"]}" in search namespaces {", ".join(namespaces)}', call["loc"])
-        spec = effects[effect_id]
         domain = spec.get("domain", "image")
         inline_starter = False
         received_image = has_image
@@ -1173,6 +1261,8 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
         params, surfaces, provided, element_id = _normalize_effect_detailed(
             effect_id, spec, args, bindings, call["args"]
         )
+        if key is not None:
+            _inherit_seeds(bindings.program_seed, key, op, spec, params, provided)
         if inline_starter:
             if received_image:
                 target_input = _first_unset_input(spec, provided, {"surface"})
@@ -1227,12 +1317,20 @@ def _declare_binding(binding, bindings):
     value = binding["value"]
     _mark_let_ids(value)
     if isinstance(value, dict) and value.get("kind") == "Chain":
+        if bindings.program_seed is not None:
+            let_key = bindings.let_key(binding["name"])
+            for call in value["calls"]:
+                if call.get("kind") == "Call":
+                    call["_held_draw"] = bindings.hold_draw(call, let_key)
         bindings[binding["name"]] = {"kind": "chain", "chain": value}
         return
     if isinstance(value, dict) and value.get("kind") == "Call" and value.get("name") not in _VALUE_CALLS:
         # A partial keeps its call unresolved. Its arguments resolve where it is
         # called, as upstream's validator substitutes a symbol at each use.
-        bindings[binding["name"]] = {"kind": "partial", "call": value}
+        partial = {"kind": "partial", "call": value}
+        if bindings.program_seed is not None:
+            partial["draw"] = bindings.hold_draw(value, bindings.let_key(binding["name"]))
+        bindings[binding["name"]] = partial
         return
     alias = _alias_binding(value, bindings)
     if alias is not None:
@@ -1436,6 +1534,8 @@ def compile_dsl(source, effects, options=None):
         }
 
     bindings = _CompileScope(active_effects, ast["search"], legacy_1x=legacy_1x)
+    if not legacy_1x and ast.get("seed") is not None:
+        bindings.program_seed = ast["seed"]["value"]
     _collect_ids([*[b["value"] for b in ast["bindings"]], *ast["chains"]], bindings.body_ids)
     for part in ast.get("parts") or ():
         if part["name"] in bindings.parts:
