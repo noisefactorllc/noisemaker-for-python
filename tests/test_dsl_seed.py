@@ -105,3 +105,30 @@ def test_directive_changes_pixels_like_the_derived_effect_seed():
     pixels = render("seed 7\nnoise()")
     assert pixels == render("noise(seed: 8)")
     assert pixels != render("noise()")
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    ('let a = noise(_id: "k")\na().noise(_id: "k")', [28, 77]),
+    ('let c = noise()\nc().write(o1)\nlet a = noise(_id: "noise_1")\na()', [83]),
+    ('let a = noise(_id: "k")\na(_id: "k")', [87]),
+    ("let c = noise().blendMode(blendTex: noise())\nnoise()", [61]),
+])
+def test_let_draw_names_are_local(body, expected):
+    steps = _steps(body + ".write(o0)")
+    assert [step["params"]["seed"] for step in steps[:-1]] == expected
+
+
+def test_inline_argument_counts_once_at_partial_declaration():
+    steps = _steps("let c = blendMode(blendTex: noise())\nnoise().c().c().noise().write(o0)")
+    assert [steps[i]["params"]["seed"] for i in (0, 3)] == [22, 61]
+    assert [step["inlineChains"][0]["chain"]["steps"][0]["params"]["seed"] for step in steps[1:3]] == [60, 60]
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    ('noise(_id: "k").noise()', [1, 85]),
+    ('noise().noise(_id: "noise_1")', [47, 22]),
+])
+def test_chain_let_reserves_its_labels_before_naming_elements(body, expected):
+    steps = _steps(f"let b = {body}\nnoise().blendMode(blendTex: b).write(o0)")
+    inner = steps[1]["inlineChains"][0]["chain"]["steps"]
+    assert [step["params"]["seed"] for step in inner] == expected

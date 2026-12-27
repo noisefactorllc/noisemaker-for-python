@@ -354,28 +354,70 @@ class _CompileScope(dict):
         label = _literal_arg(call, "_id")
         if held:
             key = held["key"]
-            if label and label not in self.claimed_ids:
+            if label and "_held_draw" not in call and not call.get("_counted") and label not in self.claimed_ids:
                 self.claimed_ids.add(label)
-                if label == held["name"]:
+                while label in held["names"]:
                     label += "'"
                 key = f"{held['let_key']}/{effect}@{label}"
             if scope and scope != held["scope"]:
                 key = f"{scope}/outer/{key}"
             return key
-        name = self.key_name_for(self.next_occurrence(effect.rsplit(".", 1)[-1]), label)
         if inline_key is not None:
+            if not call.get("_counted"):
+                self.next_occurrence(effect.rsplit(".", 1)[-1])
             return f"{inline_key}/e:{effect}"
+        name = self.key_name_for(self.next_occurrence(effect.rsplit(".", 1)[-1]), label)
         return "/".join(filter(None, (scope, f"{effect}@{name}")))
 
-    def hold_draw(self, call, let_key):
-        namespaces = [call["namespace"]] if call.get("namespace") else self.search
-        effect_id = _resolve_effect(call["name"], namespaces, self.effects)
-        if effect_id is None:
-            return None
-        op = draw_key_effect_name(_literal_arg(call, "_drawOp") or effect_id.replace("/", "."))
-        occurrence = self.next_occurrence(op.rsplit(".", 1)[-1])
-        name = self.key_name_for(occurrence, _literal_arg(call, "_id"))
-        return {"key": f"{let_key}/{op}@{name}", "scope": self.draw_scope(), "name": name, "let_key": let_key}
+    def hold_draws(self, calls, let_key=None):
+        """Count a let's elements in source order, reserving explicit names locally first."""
+        names = set()
+        elements = []
+        for call in calls:
+            if call.get("kind") != "Call":
+                continue
+            binding = self.get(call["name"], {})
+            partial = binding.get("draw")
+            target = binding.get("call", call)
+            func = binding["name"] if binding.get("kind") == "alias" else target["name"]
+            namespace = call.get("namespace") or target.get("namespace")
+            effect_id = _resolve_effect(func, [namespace] if namespace else self.search, self.effects)
+            if effect_id:
+                op = draw_key_effect_name(_literal_arg(target, "_drawOp") or effect_id.replace("/", "."))
+                occurrence = partial["name"] if partial else self.next_occurrence(op.rsplit(".", 1)[-1])
+                if let_key is None:
+                    # An argument chain draws under its parameter key at each use.
+                    call["_counted"] = True
+                else:
+                    label = _literal_arg(call, "_id")
+                    if label in names:
+                        label = None
+                    if label:
+                        names.add(label)
+                    elements.append((call, op, occurrence, label))
+            args = call["args"]
+            if call.get("argMode") == "named":
+                args = {arg["name"]: arg for arg in args}.values()
+            for arg in args:
+                self.count_let_value(arg["value"])
+
+        for call, op, occurrence, label in elements:
+            name = label or occurrence
+            if not label:
+                while name in names:
+                    name += "'"
+                names.add(name)
+            call["_held_draw"] = {
+                "key": f"{let_key}/{op}@{name}", "scope": self.draw_scope(),
+                "name": name, "names": names, "let_key": let_key,
+            }
+
+    def count_let_value(self, value):
+        if isinstance(value, list):
+            for item in value:
+                self.count_let_value(item)
+        elif isinstance(value, dict) and value.get("kind") == "Chain":
+            self.hold_draws(value["calls"])
 
     def id_scope(self):
         return "/".join(entry["name"] for entry in self.use_path)
@@ -1171,7 +1213,7 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
         key = op = None
         if bindings.program_seed is not None and spec is not None:
             op = _literal_arg(call, "_drawOp") or effect_id.replace("/", ".")
-            held = (binding or {}).get("draw") or raw_call.get("_held_draw")
+            held = raw_call.get("_held_draw") or (binding or {}).get("draw")
             key = bindings.element_key(raw_call, op, held=held, inline_key=inline_key)
         outer_pending = bindings.pending
         bindings.pending = []
@@ -1318,10 +1360,7 @@ def _declare_binding(binding, bindings):
     _mark_let_ids(value)
     if isinstance(value, dict) and value.get("kind") == "Chain":
         if bindings.program_seed is not None:
-            let_key = bindings.let_key(binding["name"])
-            for call in value["calls"]:
-                if call.get("kind") == "Call":
-                    call["_held_draw"] = bindings.hold_draw(call, let_key)
+            bindings.hold_draws(value["calls"], bindings.let_key(binding["name"]))
         bindings[binding["name"]] = {"kind": "chain", "chain": value}
         return
     if isinstance(value, dict) and value.get("kind") == "Call" and value.get("name") not in _VALUE_CALLS:
@@ -1329,7 +1368,8 @@ def _declare_binding(binding, bindings):
         # called, as upstream's validator substitutes a symbol at each use.
         partial = {"kind": "partial", "call": value}
         if bindings.program_seed is not None:
-            partial["draw"] = bindings.hold_draw(value, bindings.let_key(binding["name"]))
+            bindings.hold_draws([value], bindings.let_key(binding["name"]))
+            partial["draw"] = value.get("_held_draw")
         bindings[binding["name"]] = partial
         return
     alias = _alias_binding(value, bindings)
