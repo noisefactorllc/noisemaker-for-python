@@ -647,6 +647,13 @@ class _CompileScope(dict):
             )
         finally:
             self.inline_active.pop()
+        if not compiled["steps"]:
+            # Every starter in the argument chain was skipped, so the chain
+            # lowers to nothing. An empty inline surface would still be bound
+            # to the parameter (and later reported "has not been written"),
+            # which is not the omission: typing the call out of the chain
+            # supplies no value at all.
+            return _UNSUPPORTED_INPUT
         surface = f"inline:{self.inline_count}"
         self.inline_count += 1
         self.pending.append({"surface": surface, "chain": compiled})
@@ -966,6 +973,11 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
             if seen_ids is not None:
                 seen_ids.add(scope_key)
             element_id = value
+            continue
+        if named and supplied == "_skip" and not getattr(bindings, "legacy_1x", False) and isinstance(arg["value"], bool):
+            # 2.x step metadata, not an effect parameter. A true marker is
+            # intercepted in process_call, which omits the whole step; a false
+            # one is consumed here so the step stays in place unchanged.
             continue
         if named and supplied == "_drawOp":
             origin = raw_args[index]["value"] if raw_args is not None and index < len(raw_args) else arg["value"]
@@ -1293,6 +1305,44 @@ def _is_starter(spec):
     return True
 
 
+def _skip_literal(call):
+    """The `_skip` marker's literal value on this call, or None.
+
+    Only a literal boolean carries the 2.x step metadata. Any other spelling
+    of the name (a number, a let) is left to the parameter check, which is
+    what reports it, so a mistyped marker is never a silent omission.
+    """
+    for arg in reversed(call.get("args") or ()):
+        if arg.get("name") == "_skip":
+            return arg["value"] if isinstance(arg["value"], bool) else None
+    return None
+
+
+def _check_skipped_args(effect_id, spec, call):
+    """Validate a skipped call's argument names without compiling a value.
+
+    The step is omitted, so nothing it would have drawn is consumed: no
+    occurrence, no seed draw, no inline chain expansion. The names are still
+    checked against the effect's parameters, so a misspelt argument is a
+    compile error on a skipped call exactly as on a live one.
+    """
+    param_specs = spec["params"]
+    param_names = list(param_specs)
+    aliases = spec.get("paramAliases") or {}
+    args = call.get("args") or ()
+    named = len(args) > 0 and args[0]["name"] is not None
+    for index, arg in enumerate(args):
+        supplied = arg["name"] if named else (param_names[index] if index < len(param_names) else None)
+        if named and supplied in {"_id", "_drawOp"}:
+            continue
+        if named and supplied == "_skip" and isinstance(arg["value"], bool):
+            continue
+        name = aliases.get(supplied, supplied) if named else supplied
+        if not name or name not in param_specs:
+            bad = supplied if supplied else f"argument {index + 1}"
+            raise DslError(f'Unknown parameter "{bad}" for {effect_id}; accepted: {", ".join(param_names)}', arg["loc"])
+
+
 def _first_unset_input(spec, provided, kinds):
     for pname, pspec in (spec.get("params") or {}).items():
         if pspec.get("type") in kinds and pname not in provided:
@@ -1365,6 +1415,14 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
         namespaces = [call["namespace"]] if call.get("namespace") else search
         effect_id = _resolve_effect(call["name"], namespaces, effects)
         spec = effects.get(effect_id)
+        if spec is not None and not (legacy_1x or bindings.legacy_1x) and _skip_literal(call) is True:
+            # A skipped step is omitted before anything about it is compiled:
+            # no draw occurrence is claimed and no argument chain is expanded,
+            # so the argument chains' own draws and the following calls draw in
+            # their original order. That is the same compile as typing the call
+            # out of the chain, which is what the marker means.
+            _check_skipped_args(effect_id, spec, call)
+            return
         key = op = None
         if bindings.program_seed is not None and spec is not None:
             op = _literal_arg(call, "_drawOp") or effect_id.replace("/", ".")
