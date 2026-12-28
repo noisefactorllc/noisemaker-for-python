@@ -90,12 +90,28 @@ def tokenize_dsl(source, options=None):
             push("color", lexeme, location)
             continue
         if source.startswith('"""', state["index"]):
-            end = source.find('"""', state["index"] + 3)
-            if end < 0:
-                raise DslError("Unterminated string", location)
-            value = source[state["index"] + 3 : end]
-            while state["index"] < end + 3:
-                advance()
+            advance()
+            advance()
+            advance()
+            value = ""
+            while True:
+                if state["index"] >= length:
+                    raise DslError("Unterminated string", location)
+                if source.startswith('"""', state["index"]):
+                    advance()
+                    advance()
+                    advance()
+                    break
+                if source[state["index"]] == "\\":
+                    # Same rule as the single-quoted form: a backslash and the
+                    # character after it stay verbatim, so `\"""` keeps the
+                    # quote inside the string instead of closing it early.
+                    value += advance()
+                    if state["index"] >= length:
+                        raise DslError("Unterminated string", location)
+                    value += advance()
+                else:
+                    value += advance()
             push("string", value, location, value)
             continue
         if char in ('"', "'"):
