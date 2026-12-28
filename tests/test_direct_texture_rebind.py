@@ -216,6 +216,73 @@ class CapturedDrawControlsTest(unittest.TestCase):
         self.assertEqual(program["elementKeys"], {"u/q": {"op": "synth.noise", "key": "id_u/q@synth.noise"}})
 
 
+class PointOfUseSavedDrawTest(unittest.TestCase):
+    """The rebind programs compiled verbatim, with the saved call at point of use.
+
+    Each program saves a draw, rebinds the callee it came from, then supplies
+    the saved call straight to `blendTex`. The blend's input must be the saved
+    draw resolved at its use, so a saved call reused at a second site keeps the
+    seed it already draws under instead of drawing a fresh texture there.
+
+    These three cases were red on the compiler before the fix, which resolved
+    the saved call against the merged callee and linked a fresh producer there.
+    They are ordinary assertions: nothing here marks an expected failure or a
+    skip, so a regression shows up as a red result.
+    """
+
+    def _compile(self, body):
+        return compile_dsl(HEADER + body, _meta()["effects"])
+
+    def test_saved_plain_draw_is_reused_at_both_use_sites(self):
+        """Model A: 21 and 21 expected; the current compiler links 21 and 50."""
+        program = self._compile(
+            "let d = noise()\n"
+            "let noise = d()\n"
+            "noise().blendMode(blendTex: d()).write(o0)\n"
+            "render(o0)\n"
+        )
+        self.assertEqual(_effect_seeds(program)[0], 21)
+        producer = _linked_producer(program)
+        self.assertEqual(producer["effect_id"], "synth/noise")
+        self.assertEqual(producer["params"]["seed"], 21)
+
+    def test_saved_draw_keeps_the_parameters_of_its_declaration(self):
+        """Model B: seed 22, noise 58 at octaves 3 expected; links perlin 65."""
+        program = self._compile(
+            "let c = perlin(octaves: 3)\n"
+            "let perlin = noise()\n"
+            "noise().blendMode(blendTex: c()).write(o0)\n"
+            "render(o0)\n"
+        )
+        self.assertEqual(_effect_seeds(program)[0], 22)
+        producer = _linked_producer(program)
+        # The rebound callee is noise, so the saved call draws noise carrying
+        # the octaves its declaration wrote -- not the perlin it named then.
+        self.assertEqual(producer["effect_id"], "synth/noise")
+        self.assertEqual(producer["params"]["seed"], 58)
+        self.assertEqual(producer["params"]["octaves"], 3)
+
+    def test_saved_draw_through_a_rebound_alias_keeps_its_seed(self):
+        """Model C: texture seed 21 expected; the current compiler links 50."""
+        program = self._compile(
+            "let perlin = noise()\n"
+            "let noise = perlin()\n"
+            "let d = noise\n"
+            "noise().blendMode(blendTex: d()).write(o0)\n"
+            "render(o0)\n"
+        )
+        self.assertEqual(_effect_seeds(program)[0], 21)
+        self.assertEqual(_linked_producer(program)["params"]["seed"], 21)
+
+
+def _linked_producer(program):
+    """Follow `blendTex` to the surface it names and return that chain's effect."""
+    blend = _blend(program)
+    surface = blend["surfaces"]["blendTex"][1]
+    inline = next(c for c in blend["inlineChains"] if c["surface"] == surface)
+    return next(s for s in inline["chain"]["steps"] if s.get("kind") == "effect")
+
+
 def _seed_keys(program):
     keys = []
 

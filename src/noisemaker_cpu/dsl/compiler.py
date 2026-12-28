@@ -1407,6 +1407,28 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
                     if isinstance(named, dict) and named.get("kind") == "alias":
                         merged = {**merged, "name": named["name"], "_captured_draw": captured}
                 call = merged
+                if inline:
+                    # A saved call supplied to a texture parameter resolves its
+                    # callee at the point of use: the merged arguments stay as
+                    # the declaration wrote them, but the draw belongs to the
+                    # partial the callee name holds now. Only a bare-argument
+                    # partial qualifies: a rebound callee that itself takes
+                    # arguments (a mixer such as `blendMode(blendTex: c)`) is
+                    # expanded as written, so its own input diagnostics stand.
+                    used = bindings.get(call["name"])
+                    target = (used or {}).get("call") if isinstance(used, dict) else None
+                    if (
+                        isinstance(used, dict)
+                        and used.get("kind") == "partial"
+                        and used.get("draw") is not None
+                        and isinstance(target, dict)
+                        and not target.get("namespace")
+                        and target.get("name")
+                        and not target.get("args")
+                    ):
+                        call = {**call, "name": target["name"], "_use_draw": used["draw"]}
+                else:
+                    call = merged
             else:
                 namespaces = [call["namespace"]] if call.get("namespace") else search
                 is_builtin = not call.get("namespace") and call["name"] in {"read", "write", "write3d", "read3d"}
@@ -1448,7 +1470,11 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
                 if scope and scope != captured["scope"]:
                     key = f"{scope}/outer/{key}"
             else:
-                held = raw_call.get("_held_draw") or (binding or {}).get("draw")
+                held = (
+                    raw_call.get("_held_draw")
+                    or call.get("_use_draw")
+                    or (binding or {}).get("draw")
+                )
                 key = bindings.element_key(raw_call, op, held=held, inline_key=inline_key)
         outer_pending = bindings.pending
         bindings.pending = []
