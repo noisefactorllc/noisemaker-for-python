@@ -6,6 +6,15 @@ program carrying BOTH chains must render pixel-identical to the program that
 carries only the hero chain, because nothing in the red chain may bleed into
 the hero history.  Each render is a fresh 8x8 frame: one frame per program,
 so nothing here claims state survives across render calls.
+
+The reorder cases widen that: inserting an unrelated chain ahead of a
+labelled feedback must not move the state key its history is allocated
+under, while the same insertion does move an unlabelled feedback, whose key
+is derived from its node index.  Those cases read the compiled plan and the
+key the renderer derives from a step, never a frame: the feedback kernel
+costs ~38 s per 8x8 render on this sandbox, so adding frames here would blow
+any reasonable module budget.  The single frame comparison below is the
+pre-existing hero/unlabelled pair.
 """
 
 import json
@@ -13,7 +22,7 @@ import unittest
 from pathlib import Path
 
 from noisemaker_cpu.dsl.compiler import compile_dsl
-from noisemaker_cpu.renderer import render_dsl
+from noisemaker_cpu.renderer import CpuRenderer, render_dsl
 
 _EFFECTS = json.loads(
     (Path(__file__).resolve().parents[1] / "src" / "noisemaker_cpu" / "bundle" / "metadata.json").read_text()
@@ -76,6 +85,88 @@ class TestFeedbackIdentity(unittest.TestCase):
         steps = _feedback_steps(HERO_ONLY)
         self.assertEqual([step["state_key"] for step in steps], ["id_hero@filter.feedback"])
         self.assertEqual(steps[0]["params"]["mix"], MIX)
+
+
+HERO_AFTER_OUTPUT = (
+    "search synth, filter\n"
+    "noise().write(o1)\n"
+    'noise().feedback(_id: "hero", mix: 90).write(o0)\n'
+    "render(o0)\n"
+)
+
+HERO_AFTER_BLUR = (
+    "search synth, filter\n"
+    'noise().blur(radiusX: 2, radiusY: 2).feedback(_id: "hero", mix: 90).write(o0)\n'
+    "render(o0)\n"
+)
+
+PLAIN_SOLO = (
+    "search synth, filter\n"
+    "noise().feedback(mix: 90).write(o0)\n"
+    "render(o0)\n"
+)
+
+PLAIN_AFTER_OUTPUT = (
+    "search synth, filter\n"
+    "noise().write(o1)\n"
+    "noise().feedback(mix: 90).write(o0)\n"
+    "render(o0)\n"
+)
+
+TWO_LABELS = (
+    "search synth, filter\n"
+    'noise().feedback(_id: "hero", mix: 90).write(o1)\n'
+    'noise().feedback(_id: "other", mix: 20).write(o0)\n'
+    "render(o0)\n"
+)
+
+def _self_tex_keys(source):
+    """The self-texture state key of each feedback step, in step order.
+
+    The key is what the renderer allocates history under, so a labelled
+    feedback that keeps its key across a reorder keeps its history.
+    """
+    renderer = CpuRenderer()
+    return [
+        (renderer.state_keys_of(step, step["stepIndex"]) or {}).get("_selfTex")
+        for step in _feedback_steps(source)
+    ]
+
+
+class TestFeedbackKeyReorder(unittest.TestCase):
+    def test_labelled_key_is_pinned_to_its_id_across_reorder(self):
+        # The node index really does move; the labelled key does not.
+        self.assertEqual([step["stepIndex"] for step in _feedback_steps(HERO_ONLY)], [1])
+        self.assertEqual([step["stepIndex"] for step in _feedback_steps(HERO_AFTER_OUTPUT)], [3])
+        self.assertEqual([step["stepIndex"] for step in _feedback_steps(HERO_AFTER_BLUR)], [2])
+        alone = _self_tex_keys(HERO_ONLY)
+        self.assertEqual(alone, ["id_hero@filter.feedback__selfTex"])
+        self.assertEqual(_self_tex_keys(HERO_AFTER_OUTPUT), alone)
+        self.assertEqual(_self_tex_keys(HERO_AFTER_BLUR), alone)
+
+    def test_labelled_step_survives_reorder(self):
+        steps = _feedback_steps(HERO_AFTER_BLUR)
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["state_key"], "id_hero@filter.feedback")
+        self.assertEqual(steps[0]["params"]["mix"], MIX)
+        self.assertNotIn("node", steps[0]["state_key"])
+
+    def test_unlabelled_key_shifts_with_node_index(self):
+        self.assertEqual(_self_tex_keys(PLAIN_SOLO), ["node_1__selfTex"])
+        self.assertEqual(_self_tex_keys(PLAIN_AFTER_OUTPUT), ["node_3__selfTex"])
+        self.assertNotEqual(_self_tex_keys(PLAIN_SOLO), _self_tex_keys(PLAIN_AFTER_OUTPUT))
+        # An unlabelled step carries no element identity to key history on.
+        self.assertIsNone(_feedback_steps(PLAIN_SOLO)[0].get("state_key"))
+
+    def test_second_label_keeps_an_independent_key(self):
+        self.assertEqual(
+            _self_tex_keys(TWO_LABELS),
+            ["id_hero@filter.feedback__selfTex", "id_other@filter.feedback__selfTex"],
+        )
+        element_keys = compile_dsl(TWO_LABELS, _EFFECTS)["elementKeys"]
+        self.assertEqual(sorted(element_keys), ["hero", "other"])
+        self.assertEqual(element_keys["hero"]["key"], "id_hero@filter.feedback")
+        self.assertEqual(element_keys["other"]["key"], "id_other@filter.feedback")
 
 
 if __name__ == "__main__":
