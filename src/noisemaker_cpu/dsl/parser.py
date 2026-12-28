@@ -318,6 +318,14 @@ class _Parser:
             if self._is_migration_directive_start():
                 ast["migration"] = self.parse_migration_directive(ast)
                 continue
+            if self.match("search"):
+                # A second `search`, or one written after any other statement,
+                # is a directive placement error — not a chain. Without this it
+                # fell through to parse_chain and reported the misleading
+                # "Expected effect or IO function name" at the keyword.
+                if ast["search"]:
+                    raise DslError("Only one search directive is allowed per program", _location(self.previous()))
+                raise DslError("'search' directive must appear before other statements", _location(self.previous()))
             if self.at_part_decl():
                 part = self.parse_part_decl()
                 part.planIndex = len(ast["chains"])
