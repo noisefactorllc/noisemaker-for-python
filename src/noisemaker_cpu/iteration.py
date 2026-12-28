@@ -100,6 +100,10 @@ def _references_particle_state(step, effects):
 
 
 def _is_animated_image_generator(step, effects):
+    # read/write boundary steps carry no effect_id, so a chain that starts with
+    # read(oN) before an iterated effect has no animated generator to fold in.
+    if step.get("kind") != "effect" or "effect_id" not in step:
+        return False
     definition = effects[step["effect_id"]]
     params = {name: spec.get("default") for name, spec in definition.get("params", {}).items()}
     params.update(step.get("params", {}))
