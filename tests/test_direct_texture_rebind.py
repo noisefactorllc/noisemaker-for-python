@@ -274,6 +274,53 @@ class PointOfUseSavedDrawTest(unittest.TestCase):
         self.assertEqual(_effect_seeds(program)[0], 21)
         self.assertEqual(_linked_producer(program)["params"]["seed"], 21)
 
+    def test_saved_draw_with_inherited_args_is_reused_at_a_second_site(self):
+        # The same saved call supplied twice must keep one draw under the
+        # rebound callee: the second `blendTex` reuses the first's arguments
+        # and seed instead of drawing a fresh producer there.
+        program = self._compile(
+            "let c = perlin(octaves: 3)\n"
+            "let perlin = noise()\n"
+            "noise().blendMode(blendTex: c()).blendMode(blendTex: c()).write(o0)\n"
+            "render(o0)\n"
+        )
+        self.assertEqual(_effect_seeds(program)[0], 22)
+        producers = _linked_producers(program)
+        self.assertEqual([step["effect_id"] for step in producers], ["synth/noise"] * 2)
+        self.assertEqual([step["params"]["seed"] for step in producers], [58, 58])
+        self.assertEqual([step["params"]["octaves"] for step in producers], [3, 3])
+
+    def test_saved_draw_through_a_rebound_alias_is_reused_at_a_second_site(self):
+        program = self._compile(
+            "let perlin = noise()\n"
+            "let noise = perlin()\n"
+            "let d = noise\n"
+            "noise().blendMode(blendTex: d()).blendMode(blendTex: d()).write(o0)\n"
+            "render(o0)\n"
+        )
+        self.assertEqual(_effect_seeds(program)[0], 21)
+        producers = _linked_producers(program)
+        self.assertEqual([step["effect_id"] for step in producers], ["synth/noise"] * 2)
+        self.assertEqual([step["params"]["seed"] for step in producers], [21, 21])
+
+
+def _linked_producers(program):
+    """The effect behind every `blendTex` surface, in source order."""
+    producers = []
+
+    def walk(steps):
+        for step in steps:
+            if step.get("effect_id") == "mixer/blendMode":
+                surface = step["surfaces"]["blendTex"][1]
+                inline = next(c for c in step["inlineChains"] if c["surface"] == surface)
+                producers.append(next(s for s in inline["chain"]["steps"] if s.get("kind") == "effect"))
+            for inline in step.get("inlineChains") or ():
+                walk(inline["chain"]["steps"])
+
+    for chain in program["chains"]:
+        walk(chain["steps"])
+    return producers
+
 
 def _linked_producer(program):
     """Follow `blendTex` to the surface it names and return that chain's effect."""
