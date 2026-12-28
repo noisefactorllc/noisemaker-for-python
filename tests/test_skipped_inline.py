@@ -30,6 +30,16 @@ FALSE_VOLUME = SEARCH + "noise().noise3d(volumeSize: x16, _skip: false).write(o0
 FALSE_SOLID = SEARCH + "noise3d(volumeSize: x16).solid(color: #00ff00, _skip: false).write(o0)\nrender(o0)\n"
 LIVE_SOLID = SEARCH + "noise3d(volumeSize: x16).solid(color: #00ff00).write(o0)\nrender(o0)\n"
 LIVE_VOLUME = SEARCH + "noise().noise3d(volumeSize: x16).write(o0)\nrender(o0)\n"
+# The 2D-only forms: a skipped starter must leave the live 2D input alone, and
+# a call after it must keep its place, while the unmarked and false-marked
+# forms still replace that input.
+FILTERED = "search synth, filter, render\n"
+SKIPPED_2D = SEARCH + "noise().solid(_skip: true).write(o0)\nrender(o0)\n"
+OMITTED_2D = SEARCH + "noise().write(o0)\nrender(o0)\n"
+SKIPPED_FILTER = FILTERED + "noise().solid(_skip: true).invert().write(o0)\nrender(o0)\n"
+OMITTED_FILTER = FILTERED + "noise().invert().write(o0)\nrender(o0)\n"
+FALSE_2D = SEARCH + "noise().solid(_skip: false).write(o0)\nrender(o0)\n"
+LIVE_2D = SEARCH + "noise().solid().write(o0)\nrender(o0)\n"
 # A skipped step that carries an argument chain, with a draw after it: the
 # skipped compile must leave the following chain's seed draws untouched, so
 # these are the real-output pairs the review asked for.
@@ -107,6 +117,36 @@ class SkippedInlineTest(unittest.TestCase):
         self.assertEqual(
             [s.get("effect_id") for s in self.steps(SKIPPED_VOLUME_BLEND)],
             ["synth/noise", "mixer/blendMode", None],
+        )
+
+    def test_skipped_inline_starter_preserves_live_input_for_render(self):
+        # `solid` here is a pure 2D starter: skipping it must leave the live
+        # input for `render(o0)`, and the plan must equal the omitted form.
+        self.assert_omitted(SKIPPED_2D, OMITTED_2D)
+        skipped = self.steps(SKIPPED_2D)
+        omitted = self.steps(OMITTED_2D)
+        self.assertEqual([s.get("effect_id") for s in skipped], ["synth/noise", None])
+        self.assertEqual(
+            compile_dsl(SKIPPED_2D, self.effects)["render_surface"],
+            compile_dsl(OMITTED_2D, self.effects)["render_surface"],
+        )
+        for step in skipped:
+            self.assertNotIn("_skip", step)
+            self.assertNotIn("_skip", step.get("params") or {})
+        # Control: unmarked and false-marked `solid` are authored starters that
+        # replace the input, so both keep the step and are not the omitted plan.
+        for program in (LIVE_2D, FALSE_2D):
+            live = self.steps(program)
+            self.assertEqual([s.get("effect_id") for s in live], ["synth/noise", "synth/solid", None])
+            self.assertIs(live[1].get("inline_starter"), True)
+            self.assertNotIn("_skip", live[1].get("params") or {})
+            self.assertNotEqual(live, omitted)
+
+    def test_skipped_step_leaves_later_calls_in_place(self):
+        self.assert_omitted(SKIPPED_FILTER, OMITTED_FILTER)
+        self.assertEqual(
+            [s.get("effect_id") for s in self.steps(SKIPPED_FILTER)],
+            ["synth/noise", "filter/invert", None],
         )
 
     def test_skipped_inline_solid_compiles_as_omitted(self):
