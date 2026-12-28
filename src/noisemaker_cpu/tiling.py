@@ -350,7 +350,9 @@ def compute_clamped_tile_layout(
 
 _SURFACE_REF_PATTERN = re.compile(r"^(o[0-7]|vol[0-7]|geo[0-7]|xyz[0-7]|vel[0-7]|rgba[0-7]|mesh[0-7])$")
 _SURFACE_KINDS = frozenset(("output", "source", "vol", "geo", "xyz", "vel", "rgba", "mesh"))
-_SHADERS_PRAGMA_RE = re.compile(r"^[ \t]*shaders[ \t]+([0-9][0-9.]*)", re.MULTILINE)
+# `^` under MULTILINE only matches after LF, so a program saved with bare-CR
+# breaks would hide the pragma (and, for `shaders 1*`, skip the legacy blocker).
+_SHADERS_PRAGMA_RE = re.compile(r"(?:^|(?<=[\r\n]))[ \t]*shaders[ \t]+([0-9][0-9.]*)", re.MULTILINE)
 _ARG_SKIP = frozenset(("_id", "_seed", "_skip", "_drawOp"))
 
 
