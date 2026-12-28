@@ -92,8 +92,13 @@ def tokenize_dsl(source, options=None):
             lexeme = advance()
             while _HEX.match(at(0)):
                 lexeme += advance()
-            if len(lexeme) not in (4, 7, 9):
-                raise DslError("Colors must use #RGB, #RRGGBB, or #RRGGBBAA", location)
+            # Canonical 2.x takes the whole [0-9a-fA-F] run as the literal and
+            # accepts only #RGB, #RRGGBB and #RRGGBBAA. A run of another length
+            # is invalid, and so is one that stops against an identifier
+            # character: `#123g` must not lex as "#123" + "g". Both are the
+            # unexpected-character diagnostic at the '#'.
+            if len(lexeme) not in (4, 7, 9) or _IDENT_CONT.match(at(0)):
+                raise DslError(f"Unexpected character {json.dumps(char)}", location)
             push("color", lexeme, location)
             continue
         if source.startswith('"""', state["index"]):

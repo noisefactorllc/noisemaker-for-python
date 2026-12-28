@@ -6,9 +6,10 @@ Pins what this checkout ships (measured from ``tokenize_dsl``/``parse_dsl``/
 * ``#RGB``, ``#RRGGBB`` and ``#RRGGBBAA`` tokenize as one ``color`` token in
   either hex case, with the leading ``#`` as the token location;
 * every other ``#...`` shape (``#``, ``#1``, ``#12``, ``#1234``, ``#12345``,
-  ``#1234567``, ``#123456789``, ``#1234567890``, ``#ggg``) raises a located
-  ``DslError("Colors must use #RGB, #RRGGBB, or #RRGGBBAA", location)`` whose
-  line/column is the ``#`` and whose ``code`` is ``None``;
+  ``#1234567``, ``#123456789``, ``#1234567890``, ``#ggg``, ``#12g``,
+  ``#12345g``) raises the canonical unexpected-character diagnostic
+  ``DslError('Unexpected character "#"', location)`` whose line/column is the
+  ``#`` and whose ``code`` is ``None``;
 * ``vec2``/``vec3``/``vec4`` keep their written values verbatim (no 8-bit or
   float32 truncation at parse time), and malformed literals (trailing comma,
   doubled comma, bare ``-``, missing ``)``, space-separated, adjacent calls)
@@ -31,7 +32,7 @@ from noisemaker_cpu.dsl.error import DslError
 from noisemaker_cpu.dsl.tokenizer import tokenize_dsl
 from noisemaker_cpu.renderer import _meta
 
-COLOR_MSG = "Colors must use #RGB, #RRGGBB, or #RRGGBBAA"
+COLOR_MSG = 'Unexpected character "#"'
 EFFECTS = _meta()["effects"]
 
 
@@ -116,14 +117,16 @@ class HexColorLiteralTest(unittest.TestCase):
         named = [t for t in tokenize_dsl("#fff", {"sourceName": "prog.dsl"}) if t["type"] == "color"][0]
         self.assertEqual(named["sourceName"], "prog.dsl")
 
-    def test_trailing_non_hex_text_is_not_folded_into_the_color(self):
-        # `#abcg` is a color token plus an identifier, so it fails at the
-        # parser with a located error rather than being silently accepted.
-        tokens = _tokens("#abcg")
-        self.assertEqual([(t["type"], t["lexeme"]) for t in tokens], [("color", "#abc"), ("identifier", "g")])
+    def test_trailing_identifier_character_invalidates_the_color(self):
+        # `#abcg` is not a color token plus an identifier: the hex run stops
+        # against `g`, so the whole literal is the unexpected-character error
+        # at the '#' (canonical 2.x), never a silent split.
+        with self.assertRaises(DslError) as caught:
+            tokenize_dsl("#abcg")
+        self.assertEqual(str(caught.exception), "<dsl>:1:1: " + COLOR_MSG)
         error = _raises("solid(color: #abcdefg).write(o0)")
-        self.assertEqual((error.line, error.column), (1, 21))
-        self.assertEqual(str(error), '<dsl>:1:21: Expected ")"')
+        self.assertEqual((error.line, error.column), (1, 14))
+        self.assertEqual(str(error), "<dsl>:1:14: " + COLOR_MSG)
 
     def test_compile_accepts_hex_colors(self):
         source = "search synth\nsolid(color: #ff000080).write(o0)\nrender(o0)\n"
