@@ -780,6 +780,14 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None, dra
             return left - right
         if operator == "*":
             return left * right
+        if operator == "%":
+            # Truncating remainder, as JS/runtime._js_scalar_binary: the only
+            # way a `%` node reaches here is the deferred `x % 0` the parser
+            # keeps unfolded, and JS answers NaN for that.
+            try:
+                return math.fmod(float(left), float(right))
+            except ValueError:
+                return float("nan")
         return _ieee_divide(left, right)
     if kind == "Chain" and bindings.pending is not None:
         return bindings.compile_inline_chain(value, draw_key)

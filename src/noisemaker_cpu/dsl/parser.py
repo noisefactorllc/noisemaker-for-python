@@ -88,7 +88,41 @@ def _parse_color(lexeme):
     return _HexColor(values)
 
 
-_PRECEDENCE = {"+": 1, "-": 1, "*": 2, "/": 2}
+_PRECEDENCE = {"+": 1, "-": 1, "*": 2, "/": 2, "%": 2}
+
+
+def _deferred_binary(lexeme, left, right, loc):
+    """A binary node kept unfolded until compile time."""
+    return {"kind": "binary", "operator": lexeme, "left": left, "right": right, "loc": loc}
+
+
+def _is_deferred(node):
+    """True for a node the parser must keep unfolded for the compiler.
+
+    A deferred `x % 0` stays deferred through negation too, so a unary node
+    is deferred exactly when the node it wraps is.
+    """
+    if not isinstance(node, dict):
+        return False
+    if node.get("kind") == "unary":
+        return _is_deferred(node.get("argument"))
+    return node.get("kind") == "binary"
+
+
+def _modulo(left, right):
+    """Truncating remainder, as the JS `%` the oracle runs.
+
+    JS (and GLSL/Rust) keep the dividend's sign: -7 % 3 is -1, not Python's 2.
+    math.fmod has exactly those IEEE-754 semantics, except that it raises for
+    an infinite dividend where JS answers NaN (`1e999 % 2`), which the fold
+    below turns back into NaN. A zero divisor never reaches here: the caller
+    keeps that expression deferred.
+    """
+    try:
+        return math.fmod(left, right)
+    except ValueError:
+        # `Infinity % 2` is NaN in JS, and NaN is what the fold must produce.
+        return math.nan
 
 
 class _Parser:
@@ -566,9 +600,23 @@ class _Parser:
             self.current += 1
             op_loc = _location(operator)
             right = self.parse_value_expression(_PRECEDENCE[operator["lexeme"]] + 1)
+            lexeme = operator["lexeme"]
+            if _is_deferred(left) or _is_deferred(right):
+                # A deferred `x % 0` and anything built on it stay nodes for
+                # the compiler instead of failing the numeric coercion.
+                left = _deferred_binary(lexeme, left, right, op_loc)
+                continue
             lhs = _to_number(left, op_loc)
             rhs = _to_number(right, op_loc)
-            lexeme = operator["lexeme"]
+            if lexeme == "%":
+                if rhs == 0:
+                    # Upstream keeps `x % 0` as a binary node: JS would yield
+                    # NaN here, and folding it would also lose the expression
+                    # the compiler still has to see.  Fold nothing.
+                    left = _deferred_binary("%", lhs, rhs, op_loc)
+                    continue
+                left = _modulo(lhs, rhs)
+                continue
             left = (
                 lhs + rhs
                 if lexeme == "+"
@@ -586,7 +634,11 @@ class _Parser:
         if self.match("-"):
             operator = self.previous()
             op_loc = _location(operator)
-            return -_to_number(self.parse_value_unary(), op_loc)
+            operand = self.parse_value_unary()
+            if _is_deferred(operand):
+                # A deferred `x % 0` keeps its node shape under negation too.
+                return {"kind": "unary", "operator": "-", "argument": operand, "loc": op_loc}
+            return -_to_number(operand, op_loc)
         return self.parse_value_primary()
 
     def _reject_split_literal(self, token):

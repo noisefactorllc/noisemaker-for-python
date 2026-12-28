@@ -15,7 +15,7 @@ from .error import DslError
 
 KEYWORDS = {"search", "let", "render", "true", "false", "subchain"}
 PUNCTUATION = set("()[]{},.:=;")
-OPERATORS = set("+-*/")
+OPERATORS = set("+-*/%")
 
 _WS = re.compile(r"\s")
 _HEX = re.compile(r"[0-9a-fA-F]")
