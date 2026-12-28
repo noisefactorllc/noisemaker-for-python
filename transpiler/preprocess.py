@@ -28,6 +28,17 @@ _SHARED_SHADERS_ROOT = os.path.abspath(
 )
 
 
+_NEWLINE = re.compile(r"\r\n?")
+
+
+def _normalize_newlines(source: str) -> str:
+    """Collapse CRLF and lone-CR line endings to LF. The preprocessor splits on
+    LF only, so a shader saved with bare-CR breaks would otherwise arrive as a
+    single line: `#version` would be detected at the head of the whole file and
+    every declaration after it dropped."""
+    return _NEWLINE.sub("\n", source)
+
+
 def _strip_comments(source: str) -> str:
     """Remove block and line comments before preprocessing. The tokenizer strips
     comments too, but the preprocessor runs first on raw text — a `//` comment
@@ -35,7 +46,9 @@ def _strip_comments(source: str) -> str:
     otherwise be captured into the macro and comment out every later expansion.
     GLSL has no string literals, so this is unambiguous."""
     source = re.sub(r"/\*.*?\*/", " ", source, flags=re.DOTALL)
-    source = re.sub(r"//[^\n]*", "", source)
+    # A line comment ends at either line-ending character: `[^\n]*` would make a
+    # lone-CR break part of the comment and swallow the rest of the shader.
+    source = re.sub(r"//[^\r\n]*", "", source)
     return source
 
 
@@ -72,7 +85,7 @@ def _read_shared_file(inc_name: str, roots=None) -> str | None:
 
 def _assert_no_version_in_header(source: str, inc_name: str) -> None:
     in_block = False
-    for line in source.split("\n"):
+    for line in _normalize_newlines(source).split("\n"):
         active = []
         i = 0
         n = len(line)
@@ -126,8 +139,8 @@ def expand_includes_with_deps(
         deps = {}
     out = []
     in_block = False
-    for raw in source.split("\n"):
-        line = raw[:-1] if raw.endswith("\r") else raw
+    for raw in _normalize_newlines(source).split("\n"):
+        line = raw
         if not in_block and _INCLUDE_DIRECTIVE.match(line):
             m = _VALID_INCLUDE.match(line)
             if not m:
