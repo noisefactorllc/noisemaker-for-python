@@ -786,6 +786,9 @@ def _evaluate_value(value, bindings, osc_depth=0, resolving=None, meta=None, dra
     raise DslError(f"Unsupported DSL value {kind}", value.get("loc"))
 
 
+_RANDOM_CALLS = frozenset({"random", "randInt", "randFloat", "randBool", "pick"})
+
+
 def _resolve_args(args, bindings, key, op, spec):
     resolved = []
     for index, arg in enumerate(args):
@@ -793,6 +796,19 @@ def _resolve_args(args, bindings, key, op, spec):
             meta = {"from_string": isinstance(arg["value"], str), "from_bare_ident": False, "from_let": False}
             resolved.append({**arg, "_meta": meta})
             continue
+        if arg["name"] == "_seed" and not getattr(bindings, "legacy_1x", False):
+            # 2.x step metadata, not an effect parameter. A random draw cannot
+            # name a fixed element seed, so it is reported before the value is
+            # expanded (which would otherwise fail as an unknown effect).
+            value = arg["value"]
+            if isinstance(value, dict) and value.get("kind") == "Chain":
+                for inner in value.get("calls") or ():
+                    if inner.get("name") in _RANDOM_CALLS:
+                        raise DslError(
+                            f"S013: _seed must be a fixed seed, not the random call '{_binding_name(inner['name'])}'",
+                            inner.get("loc") or arg["loc"],
+                            "S013",
+                        )
         meta = {"from_string": False, "from_bare_ident": False, "from_let": False}
         draw_key = None
         if key is not None:
@@ -1061,6 +1077,22 @@ def _normalize_effect_detailed(effect_id, spec, args, bindings=None, raw_args=No
             if seen_ids is not None:
                 seen_ids.add(scope_key)
             element_id = value
+            continue
+        if named and supplied == "_seed" and not getattr(bindings, "legacy_1x", False):
+            # 2.x per-element seed: a whole number in the full uint32 range.
+            # It replaces this element's inherited seed draw (it does not
+            # combine with the program seed); an explicit `seed:` still wins
+            # because the draw below skips a provided param.
+            raw_val = raw_args[index]["value"] if raw_args is not None and index < len(raw_args) else arg["value"]
+            if not _is_number(raw_val) or not math.isfinite(raw_val) or not float(raw_val).is_integer() or not (0 <= raw_val <= 0xFFFFFFFF):
+                raise DslError(
+                    "S012: _seed must be a whole number from 0 to 4294967295",
+                    arg["loc"],
+                    "S012",
+                )
+            element_seed = int(raw_val)
+            params["_seed"] = element_seed
+            provided.add("_seed")
             continue
         if named and supplied == "_skip" and not getattr(bindings, "legacy_1x", False) and isinstance(arg["value"], bool):
             # 2.x step metadata, not an effect parameter. A true marker is
@@ -1660,8 +1692,17 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
         params, surfaces, provided, element_id = _normalize_effect_detailed(
             effect_id, spec, args, bindings, call["args"]
         )
+        # A local `_seed` restarts this element's keys at the canonical op name
+        # (no @occurrence and no enclosing/inline key), so the same `_seed`
+        # draws the same seed for every occurrence of an effect. It is step
+        # metadata either way, so it never survives into the step params.
+        element_seed = params.pop("_seed", None)
         if key is not None:
-            _inherit_seeds(bindings.program_seed, key, op, spec, params, provided)
+            _inherit_seeds(
+                bindings.program_seed if element_seed is None else element_seed,
+                key if element_seed is None else draw_key_effect_name(op),
+                op, spec, params, provided,
+            )
         if inline_starter:
             if received_image:
                 target_input = _first_unset_input(spec, provided, {"surface"})

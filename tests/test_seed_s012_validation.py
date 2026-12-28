@@ -47,26 +47,36 @@ def _render(body):
 
 
 class UnderscoreSeedIsUndeclaredTests(unittest.TestCase):
-    """`_seed:` is never a real parameter, whatever the value shape."""
+    """`_seed:` is a 2.x per-element seed, validated as a uint32 whole number."""
 
-    def test_numeric_and_let_bound_values_are_unknown_parameters(self):
-        for value in ("0", "9", "1.5", "-1", "s"):
+    def test_numeric_and_let_bound_values_are_validated(self):
+        # A resolved let is a number like any literal, so it follows the same
+        # S012 rule; `_seed` is no longer reported as an effect parameter.
+        for value in ("0", "9", "2"):
+            with self.subTest(value=value):
+                params = _step_params(f"let s = 2\ncurl(_seed: {value}).write(o0)", "synth, render")
+                self.assertNotIn("_seed", params)
+        for value in ("1.5", "-1", "s"):
             with self.subTest(value=value):
                 with self.assertRaises(DslError) as raised:
-                    _compile(f"let s = 2\ncurl(_seed: {value}).write(o0)")
-                self.assertIn('Unknown parameter "_seed"', str(raised.exception))
+                    _compile(f"let s = 1.5\ncurl(_seed: {value}).write(o0)")
+                self.assertEqual(raised.exception.code, "S012")
+                self.assertIn("_seed must be a whole number from 0 to 4294967295", str(raised.exception))
 
-    def test_valid_integer_literal_is_still_rejected(self):
-        with self.assertRaises(DslError) as raised:
-            _compile("curl(_seed: 0).write(o0)")
-        self.assertIn("_seed", str(raised.exception))
+    def test_valid_integer_literal_is_accepted(self):
+        # Without a `seed` directive this element draws no program seed, so
+        # only the absence of `_seed` is guaranteed here.
+        params = _step_params("curl(_seed: 0).write(o0)")
+        self.assertNotIn("_seed", params)
+        self.assertEqual(_compile("seed 7\ncurl(_seed: 0).write(o0)")["chains"][0]["steps"][0]["explicit_params"], ["_seed"])
 
-    def test_random_integer_calls_fail_at_the_effect_lookup(self):
+    def test_random_integer_calls_report_s013(self):
         for call in ("randInt(1, 5)", "pick(1, 2, 3)"):
             with self.subTest(call=call):
                 with self.assertRaises(DslError) as raised:
                     _compile(f"curl(_seed: {call}).write(o0)")
-                self.assertIn("Unknown effect", str(raised.exception))
+                self.assertEqual(raised.exception.code, "S013")
+                self.assertIn("_seed must be a fixed seed", str(raised.exception))
 
 
 class DeclaredSeedCompileContractTests(unittest.TestCase):
@@ -145,16 +155,23 @@ class SeededDrawDeterminismTests(unittest.TestCase):
 
 
 class NoInventedDiagnosticCodesTests(unittest.TestCase):
-    """S012/S013 do not exist here; rejections carry no such code."""
+    """`_seed` rejections use S012/S013; `seed:` rejections stay render-time."""
 
-    def test_seed_value_rejections_raise_without_s012_s013(self):
-        for body in (
-            "curl(_seed: 1.5).write(o0)",
-            "let s = 2\ncurl(_seed: s).write(o0)",
-            "curl(_seed: randInt(1, 5)).write(o0)",
-            "curl(seed: randInt(1, 5)).write(o0)",
-            "curl(seed: pick(1, 2, 3)).write(o0)",
+    def test_seed_value_rejections_use_the_seed_codes(self):
+        for body, code in (
+            ("curl(_seed: 1.5).write(o0)", "S012"),
+            ("curl(_seed: -1).write(o0)", "S012"),
+            ("curl(_seed: randInt(1, 5)).write(o0)", "S013"),
         ):
+            with self.subTest(body=body):
+                with self.assertRaises(DslError) as raised:
+                    _compile(body)
+                self.assertEqual(raised.exception.code, code)
+
+    def test_declared_seed_arguments_keep_their_existing_rejections(self):
+        # `seed:` is still forwarded unvalidated by the compiler, so its
+        # random-call argument fails at the effect lookup, not as S012/S013.
+        for body in ("curl(seed: randInt(1, 5)).write(o0)", "curl(seed: pick(1, 2, 3)).write(o0)"):
             with self.subTest(body=body):
                 with self.assertRaises(DslError) as raised:
                     _compile(body)
