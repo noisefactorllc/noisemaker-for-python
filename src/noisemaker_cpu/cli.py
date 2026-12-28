@@ -22,6 +22,7 @@ from contextlib import contextmanager
 
 import click
 
+from .dsl.error import DslError, format_diagnostic
 from .png import decode_png, encode_png
 from .renderer import ParameterRangeError, _coerce, _meta, render_dsl, render_effect
 
@@ -131,6 +132,15 @@ def _clean_range_errors():
         yield
     except ParameterRangeError as exc:
         raise click.ClickException(str(exc)) from exc
+
+
+@contextmanager
+def _clean_dsl_errors(source: str):
+    """Render a DslError with the offending source row and an aligned caret."""
+    try:
+        yield
+    except DslError as exc:
+        raise click.ClickException(format_diagnostic(source, exc)) from exc
 
 
 def _bind_input(effect_id: str, surface) -> dict:
@@ -319,7 +329,7 @@ def _cleanup_frames(save_frames, frames_dir):
 def run(width, height, time_value, seed, filename, input_filename, textures):
     source = sys.stdin.read()
     external = _load_external_textures(input_filename, textures)
-    with _clean_range_errors():
+    with _clean_range_errors(), _clean_dsl_errors(source):
         surface = render_dsl(
             source, width=width, height=height, seed=seed, time=time_value, external_textures=external
         )
