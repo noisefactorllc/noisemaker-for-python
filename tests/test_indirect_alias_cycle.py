@@ -161,12 +161,16 @@ class IndirectAliasCycleTest(unittest.TestCase):
             [("synth/noise", 22), ("mixer/blendMode", None)],
         )
 
-    def test_a_bare_self_declaration_of_an_effect_name_still_compiles(self):
-        # Unchanged control: `noise` is not bound yet, so this copies the effect.
-        self.assertEqual(
-            _drawn(_compile("let noise = noise\nnoise().write(o0)")),
-            [("synth/noise", 8)],
-        )
+    def test_a_bare_self_declaration_of_an_effect_name_reports_s001(self):
+        # `noise` is not bound yet, so this is not a copy of anything: the let
+        # reads the name it declares and can never resolve, exactly as the
+        # pinned CPU compiler refuses it (`let b = b` at 3:9 likewise).
+        with self.assertRaises(DslError) as caught:
+            _compile("let noise = noise\nnoise().write(o0)")
+        error = caught.exception
+        self.assertEqual(error.code, "S001")
+        self.assertEqual(str(error), "<dsl>:3:13: Automation cycle detected: noise -> noise")
+        self.assertEqual((error.line, error.column), (3, 13))
 
 
 if __name__ == "__main__":

@@ -1931,6 +1931,20 @@ def _declaration_cycle(binding, bindings):
     return None
 
 
+def _direct_self_alias(binding):
+    """Location of a let whose entire value is a bare read of the name it declares.
+
+    The pinned CPU compiler refuses every such let with S001, whether or not the
+    name already has a binding. A call of the name (let b = b()) and a copy of
+    another name (let a = b) are valid.
+    """
+    value = binding.get("value")
+    if not isinstance(value, dict) or value.get("kind") != "identifier":
+        return None
+    if value["name"] != binding["name"] or "." in value["name"]:
+        return None
+    return value.get("loc")
+
 
 def _declare_binding(binding, bindings):
     """Declares one let. Statement order (upstream 9cc041d0): a chain sees only the
@@ -1944,11 +1958,16 @@ def _declare_binding(binding, bindings):
     before the let, so a later `let c = ...` cannot change what this let reads.
     Every bound name in the let's arguments is captured at declaration under a
     fresh private name; callee names are left to resolve where they are used."""
-    # A let whose own surface arguments read the name it declares (or a name an
-    # earlier partial reads back to it) can never resolve, so report the cycle
-    # at declaration rather than only if some later chain happens to expand it.
+    # A let whose own value reads the name it declares — bare (`let b = b`) or as
+    # a surface argument (`let b = blendMode(blendTex: b)`, or a name an earlier
+    # partial reads back to it) — can never resolve, so report the cycle at
+    # declaration rather than only if some later chain happens to expand it.
     # This runs before capture, which would otherwise alias an earlier binding
     # of the same name.
+    self_alias = _direct_self_alias(binding)
+    if self_alias is not None:
+        name = binding["name"]
+        raise DslError(f"Automation cycle detected: {_binding_cycle([name, name])}", self_alias, "S001")
     cycle = _declaration_cycle(binding, bindings)
     if cycle is not None:
         names, loc = cycle

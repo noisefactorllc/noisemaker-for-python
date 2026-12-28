@@ -153,7 +153,7 @@ class CapturedDrawControlsTest(unittest.TestCase):
         rebound = _program(
             "let c = noise()\n"
             "part p {\n"
-            "  let noise = noise\n"
+            "  let a = noise\n"
             "  let e = c\n"
             "  noise().blendMode(blendTex: e).write(o0)\n"
             "}\n"
@@ -169,7 +169,7 @@ class CapturedDrawControlsTest(unittest.TestCase):
 
     def test_saved_texture_with_id_keeps_its_state_key_outside_a_part(self):
         plain = _program('let c = noise(_id: "x")\nlet e = c\ne().write(o0)')
-        rebound = _program('let c = noise(_id: "x")\nlet noise = noise\nlet e = c\ne().write(o0)')
+        rebound = _program('let c = noise(_id: "x")\nlet a = noise\nlet e = c\ne().write(o0)')
         self.assertEqual(_effect_seeds(plain), [23])
         self.assertEqual(_effect_seeds(rebound), [23])
         self.assertEqual(plain["elementKeys"], {"x": {"op": "synth.noise", "key": "id_x@synth.noise"}})
