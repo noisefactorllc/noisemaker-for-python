@@ -331,7 +331,12 @@ class _Parser:
                 if namespace["type"] != "identifier" and not (
                     namespace["type"] == "keyword" and namespace["lexeme"] == "render"
                 ):
-                    raise DslError("Expected namespace after search", _location(namespace))
+                    raise DslError("Expected namespace after search", _location(namespace), "P004")
+                if ast["search"] and namespace["line"] != self.previous()["line"]:
+                    # A comma must be followed by another namespace on the same
+                    # line. Without this the list swallowed the next statement's
+                    # head ("noise", "render", "filter") as a namespace.
+                    raise DslError("Expected namespace after search", _location(namespace), "P004")
                 self.current += 1
                 ast["search"].append(namespace["lexeme"])
                 if not self.match(","):
@@ -358,8 +363,16 @@ class _Parser:
                 # fell through to parse_chain and reported the misleading
                 # "Expected effect or IO function name" at the keyword.
                 if ast["search"]:
-                    raise DslError("Only one search directive is allowed per program", _location(self.previous()))
-                raise DslError("'search' directive must appear before other statements", _location(self.previous()))
+                    raise DslError(
+                        "Only one search directive is allowed per program",
+                        _location(self.previous()),
+                        "P004",
+                    )
+                raise DslError(
+                    "'search' directive must appear before other statements",
+                    _location(self.previous()),
+                    "P004",
+                )
             if self.at_part_decl():
                 part = self.parse_part_decl()
                 part.planIndex = len(ast["chains"])
