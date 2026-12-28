@@ -19,10 +19,12 @@ OPERATORS = set("+-*/")
 
 _WS = re.compile(r"\s")
 _HEX = re.compile(r"[0-9a-fA-F]")
-_DIGIT = re.compile(r"\d")
+# ASCII digits only: `\d` also matches non-ASCII digits (U+0662, U+FF18), which
+# the JS lexer treats as unexpected characters, not as numbers or surface refs.
+_DIGIT = re.compile(r"[0-9]")
 _IDENT_START = re.compile(r"[A-Za-z_]")
 _IDENT_CONT = re.compile(r"[A-Za-z0-9_]")
-_SURFACE = re.compile(r"^o\d+$")
+_SURFACE = re.compile(r"^o[0-9]+$")
 
 
 def tokenize_dsl(source, options=None):
