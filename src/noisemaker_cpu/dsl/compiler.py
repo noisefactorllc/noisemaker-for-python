@@ -832,17 +832,105 @@ def _merge_partial(stored, call):
     return merged
 
 
+_SURFACE_TARGET_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+# Names that belong to the object model rather than to a surface. A target with
+# one of these names would shadow (or be shadowed by) `__proto__`,
+# `Object.prototype.toString` and friends on the JS backends, and the Python
+# dunders on this one, so it can never name a surface: reject it instead of
+# binding a volume/geometry key that silently collides.
+_RESERVED_SURFACE_TARGETS = frozenset(
+    {
+        "__proto__",
+        "prototype",
+        "constructor",
+        "toString",
+        "toLocaleString",
+        "valueOf",
+        "hasOwnProperty",
+        "isPrototypeOf",
+        "propertyIsEnumerable",
+        "__defineGetter__",
+        "__defineSetter__",
+        "__lookupGetter__",
+        "__lookupSetter__",
+    }
+)
+
+
+def _is_reserved_surface_target(name):
+    if not isinstance(name, str):
+        return False
+    if name in _RESERVED_SURFACE_TARGETS:
+        return True
+    # Python dunders (`__class__`, `__dict__`, `__bases__`, ...): anything
+    # bounded by double underscores is attribute machinery, not a surface.
+    return len(name) > 4 and name.startswith("__") and name.endswith("__")
+
+
+def _surface_target_name(node):
+    """The surface name a target node refers to, or None when it cannot name
+    one (wrong shape, dotted path, or a reserved prototype/dunder key)."""
+    if not isinstance(node, dict):
+        return None
+    kind = node.get("kind")
+    if kind not in {"surface", "identifier"}:
+        return None
+    name = node.get("name")
+    if not isinstance(name, str) or not _SURFACE_TARGET_RE.match(name):
+        return None
+    if _is_reserved_surface_target(name):
+        return None
+    return name
+
+
+def _reserved_surface_target(call):
+    for arg in call.get("args") or ():
+        value = arg.get("value")
+        if isinstance(value, dict) and value.get("kind") in {"surface", "identifier"}:
+            if _is_reserved_surface_target(value.get("name")):
+                return value["name"]
+    return None
+
+
+def _surface_token_target(call):
+    """An `oN` image-surface token used where a volume/geometry name belongs."""
+    for arg in call.get("args") or ():
+        value = arg.get("value")
+        if isinstance(value, dict) and value.get("kind") == "surface":
+            return value.get("name")
+    return None
+
+
+def _reject_bad_volume_target(call):
+    reserved = _reserved_surface_target(call)
+    if reserved is not None:
+        raise DslError(
+            f'Surface target "{reserved}" is a reserved prototype/dunder name and cannot name a surface',
+            call["loc"],
+            "S001",
+        )
+    token = _surface_token_target(call)
+    if token is not None:
+        # write3d/read3d store volumes and geometries in the same surface map as
+        # images, so an image token here would alias (and be overwritten by) the
+        # image surface of the same name.
+        raise DslError(
+            f'Volume/geometry target "{token}" is an image surface; write3d/read3d take a volume or geometry name',
+            call["loc"],
+            "S001",
+        )
+
+
 def _volume_references(call):
     if call["argMode"] != "positional" or len(call["args"]) != 2:
         return None
     names = []
     for arg in call["args"]:
-        value = arg["value"]
-        if not isinstance(value, dict) or value.get("kind") not in {"surface", "identifier"}:
+        name = _surface_target_name(arg["value"])
+        if name is None:
             return None
-        if value["kind"] == "identifier" and "." in value["name"]:
-            return None
-        names.append(value["name"])
+        names.append(name)
     return names
 
 
@@ -1501,11 +1589,14 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
                 raise DslError("Expected effect or IO function name", call["loc"])
             if open_loop is not None:
                 raise DslError("loopBegin must be closed by loopEnd before write", call["loc"])
+            _reject_bad_volume_target(call)
             references = _volume_references(call)
             if not references:
                 raise DslError("Expected surface reference", call["loc"])
             steps.append({"kind": "write3d", "volume": references[0], "geometry": references[1], "loc": call["loc"]})
             return
+        if call["name"] == "read3d":
+            _reject_bad_volume_target(call)
         references = _read3d_references(call) if call["name"] == "read3d" and at_start else None
         if references:
             steps.append({"kind": "read3d", "volume": references[0], "geometry": references[1], "loc": call["loc"]})
