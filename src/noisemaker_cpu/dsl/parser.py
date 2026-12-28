@@ -8,6 +8,7 @@ enum-member identifiers, and canonical `read(oN)` surface references.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 
@@ -580,10 +581,34 @@ class _Parser:
             return -_to_number(self.parse_value_unary(), op_loc)
         return self.parse_value_primary()
 
+    def _reject_split_literal(self, token):
+        """Reject a value such as ``1.2.3`` as one malformed literal.
+
+        The tokenizer deliberately splits dotted runs into ``1.2`` + ``.3`` so
+        the ``shaders`` pragma can reassemble a version triple. At a value site
+        that split is a silently truncated number, so report the whole run.
+        """
+        lexeme = token["lexeme"]
+        end_line = token["line"]
+        end_column = token["column"] + len(lexeme)
+        while (
+            self.peek()["type"] == "number"
+            and self.peek()["lexeme"].startswith(".")
+            and self.peek()["line"] == end_line
+            and self.peek()["column"] == end_column
+        ):
+            following = self.tokens[self.current]
+            self.current += 1
+            lexeme += following["lexeme"]
+            end_column += len(following["lexeme"])
+        if lexeme != token["lexeme"]:
+            raise DslError(f"Invalid numeric literal {json.dumps(lexeme)}", _location(token))
+
     def parse_value_primary(self):
         token = self.peek()
         if token["type"] == "number":
             self.current += 1
+            self._reject_split_literal(token)
             return token["value"]
         if token["type"] == "string":
             self.current += 1
