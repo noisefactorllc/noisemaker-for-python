@@ -21,6 +21,14 @@ def _steps(body):
     return compile_dsl(f"{PREFIX}{body}\nrender(o0)", EFFECTS)["chains"][0]["steps"]
 
 
+def _surface_name(ref):
+    if isinstance(ref, (tuple, list)):
+        return ref[-1]
+    if isinstance(ref, dict):
+        return ref.get("name")
+    return ref
+
+
 def _seeds(body):
     """Chain seeds in step order, with each inline texture's seeds nested."""
     collected = []
@@ -50,6 +58,17 @@ class ElementSeedDrawTests(unittest.TestCase):
     def test_inline_texture_draw_uses_its_own_local_seed(self):
         # Chain element keeps program seed 8; the inline blendTex noise draws 92.
         self.assertEqual(_seeds("noise().blendMode(blendTex: noise(_seed: 9)).write(o0)"), [8, [92]])
+
+    def test_blend_texture_producer_is_wired_to_the_local_seed(self):
+        steps = _steps("noise().blendMode(blendTex: noise(_seed: 9)).write(o0)")
+        blend = next(step for step in steps if step.get("effect_id") == "mixer/blendMode")
+        surface = _surface_name(blend["surfaces"]["blendTex"])
+        producers = [e for e in blend.get("inlineChains") or () if e["surface"] == surface]
+        self.assertEqual(len(producers), 1)
+        inner = [s for s in producers[0]["chain"]["steps"] if s.get("kind") == "effect"]
+        self.assertEqual([s["effect_id"] for s in inner], ["synth/noise"])
+        self.assertEqual([s["params"]["seed"] for s in inner], [92])
+        self.assertEqual(inner[0]["explicit_params"], ["_seed"])
 
     def test_same_local_seed_repeats_across_occurrences(self):
         self.assertEqual(_seeds("noise(_seed: 9).noise(_seed: 9).write(o0)"), [92, 92])
