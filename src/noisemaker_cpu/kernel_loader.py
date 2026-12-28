@@ -35,6 +35,11 @@ def load_kernel(source: str, name: str = "run_pixel") -> Kernel:
     Raises ``NameError`` if ``name`` is not defined by ``source`` after
     execution, and ``TypeError`` if the binding exists but is not callable.
     """
+    # A leading byte-order mark is an encoding signature, not Python text:
+    # `compile` rejects U+FEFF as a non-printable character, so drop exactly
+    # one before compiling. A second one stays an ordinary syntax error.
+    if source[:1] == "\ufeff":
+        source = source[1:]
     code = compile(source, f"<kernel:{name}>", "exec")
     namespace: dict[str, object] = {}
     exec(code, namespace)

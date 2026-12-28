@@ -30,6 +30,11 @@ def tokenize_dsl(source, options=None):
     if not isinstance(source, str):
         raise TypeError("DSL source must be a string")
     source_name = options.get("sourceName", "<dsl>")
+    # A leading byte-order mark is an encoding signature, not source text:
+    # drop exactly one so the first token still reports line 1 column 1. A
+    # U+FEFF anywhere else stays an ordinary (and therefore invalid) byte.
+    if source[:1] == "\ufeff":
+        source = source[1:]
     tokens = []
     length = len(source)
     state = {"index": 0, "line": 1, "column": 1}

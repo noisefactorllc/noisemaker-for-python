@@ -41,9 +41,9 @@ def _load_archive(directory: str | None = None) -> dict:
     directory = archive_dir() if directory is None else directory
     if directory in _ARCHIVES:
         return _ARCHIVES[directory]
-    with open(os.path.join(directory, "editions.json"), encoding="utf-8") as f:
+    with open(os.path.join(directory, "editions.json"), encoding="utf-8-sig") as f:
         editions_doc = json.load(f)
-    with open(os.path.join(directory, "catalog.json"), encoding="utf-8") as f:
+    with open(os.path.join(directory, "catalog.json"), encoding="utf-8-sig") as f:
         catalog_doc = json.load(f)
     archive = {
         "line_map": editions_doc["lineMap"],

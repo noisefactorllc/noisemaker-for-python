@@ -1107,7 +1107,7 @@ def build(ids, out_dir=BUNDLE, update_lock=False):
     os.makedirs(parent, exist_ok=True)
     lock_path = os.path.join(out_dir, "bundle-lock.json")
     if os.path.exists(lock_path):
-        with open(lock_path) as f:
+        with open(lock_path, encoding="utf-8-sig") as f:
             old = json.load(f)
     else:
         old = {"hashes": {}}

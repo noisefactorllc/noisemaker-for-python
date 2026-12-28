@@ -41,6 +41,10 @@ def format_source_line(source: str, line: int, column: int) -> tuple[str, str]:
     lines up under the reported column instead of drifting by one space per
     skipped tab stop.
     """
+    # The tokenizer drops a leading byte-order mark before it counts columns,
+    # so the row must be stripped the same way or the caret lands one short.
+    if source[:1] == "\ufeff":
+        source = source[1:]
     rows = source.split("\n")
     index = int(line) - 1
     raw = rows[index] if 0 <= index < len(rows) else ""

@@ -72,7 +72,7 @@ _BUNDLE_LOCK = _HERE.parent / "src" / "noisemaker_cpu" / "bundle" / "bundle-lock
 
 def _locked_version() -> str:
     """The exact CDN build the committed bundle was transpiled from."""
-    return json.loads(_BUNDLE_LOCK.read_text(encoding="utf-8"))["version"]
+    return json.loads(_BUNDLE_LOCK.read_text(encoding="utf-8-sig"))["version"]
 
 
 # Default to the locked exact build: every dot release is immutable, so a
@@ -196,7 +196,10 @@ def _fetch_text(url: str) -> str:
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             charset = response.headers.get_content_charset() or "utf-8"
-            return response.read().decode(charset)
+            text = response.read().decode(charset)
+            # A byte-order mark is an encoding signature, not JSON text: drop
+            # exactly one so a first fetch parses like the cached copy does.
+            return text[1:] if text[:1] == "\ufeff" else text
     except urllib.error.HTTPError as exc:
         raise CDNError(f"CDN {exc.code} {exc.reason} for {url}") from exc
     except (urllib.error.URLError, OSError) as exc:
@@ -206,7 +209,7 @@ def _fetch_text(url: str) -> str:
 def _cached_text(version: str, rel_path: str, url: str) -> str:
     cache_file = _cache_dir(version) / rel_path
     if cache_file.exists():
-        return cache_file.read_text(encoding="utf-8")
+        return cache_file.read_text(encoding="utf-8-sig")
     text = _fetch_text(url)
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     cache_file.write_text(text, encoding="utf-8")
@@ -549,7 +552,7 @@ def fetch_effect(effect_id: str, version: str = CDN_VERSION) -> dict:
     # no JavaScript files ever live in this Python project).
     cache_file = _cache_dir(version) / "effects" / f"{effect_id}.json"
     if cache_file.exists():
-        cached = _normalize_effect(effect_id, json.loads(cache_file.read_text(encoding="utf-8")))
+        cached = _normalize_effect(effect_id, json.loads(cache_file.read_text(encoding="utf-8-sig")))
         if cached.get("_cdnSchema") == 2 and (
             cached["domain"] in {"image", "loop-begin", "loop-end"} or cached.get("outputTex3d")
         ):

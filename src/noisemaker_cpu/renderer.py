@@ -170,7 +170,9 @@ def _meta() -> dict:
         return edition["meta"]
     global _META
     if _META is None:
-        with open(os.path.join(bundle_dir(), "metadata.json"), encoding="utf-8") as f:
+        # `utf-8-sig` decodes away a leading byte-order mark (a file saved as
+        # "UTF-8 with BOM") and is identical to `utf-8` for BOM-free files.
+        with open(os.path.join(bundle_dir(), "metadata.json"), encoding="utf-8-sig") as f:
             _META = json.load(f)
     return _META
 
