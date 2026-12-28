@@ -488,15 +488,29 @@ def _round_half_up(value) -> int:
     return math.floor(value + 0.5)
 
 
+def _validate_extent(width, height) -> None:
+    """Reject render extents that cannot describe a pixel grid.
+
+    Zero, negative, boolean and non-finite (NaN/inf) extents would otherwise
+    divide by zero while deriving the aspect ratio, or produce NaN uniforms.
+    """
+    if not isinstance(width, int) or isinstance(width, bool) or width <= 0:
+        raise ValueError("width must be a positive integer")
+    if not isinstance(height, int) or isinstance(height, bool) or height <= 0:
+        raise ValueError("height must be a positive integer")
+
+
 def _size_component(spec, params, full_size, resources=None, axis="width"):
     if spec is None or (
         isinstance(spec, str) and spec in {"input", "screen", "auto", "resolution", "100%"}
     ):
         return full_size
     if isinstance(spec, (int, float)):
-        return max(1, _round_half_up(spec))
+        return _positive_extent(spec, axis, f"{axis} {spec!r}", round_half=True)
     if isinstance(spec, str) and spec.endswith("%"):
-        return max(1, _round_half_up(full_size * float(spec[:-1]) / 100))
+        return _positive_extent(
+            full_size * float(spec[:-1]) / 100, axis, f"{axis} {spec!r}", round_half=True
+        )
     if isinstance(spec, dict):
         input_override = spec.get("inputOverride")
         if input_override and resources and resources.get(input_override) is not None:
@@ -511,26 +525,49 @@ def _size_component(spec, params, full_size, resources=None, axis="width"):
             has_transform = "power" in spec or "multiply" in spec
             param_default = spec.get("paramDefault", spec.get("default", 64))
             value = params.get(spec["param"], param_default)
-            if "multiply" in spec:
-                value *= spec["multiply"]
-            if "power" in spec:
-                value = float(value) ** spec["power"]
+            try:
+                if "multiply" in spec:
+                    value *= spec["multiply"]
+                if "power" in spec:
+                    value = float(value) ** spec["power"]
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(
+                    f"{axis} dimension from param '{spec['param']}' is not a finite number"
+                ) from exc
             if has_transform and spec["param"] not in params and "default" in spec:
                 value = spec["default"]
-            return max(1, _round_half_up(value))
+            return _positive_extent(
+                value, axis, f"{axis} from param '{spec['param']}'", round_half=True
+            )
         if "screenDivide" in spec:
-            divisor = max(1, float(params.get(spec["screenDivide"], spec.get("default", 1))))
-            return max(1, math.ceil(full_size / divisor))
+            divisor = float(params.get(spec["screenDivide"], spec.get("default", 1)))
+            if not math.isfinite(divisor) or divisor <= 0:
+                raise ValueError(f"{axis} screenDivide divisor must be a finite positive number")
+            return max(1, math.ceil(full_size / max(1.0, divisor)))
         if "scale" in spec:
-            computed = math.floor(full_size * spec["scale"])
+            try:
+                computed = math.floor(full_size * float(spec["scale"]))
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"{axis} scale must resolve to a finite number") from exc
             clamp = spec.get("clamp")
             if clamp:
                 if "min" in clamp:
                     computed = max(clamp["min"], computed)
                 if "max" in clamp:
                     computed = min(clamp["max"], computed)
-            return max(1, computed)
+            return _positive_extent(computed, axis, f"{axis} scale {spec['scale']!r}")
     return full_size
+
+
+def _positive_extent(value, axis, description, *, round_half=False):
+    """Clamp a resolved dimension to >= 1, refusing NaN/inf and non-numbers
+    rather than letting int() raise a bare ValueError/OverflowError (or emit a
+    NaN/extreme size)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{description} must be a finite number, received {value!r}")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{description} must be a finite number, received {value!r}")
+    return max(1, _round_half_up(value) if round_half else int(value))
 
 
 def _texture_dimensions(texture_spec, params, width, height, resources=None):
@@ -543,8 +580,12 @@ def _texture_dimensions(texture_spec, params, width, height, resources=None):
 
 
 def _particle_state_dimensions(params):
-    size = max(1, int(params.get("stateSize", _PARTICLE_STATE_FALLBACK_SIZE)))
-    return size, size
+    size = params.get("stateSize", _PARTICLE_STATE_FALLBACK_SIZE)
+    if isinstance(size, bool) or not isinstance(size, (int, float)):
+        raise ValueError(f"stateSize must be a finite number, received {size!r}")
+    if isinstance(size, float) and not math.isfinite(size):
+        raise ValueError(f"stateSize must be a finite number, received {size!r}")
+    return max(1, int(size)), max(1, int(size))
 
 
 def _declares_inherited_state_size_textures(effect):
@@ -591,6 +632,7 @@ def _repeat_count(render_pass, uniforms):
 
 def _canonical_uniforms(width, height, time, seed, effect_uniforms, frame=0, delta_time=0, view_globals=None):
     """Match noisemaker-cpu src/csl/glsl-kernel.js createCanonicalBindings."""
+    _validate_extent(width, height)
     res = np.array([float(width), float(height)], dtype=F32)
     # createCanonicalBindings computes the aspect and its reciprocal from
     # completeResolution (fullResolution ?? resolution) — the render's own
@@ -964,6 +1006,7 @@ def render_effect(
 ):
     params = params or {}
     inputs = inputs or {}
+    _validate_extent(width, height)
     effect = _meta()["effects"][effect_id]
     input_bundle = {
         "image": inputs.get("inputTex"),
@@ -1332,6 +1375,7 @@ def render_dsl(
     groups so their attachments persist across frames and joining effects."""
     from .dsl.parser import parse_dsl
 
+    _validate_extent(width, height)
     if isinstance(source, str) and "shaders" in source:
         try:
             ast = parse_dsl(source)
