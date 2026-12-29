@@ -2060,6 +2060,17 @@ def _declare_binding(binding, bindings):
         isinstance(value, dict)
         and value.get("kind") == "identifier"
         and "." not in value["name"]
+        and value["name"] in ("null", "undefined")
+    ):
+        # S004 is a declaration-time check at the value token, before any name
+        # lookup: `null`/`undefined` are not bindable values, so a let may not
+        # assign them even where nothing ever reads the name. Reporting it here
+        # rather than at the later read keeps the location on the token.
+        raise DslError("Cannot assign null or undefined", value.get("loc"), "S004")
+    if (
+        isinstance(value, dict)
+        and value.get("kind") == "identifier"
+        and "." not in value["name"]
         and value["name"] not in bindings
         and not _resolve_effect(value["name"], bindings.search, bindings.effects)
     ):
