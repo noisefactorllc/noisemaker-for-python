@@ -31,6 +31,7 @@ JS's shared-`ArrayBuffer` `Float32Array`/`Uint32Array` reinterpretation
 from __future__ import annotations
 
 import math
+import numbers
 
 import numpy as np
 
@@ -52,6 +53,36 @@ def _int_operand(x) -> int:
     return int(x)
 
 
+def _is_integer(x) -> bool:
+    """True for a Python/numpy integer scalar (bools included, like JS ToNumber).
+
+    `numpy` integer scalars are `numbers.Integral`, so this covers `np.int64`/
+    `np.uint64` operands without an explicit numpy import.
+    """
+    return isinstance(x, numbers.Integral)
+
+
+def _fits_double(x) -> bool:
+    """True when the integer has an *exact* float64 representation.
+
+    This is not the same test as `|x| <= 2**53`. Above 2**53 consecutive
+    integers start to collide, but plenty of wide integers (2**54, 2**53 + 2,
+    2**64 + 8, 10**20) still land on a double exactly, and JS can write and
+    sum them; those must take the double path or they diverge from JS. Only
+    integers with more significant bits than a double carries (2**53 + 1,
+    10**30) have no double value at all. So test representability directly
+    instead of bounding the magnitude; a magnitude that overflows float64
+    (`10**400`) cannot be a double either, hence the OverflowError answer.
+    """
+    value = int(x)
+    if -(2**53) <= value <= 2**53:
+        return True
+    try:
+        return float(value) == value
+    except OverflowError:
+        return False
+
+
 def u32(x) -> int:
     """JS `value >>> 0` — coerce to an unsigned 32-bit integer with wraparound."""
     return _int_operand(x) & _MASK32
@@ -62,14 +93,61 @@ def umul(a, b) -> int:
     return (u32(a) * u32(b)) & _MASK32
 
 
+def _js_addsub(a, b, sign=1) -> int:
+    """JS `(a + b) >>> 0` (and, with `sign=-1`, `(a - b) >>> 0`).
+
+    JS forms the double sum of the two *numbers* and only then applies `>>> 0`
+    (ToUint32); it does not reduce the operands to uint32 first. The two orders
+    disagree when the double sum is inexact:
+
+      * `4294967296 + -3.9` sums to 4294967292.1, truncated to 4294967292,
+        whereas reducing first gives `(0 + 4294967293) & 0xffffffff`.
+      * `-1e20 + 33` rounds to -1e20 (33 vanishes in the double), whereas
+        exact integer arithmetic keeps the +33 in the low bits.
+
+    A non-finite sum (NaN from `Infinity + -Infinity`, or +/-Infinity from an
+    operand) converts to 0, matching `(NaN + 1) >>> 0 === 0` and
+    `(Infinity + 1) >>> 0 === 0`.
+
+    A pair of integer operands only takes the exact-integer path when at
+    least one of them has *no* float64 representation at all (2**53 + 1,
+    10**30); such a value is one JS cannot write, so `float()` would only
+    invent a different operand. The sum is then taken exactly, the same
+    policy `u32`/`umul`/`uand` already apply, which keeps the identity
+    `uadd(a, 0) == u32(a)` intact for them (2**53 + 1 reduces to 1 via `u32`,
+    but a double rounds it to 2**53 and would give 0).
+
+    Integers that *do* land exactly on a double take the double path even when
+    they are wide, because JS can write them and sums them as doubles: that is
+    what keeps `uadd(1, 2**53) == 0` and `uadd(2**53 + 2, 1) == 4` (the sum
+    rounds up to 2**53 + 4) faithful. Bounding by magnitude instead would send
+    2**54 or 2**53 + 2 down the exact path and return 1 where JS returns 0.
+    """
+    # Hot path. Two plain ints already inside [0, 2**32) have an exact integer
+    # sum/difference below 2**33, which a float64 holds without rounding, so
+    # `(a +/- b) & 0xffffffff` is bit-identical to the double route — this is
+    # the shape every runtime kernel passes and it skips all float work.
+    if type(a) is int and type(b) is int and 0 <= a <= _MASK32 and 0 <= b <= _MASK32:
+        return (a + sign * b) & _MASK32
+    if _is_integer(a) and _is_integer(b) and not (_fits_double(a) and _fits_double(b)):
+        return (int(a) + sign * int(b)) & _MASK32
+    try:
+        total = float(a) + sign * float(b)
+    except OverflowError:
+        return 0
+    if not math.isfinite(total):
+        return 0
+    return math.trunc(total) & _MASK32
+
+
 def uadd(a, b) -> int:
     """JS `(a + b) >>> 0` — 32-bit wrapping unsigned add."""
-    return (u32(a) + u32(b)) & _MASK32
+    return _js_addsub(a, b)
 
 
 def usub(a, b) -> int:
     """JS `(a - b) >>> 0` — 32-bit wrapping unsigned subtract."""
-    return (u32(a) - u32(b)) & _MASK32
+    return _js_addsub(a, b, -1)
 
 
 def ushl(a, b) -> int:
