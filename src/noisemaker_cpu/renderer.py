@@ -318,10 +318,26 @@ def _coerce(spec: dict, value, name: str | None = None):
             value = [float(x) for x in value.split(",")]
         return np.array(value, dtype=F32)
     if t == "float":
-        if isinstance(value, str):
-            choices = spec.get("choices") or {}
-            value = choices.get(value, choices.get(value.split(".")[-1], value))
-        number = float(value)
+        choices = spec.get("choices") if isinstance(spec.get("choices"), dict) else {}
+        was_text = isinstance(value, str)
+        if was_text and choices:
+            key = value.split(".")[-1]  # "rotation.fwd" -> "fwd"
+            if value in choices:
+                value = choices[value]
+            elif key in choices:
+                value = choices[key]
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            # Only text can spell a choice name. A named choice that resolves to
+            # nothing (unknown name or a None group heading) reports the
+            # selectable names like the int/enum branch instead of leaking
+            # float()'s own message; a non-string is a *type* error, so float()'s
+            # TypeError propagates just as the int/enum branch raises TypeError.
+            if was_text and choices:
+                valid = ", ".join(choice for choice, item in choices.items() if item is not None)
+                raise ValueError(f'Parameter "{name}" must be one of {valid}') from None
+            raise
         if not math.isfinite(number):
             label = f'Parameter "{name}"' if name is not None else "Float parameter"
             raise TypeError(f"{label} must be a finite number")
