@@ -9,7 +9,11 @@ end with write(oN)".
 
 from __future__ import annotations
 
+import os
+import sys
 import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from noisemaker_cpu import renderer
 from noisemaker_cpu.dsl import DslError, compile_dsl
@@ -134,6 +138,55 @@ class StoredPipelineTest(unittest.TestCase):
         steps = _steps("let a = noise().blur()\nnoise().blendMode(blendTex: a).write(o0)")
         self.assertNotIn("filter/blur", [step.get("effect_id") for step in steps])
         self.assertEqual([step["kind"] for step in steps], ["effect", "effect", "write"])
+
+    def test_stored_pipeline_nested_inside_a_stored_pipeline(self):
+        # A declaration may consume another declaration: `b` wraps `a`, so the
+        # use of `b` expands two levels of inline chains, each keeping its own
+        # declaration-time draw (96 inside `a`, 85 for `b`'s own mixer input)
+        # while the writing chain draws the last index, 61.
+        steps = _steps(
+            "let a = noise().blur()\n"
+            "let b = noise().blendMode(blendTex: a).blur()\n"
+            "noise().blendMode(blendTex: b).write(o0)"
+        )
+        # The caller's chain draws 61 and consumes `b` as one surface.
+        self.assertEqual(steps[0]["params"]["seed"], 61)
+        self.assertEqual(tuple(steps[1]["surfaces"]["blendTex"]), ("surface", "inline:1"))
+        outer = steps[1]["inlineChains"]
+        self.assertEqual([chain["surface"] for chain in outer], ["inline:1"])
+        # `b`'s chain is its own drawn mixer input (85) plus the blur.
+        wired = outer[0]["chain"]["steps"]
+        self.assertEqual(
+            [step.get("effect_id") for step in wired], ["synth/noise", "mixer/blendMode", "filter/blur"]
+        )
+        self.assertEqual(wired[0]["params"]["seed"], 85)
+        # `a` is wired below that step as a surface, not spliced into `b`.
+        self.assertEqual(tuple(wired[1]["surfaces"]["blendTex"]), ("surface", "inline:0"))
+        inner = wired[1]["inlineChains"]
+        self.assertEqual([chain["surface"] for chain in inner], ["inline:0"])
+        innermost = inner[0]["chain"]["steps"]
+        self.assertEqual([step["effect_id"] for step in innermost], ["synth/noise", "filter/blur"])
+        self.assertEqual(innermost[0]["params"]["seed"], 96)
+        # Neither stored chain leaked into the top-level plan.
+        self.assertEqual(len(_compile("let a = noise().blur()\nnoise().write(o0)")["chains"]), 1)
+
+    def test_one_stored_pipeline_in_two_surface_slots_keeps_one_draw(self):
+        # A stored pipeline fed to two texture inputs of one mixer is one held
+        # draw expanded twice, not two draws: both inline chains carry seed 96
+        # and the writing chain still takes declaration-order index 22.
+        steps = _steps("let a = noise().blur()\nnoise().alphaMask(blendTex: a, baseTex: a).write(o0)")
+        self.assertEqual([step["kind"] for step in steps], ["effect", "effect", "write"])
+        self.assertEqual(steps[0]["params"]["seed"], 22)
+        surfaces = steps[1]["surfaces"]
+        self.assertEqual(tuple(surfaces["blendTex"]), ("surface", "inline:0"))
+        self.assertEqual(tuple(surfaces["baseTex"]), ("surface", "inline:1"))
+        self.assertEqual(sorted(steps[1]["explicit_params"]), ["baseTex", "blendTex"])
+        inline = steps[1]["inlineChains"]
+        self.assertEqual([chain["surface"] for chain in inline], ["inline:0", "inline:1"])
+        for chain in inline:
+            wired = chain["chain"]["steps"]
+            self.assertEqual([step["effect_id"] for step in wired], ["synth/noise", "filter/blur"])
+            self.assertEqual(wired[0]["params"]["seed"], 96)
 
 
 if __name__ == "__main__":

@@ -264,10 +264,22 @@ def coerce_discrete_int(value, *, min_val=None, max_val=None, name: str | None =
     if isinstance(value, bool):
         number = float(int(value))
     elif isinstance(value, (int, float, np.integer, np.floating)):
-        number = float(value.item() if isinstance(value, (np.integer, np.floating)) else value)
+        raw = value.item() if isinstance(value, (np.integer, np.floating)) else value
+        try:
+            number = float(raw)
+        except OverflowError:
+            # An integer past the float64 range has no finite double value; it
+            # is the same "not a finite number" refusal as NaN/inf rather than
+            # a leaked OverflowError from the conversion itself.
+            raise TypeError(f"{label} must be an integer") from None
     else:
         try:
             number = float(value)
+        except OverflowError:
+            # A non-builtin numeric (Fraction, arbitrary Decimal) can be too
+            # large for a double; refuse it like any other non-finite input
+            # instead of leaking the conversion's OverflowError.
+            raise TypeError(f"{label} must be an integer") from None
         except (TypeError, ValueError) as exc:
             raise TypeError(f"{label} must be an integer") from exc
     if not math.isfinite(number):
@@ -285,6 +297,25 @@ def coerce_discrete_int(value, *, min_val=None, max_val=None, name: str | None =
         if max_val is not None:
             rounded = min(int(_js_round(float(max_val))), rounded)
     return rounded
+
+
+def _finite_member_number(value, label: str, expected: str) -> float:
+    """Return a member/enum index's float64 magnitude, refusing what has none.
+
+    An index is truncated to an int below, so a value with no finite double
+    (`10**400`, an unbounded `Decimal`, JSON `Infinity`) must be refused with
+    the same `TypeError` as NaN/inf; converting it later would either raise the
+    interpreter's `OverflowError` or silently become an unwritable index.
+    """
+    try:
+        number = float(value)
+    except OverflowError:
+        raise TypeError(f"{label} must be {expected}") from None
+    except (TypeError, ValueError) as exc:
+        raise TypeError(f"{label} must be {expected}") from exc
+    if not math.isfinite(number):
+        raise TypeError(f"{label} must be {expected}")
+    return number
 
 
 def _member_choices(spec: dict) -> dict:
@@ -328,6 +359,11 @@ def _coerce(spec: dict, value, name: str | None = None):
                 value = choices[key]
         try:
             number = float(value)
+        except OverflowError:
+            # An integer literal past the float64 range has no double value, so
+            # it is refused as non-finite rather than leaking OverflowError.
+            label = f'Parameter "{name}"' if name is not None else "Float parameter"
+            raise TypeError(f"{label} must be a finite number") from None
         except (TypeError, ValueError):
             # Only text can spell a choice name. A named choice that resolves to
             # nothing (unknown name or a None group heading) reports the
@@ -380,9 +416,13 @@ def _coerce(spec: dict, value, name: str | None = None):
                     raise TypeError(f"{label} must be {expected}")
                 number = coerce_discrete_int(parsed, name=name) if t == "int" else int(parsed)
         else:
-            if isinstance(value, (float, np.floating)) and not math.isfinite(float(value)):
-                raise TypeError(f"{label} must be {expected}")
-            number = coerce_discrete_int(value, name=name) if t == "int" else int(value)
+            if t == "int":
+                number = coerce_discrete_int(value, name=name)
+            else:
+                # A member index truncates, so it carries the same finite-number
+                # contract the int branch gets from coerce_discrete_int. Convert
+                # once and truncate the validated double, never the raw value.
+                number = int(_finite_member_number(value, label, expected))
         _check_param_range(spec, name, number)
         return number
     if t in ("bool", "boolean"):

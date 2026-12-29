@@ -6,11 +6,17 @@ and the magnitude guard that refuses a half-boundary value *before* any
 declared min/max clamp can absorb it.
 """
 
+import os
+import sys
 import unittest
+from decimal import Decimal
+from fractions import Fraction
 
 import numpy as np
 
-from noisemaker_cpu.renderer import ParameterRangeError, _coerce
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+
+from noisemaker_cpu.renderer import ParameterRangeError, _coerce, coerce_discrete_int
 
 RANGE_SPEC = {"type": "int", "min": -16777215, "max": 16777215}
 
@@ -86,6 +92,62 @@ class IntegerPrecisionTest(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(TypeError):
                     _coerce(RANGE_SPEC, value, "n")
+
+    def test_int_beyond_the_double_range_is_a_type_error(self):
+        # 10**400 has no float64 value at all. The contract for an unusable
+        # integer is the same TypeError that NaN and inf get; converting first
+        # must not leak the interpreter's OverflowError out of the coercion.
+        huge = 10**400
+        for spec in (RANGE_SPEC, {"type": "int"}, {"type": "enum"}):
+            with self.subTest(spec=spec["type"]):
+                with self.assertRaises(TypeError) as raised:
+                    _coerce(spec, huge, "n")
+                self.assertNotIsInstance(raised.exception, ParameterRangeError)
+        # The same value on a float parameter is a non-finite number, and the
+        # negative twin must behave identically (no sign-dependent path).
+        for value in (huge, -huge):
+            with self.subTest(sign=value > 0):
+                with self.assertRaisesRegex(TypeError, "must be a finite number"):
+                    _coerce({"type": "float", "min": 0, "max": 1}, value, "n")
+        # A non-builtin numeric of the same magnitude (Fraction, arbitrary
+        # precision Decimal) raises OverflowError inside float(); it must reach
+        # the caller as the identical TypeError, not as that interpreter error.
+        for value in (Fraction(huge), Fraction(-huge), Decimal("1e400")):
+            with self.subTest(value=type(value).__name__, sign=value > 0):
+                for spec in (RANGE_SPEC, {"type": "int"}, {"type": "enum"}):
+                    with self.assertRaises(TypeError) as raised:
+                        _coerce(spec, value, "n")
+                    self.assertNotIsInstance(raised.exception, ParameterRangeError)
+        # coerce_discrete_int is the shared integer gate: same refusal there.
+        with self.assertRaisesRegex(TypeError, "must be an integer"):
+            coerce_discrete_int(huge, name="n")
+        with self.assertRaisesRegex(TypeError, "must be an integer"):
+            coerce_discrete_int(Fraction(huge), name="n")
+
+    def test_member_index_without_a_finite_value_is_a_type_error(self):
+        # An enum/member index truncates to an int, so it needs the same
+        # finite-number gate the int branch gets. Without it 10**400 and an
+        # unbounded Decimal silently become a garbage index (1 followed by 400
+        # zeros, truncated by int()'s digit limit) and an infinite Decimal
+        # leaks the interpreter's OverflowError out of the coercion.
+        huge = 10**400
+        for kind in ("enum", "member"):
+            for value in (huge, -huge, Decimal("1e400"), Decimal("Infinity"), Decimal("-Infinity")):
+                with self.subTest(kind=kind, value=str(value)[:12]):
+                    with self.assertRaises(TypeError) as raised:
+                        _coerce({"type": kind}, value, "n")
+                    self.assertNotIsInstance(raised.exception, ParameterRangeError)
+
+    def test_member_index_still_truncates_a_finite_number(self):
+        # The guard must not change how an ordinary index is read: JS `int`
+        # truncation toward zero stays, and a declared choice value is not
+        # re-read through the float path.
+        for kind in ("enum", "member"):
+            with self.subTest(kind=kind):
+                self.assertEqual(_coerce({"type": kind}, 2.7, "n"), 2)
+                self.assertEqual(_coerce({"type": kind}, -2.7, "n"), -2)
+                self.assertEqual(_coerce({"type": kind, "choices": {"first": 3}}, "first", "n"), 3)
+                self.assertEqual(_coerce({"type": kind}, np.int64(5), "n"), 5)
 
 
 if __name__ == "__main__":
