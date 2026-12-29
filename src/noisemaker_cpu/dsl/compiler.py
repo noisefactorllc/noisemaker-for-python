@@ -1514,12 +1514,22 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
                 process_call(entry)
             return
         if raw_call.get("kind") == "Use":
+            outer_pending = bindings.pending_names
+
             def expand_in_chain(part, declare_item):
-                for item in part["body"]:
+                body = part["body"]
+                for index, item in enumerate(body):
                     kind = item.get("kind")
                     if kind == "Binding":
                         declare_item(item)
                     elif kind == "ChainTail" or (kind == "Chain" and not _writes(item)):
+                        # A body chain sees the body's remaining lets as pending,
+                        # on top of the program's, so reading either reports S003.
+                        bindings.pending_names = (outer_pending or set()) | {
+                            later["name"]
+                            for later in body[index + 1:]
+                            if later.get("kind") == "Binding"
+                        }
                         for sub in item["calls"]:
                             process_call(sub)
                     else:
@@ -1528,7 +1538,10 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
                             raw_call["loc"],
                         )
 
-            bindings.with_use(raw_call, expand_in_chain)
+            try:
+                bindings.with_use(raw_call, expand_in_chain)
+            finally:
+                bindings.pending_names = outer_pending
             return
         at_start = len(steps) == 0
         call = raw_call
@@ -2319,44 +2332,81 @@ def compile_dsl(source, effects, options=None):
     def _compile_statement(statement):
         calls = statement.get("calls") or ()
         if len(calls) == 1 and calls[0].get("kind") == "Use":
-            use_node = calls[0]
-            out_chains = []
-
-            def compile_part_body(part, declare_item):
-                for item in part["body"]:
-                    kind = item.get("kind")
-                    if kind == "Binding":
-                        declare_item(item)
-                    elif kind == "Chain":
-                        sub_calls = item.get("calls") or ()
-                        if (
-                            len(sub_calls) == 1
-                            and sub_calls[0].get("kind") == "Call"
-                            and sub_calls[0].get("name") == "camera"
-                            and not sub_calls[0].get("namespace")
-                        ):
-                            raise DslError(
-                                "camera() is a program statement: write it in the program body, not inside a block",
-                                sub_calls[0]["loc"],
-                            )
-                        if _writes(item):
-                            out_chains.extend(_compile_statement(item))
-                        else:
-                            raise DslError(
-                                f"part '{part['name']}' continues a chain; use it in a chain",
-                                use_node["loc"],
-                            )
-                    else:
-                        raise DslError(
-                            f"part '{part['name']}' continues a chain; use it in a chain",
-                            use_node["loc"],
-                        )
-
-            bindings.with_use(use_node, compile_part_body)
-            return out_chains
+            return _compile_part_statement(calls[0])
         if any(call.get("kind") == "Use" for call in calls) and not _writes(statement):
             raise DslError("Chain must have explicit write()", statement["loc"])
         return [_compile_chain(statement, bindings, ast["search"], active_effects, legacy_1x=legacy_1x)]
+
+    def _compile_part_statement(use_node):
+        """Compile one `use` statement: every chain the part body expands to.
+
+        A part body has only these statements. Its `let`s therefore declare in
+        body order, and a chain sees only the lets at or before its own body
+        index, exactly as a program chain sees the lets declared before it.
+        Declaring the whole body up front let a body chain read a later local
+        let, which left that name in the plan unresolved.
+        """
+        out_chains = []
+        outer_pending = bindings.pending_names
+
+        def compile_part_body(part, declare_item):
+            next_item = 0
+            # A body chain reports an unassigned read of a later body `let`
+            # the same way a program chain does, so the pending set follows
+            # the body's own declaration order on top of the program's.
+            def sync_pending(after_index):
+                bindings.pending_names = (outer_pending or set()) | {
+                    later["name"]
+                    for later in part["body"][after_index + 1:]
+                    if later.get("kind") == "Binding"
+                }
+
+            def declare_through_item(index):
+                nonlocal next_item
+                while next_item < len(part["body"]) and next_item <= index:
+                    if part["body"][next_item].get("kind") == "Binding":
+                        declare_item(part["body"][next_item])
+                    next_item += 1
+
+            for index, item in enumerate(part["body"]):
+                if item.get("kind") == "Binding":
+                    continue
+                if item.get("kind") != "Chain":
+                    raise DslError(
+                        f"part '{part['name']}' continues a chain; use it in a chain",
+                        use_node["loc"],
+                    )
+                declare_through_item(index)
+                sync_pending(index)
+                sub_calls = item.get("calls") or ()
+                if (
+                    len(sub_calls) == 1
+                    and sub_calls[0].get("kind") == "Call"
+                    and sub_calls[0].get("name") == "camera"
+                    and not sub_calls[0].get("namespace")
+                ):
+                    raise DslError(
+                        "camera() is a program statement: write it in the program body, not inside a block",
+                        sub_calls[0]["loc"],
+                    )
+                if _writes(item):
+                    out_chains.extend(_compile_statement(item))
+                else:
+                    raise DslError(
+                        f"part '{part['name']}' continues a chain; use it in a chain",
+                        use_node["loc"],
+                    )
+            # Lets after the body's last chain still declare here, with the same
+            # declaration-time checks a program's trailing lets get after its
+            # last chain. Skipping them dropped those checks for this path.
+            bindings.pending_names = outer_pending
+            declare_through_item(len(part["body"]) - 1)
+
+        try:
+            bindings.with_use(use_node, compile_part_body)
+        finally:
+            bindings.pending_names = outer_pending
+        return out_chains
 
     chains = []
     for chain_index, chain in enumerate(ast["chains"]):
