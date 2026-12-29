@@ -163,6 +163,24 @@ class AdjacentLiteralTest(unittest.TestCase):
         self.assertEqual((after[0]["lexeme"], after[0]["line"], after[0]["column"]), ("k", 1, 11))
 
 
+class TripleEscapeBoundaryTest(unittest.TestCase):
+    def test_escaped_triple_close_does_not_end_the_triple_literal(self):
+        # A backslash keeps the next character verbatim, so the three quotes
+        # after it are content; with no further `"""` the literal runs to end of
+        # input and is reported at the opener as the triple form.
+        with self.assertRaises(DslError) as ctx:
+            tokenize_dsl('"""\\"""')
+        self.assertEqual(str(ctx.exception), "<dsl>:1:1: Unterminated triple-quoted string")
+
+    def test_a_fourth_quote_after_a_triple_literal_opens_a_new_literal(self):
+        # `"""a""""` closes at the third quote and leaves one quote, which then
+        # opens (and never closes) an ordinary literal on column 8.
+        with self.assertRaises(DslError) as ctx:
+            tokenize_dsl('"""a""""')
+        self.assertEqual((ctx.exception.line, ctx.exception.column), (1, 8))
+        self.assertEqual(str(ctx.exception), "<dsl>:1:8: Unterminated string")
+
+
 class BackslashContinuationTest(unittest.TestCase):
     def test_backslash_lf_continuation_keeps_the_following_token_located(self):
         found = [t for t in tokenize_dsl('"a\\\nb" x') if t["type"] != "eof"]

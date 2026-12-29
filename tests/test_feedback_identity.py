@@ -199,6 +199,58 @@ class TestFeedbackKeyReorder(unittest.TestCase):
         step = {"kind": "effect", "effect_id": "filter/feedback", "idScope": "left"}
         self.assertEqual(CpuRenderer.key_of(step, 3), "node_3")
 
+    def test_nested_use_paths_keep_two_level_scope_keys_apart(self):
+        # Two levels of `use` scope the one labelled feedback: the whole use
+        # path, not just its last segment, must reach both the compiler key and
+        # the renderer key, so neither history collapses onto another.
+        nested = (
+            "search synth, filter\n"
+            "part inner {\n"
+            '  noise().feedback(_id: "hero", mix: 90)\n'
+            "}\n"
+            "part outer {\n"
+            '  use(inner, _id: "mid")\n'
+            "}\n"
+            'use(outer, _id: "top").write(o0)\n'
+            'use(outer, _id: "top2").write(o0)\n'
+            "render(o0)\n"
+        )
+        steps = _feedback_steps(nested)
+        self.assertEqual([step["idScope"] for step in steps], ["top/mid", "top2/mid"])
+        self.assertEqual(
+            [step["state_key"] for step in steps],
+            ["id_top/mid/hero@filter.feedback", "id_top2/mid/hero@filter.feedback"],
+        )
+        self.assertEqual(_self_tex_keys(nested), [
+            "id_top/mid/hero@filter.feedback__selfTex",
+            "id_top2/mid/hero@filter.feedback__selfTex",
+        ])
+        self.assertEqual(
+            sorted(compile_dsl(nested, _EFFECTS)["elementKeys"]),
+            ["top/mid/hero", "top2/mid/hero"],
+        )
+
+    def test_duplicate_id_falls_back_to_the_node_key(self):
+        # A second `_id` of the same spelling cannot share the first one's
+        # history: it warns (S010) and keys by node index instead, so the two
+        # feedback steps never resolve to one state key.
+        duplicate = (
+            "search synth, filter\n"
+            'noise().feedback(_id: "hero", mix: 90).write(o1)\n'
+            'noise().feedback(_id: "hero", mix: 20).write(o0)\n'
+            "render(o0)\n"
+        )
+        steps = _feedback_steps(duplicate)
+        self.assertEqual(len(steps), 2)
+        self.assertEqual(steps[0]["state_key"], "id_hero@filter.feedback")
+        self.assertIsNone(steps[1].get("state_key"))
+        self.assertEqual(steps[1].get("element_id"), None)
+        keys = _self_tex_keys(duplicate)
+        self.assertEqual(keys[0], "id_hero@filter.feedback__selfTex")
+        self.assertNotEqual(keys[0], keys[1])
+        codes = [d["code"] for d in compile_dsl(duplicate, _EFFECTS)["diagnostics"]]
+        self.assertEqual(codes, ["S010"])
+
     def test_second_label_keeps_an_independent_key(self):
         self.assertEqual(
             _self_tex_keys(TWO_LABELS),
