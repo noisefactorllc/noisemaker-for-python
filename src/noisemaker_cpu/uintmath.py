@@ -100,11 +100,16 @@ def uxor(a, b) -> int:
 def glsl_mod(x, y):
     """Floored modulo — GLSL/JS `x - y * floor(x / y)` (NOT Python's `%`).
 
-    Uses `numpy.floor` (rather than `math.floor`) so a non-finite
-    `x / y` (e.g. from `y == 0`) propagates Infinity/NaN like JS instead of
-    raising `OverflowError`/`ValueError`.
+    Uses `numpy.floor`/`numpy.divide` (rather than `math.floor`/`/`) so a
+    non-finite or zero-divisor quotient propagates Infinity/NaN like JS
+    instead of raising. Python's `x / y` raises `ZeroDivisionError` for
+    scalars and a plain `if y == 0:` test raises `ValueError` ("truth value of
+    an array ... is ambiguous") for array divisors; `np.divide` under
+    `np.errstate` handles both, returning NaN for `mod(x, 0)` exactly as
+    JS/GLSL do, elementwise for arrays.
     """
-    return x - y * np.floor(x / y)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return x - y * np.floor(np.divide(x, y))
 
 
 def pcg3d(v3):
