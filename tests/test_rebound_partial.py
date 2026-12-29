@@ -54,6 +54,54 @@ class CopiedBindingSeedTest(unittest.TestCase):
         self.assertEqual(_seeds("let a = noise()\nlet d = a\nd().write(o0)"), [96])
         self.assertEqual(_seeds("let a = noise()\nlet d = a\nlet d = a\nd().write(o0)"), [96])
 
+    def test_a_copy_inside_a_use_scope_keeps_the_saved_seed(self):
+        # The copy draws under the `use()` scope, so its key differs from the
+        # top-level let, but it still replays the seed saved at declaration and
+        # consumes the let index, so the later `let d = noise()` advances as it
+        # would without the part.
+        copied = _seeds(
+            "let a = noise()\n"
+            "part layer {\n"
+            "  let d = a\n"
+            "  d().write(o1)\n"
+            "}\n"
+            'use(layer, _id: "L")\n'
+            "let d = noise()\n"
+            "d().write(o0)"
+        )
+        self.assertEqual(copied, [58, 71])
+        self.assertEqual(_seeds("let a = noise()\nlet d = noise()\nd().write(o0)"), [71])
+
+    def test_two_copies_of_one_partial_share_a_seed_but_both_consume_the_index(self):
+        # The copy keeps the original's seed because it is the same texture, so
+        # two copies of `a` draw identically even though two fresh draws inside
+        # the same `use()` scope differ. Each copy still advances the let index,
+        # so the draw after the part differs from the same program with two
+        # fresh draws instead.
+        copied = _seeds(
+            "let a = noise()\n"
+            "part layer {\n"
+            "  let d = a\n"
+            "  let e = a\n"
+            "  d().write(o1)\n"
+            "  e().write(o2)\n"
+            "}\n"
+            'use(layer, _id: "L")\n'
+            "noise().write(o0)"
+        )
+        fresh = _seeds(
+            "part layer {\n"
+            "  noise().write(o1)\n"
+            "  noise().write(o2)\n"
+            "}\n"
+            'use(layer, _id: "L")\n'
+            "noise().write(o0)"
+        )
+        self.assertEqual(copied[:2], [copied[0], copied[0]])
+        self.assertNotEqual(fresh[0], fresh[1])
+        self.assertNotEqual(copied, fresh)
+        self.assertEqual(copied, [58, 58, 22])
+
     def test_chain_copy(self):
         source = (
             "search synth, mixer\n"

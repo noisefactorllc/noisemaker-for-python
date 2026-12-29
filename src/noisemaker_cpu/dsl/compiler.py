@@ -60,8 +60,15 @@ def _binding_name(name: str) -> str:
 
 def _inline_key_label(key):
     """Recover the binding name an active inline key was expanded under."""
-    head = key.split("/", 1)[0] if key else ""
-    return head[len("let:"):] if head.startswith("let:") else None
+    if not key:
+        return None
+    for segment in key.split("/"):
+        # A `use()` scope prefixes the key with `use@...`, so the binding is not
+        # the head segment. Its `let:` segment still names the binding, and the
+        # reported cycle must use that name rather than the internal draw key.
+        if segment.startswith("let:"):
+            return segment[len("let:"):].split("#", 1)[0]
+    return None
 
 
 def _binding_cycle(names) -> str:

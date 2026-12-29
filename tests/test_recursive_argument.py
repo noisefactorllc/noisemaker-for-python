@@ -225,6 +225,50 @@ class UnboundRecursiveArgumentTest(unittest.TestCase):
             ["synth/noise", "mixer/blendMode"],
         )
 
+    def test_a_cycle_inside_a_use_scope_names_the_binding(self):
+        # A `use()` scope prefixes every draw key it expands with `use@...`, so the
+        # cycle label must still name the binding a reader wrote, not the draw key.
+        with self.assertRaises(DslError) as caught:
+            _compile(
+                "part layer {",
+                "  let c = blendMode(blendTex: c())",
+                "  noise().c().write(o0)",
+                "}",
+                'use(layer, _id: "L")',
+            )
+        self.assertEqual(caught.exception.code, "S005")
+        self.assertIn("Texture argument cycle detected: c -> c", str(caught.exception))
+
+    def test_a_mutual_cycle_inside_a_use_scope_names_both_bindings(self):
+        with self.assertRaises(DslError) as caught:
+            _compile(
+                "part layer {",
+                "  let a = blendMode(blendTex: noise().b())",
+                "  let b = blendMode(blendTex: noise().a())",
+                "  noise().a().write(o0)",
+                "}",
+                'use(layer, _id: "L")',
+            )
+        self.assertEqual(caught.exception.code, "S005")
+        self.assertIn("Texture argument cycle detected: a -> b -> a", str(caught.exception))
+
+    def test_a_redeclared_binding_inside_a_use_scope_labels_the_new_let(self):
+        # The top-level `let d = noise()` makes the inner `d` a redeclaration,
+        # whose let key carries a `#2` suffix; the label drops the suffix so the
+        # cycle reads `d -> e -> d` rather than exposing the draw-key spelling.
+        with self.assertRaises(DslError) as caught:
+            _compile(
+                "let d = noise()",
+                "part layer {",
+                "  let d = blendMode(blendTex: noise().e())",
+                "  let e = blendMode(blendTex: noise().d())",
+                "  noise().d().write(o0)",
+                "}",
+                'use(layer, _id: "L")',
+            )
+        self.assertEqual(caught.exception.code, "S005")
+        self.assertIn("Texture argument cycle detected: d -> e -> d", str(caught.exception))
+
     @staticmethod
     def _effect_ids(program):
         def walk(steps):
