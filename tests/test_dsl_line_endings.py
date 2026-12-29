@@ -114,10 +114,11 @@ class EscapedCrLfTest(unittest.TestCase):
         # line 2 (the LF advanced exactly one line).
         self.assertEqual(located("'a\\\nb'"), [("string", "a\\\nb", 1, 1), ("eof", "", 2, 3)])
 
-    def test_escaped_crlf_in_quoted_string_is_unterminated(self):
-        # "\\" + CR is lexed verbatim, so the LF that follows is unescaped and
-        # ends the string: the CRLF form is not one escaped break.
-        self.assertEqual(error_at("'a\\\r\nb'"), (1, 1))
+    def test_escaped_crlf_in_quoted_string_is_one_continuation(self):
+        # "\\" + CRLF is a single line continuation: all three characters stay
+        # in the value and the string keeps going on the next line.
+        self.assertEqual(located("'a\\\r\nb'"),
+                         [("string", "a\\\r\nb", 1, 1), ("eof", "", 2, 3)])
 
     def test_escaped_cr_inside_quoted_string_keeps_following_tokens_located(self):
         # CR alone never ends a quoted string; the token's own location and the

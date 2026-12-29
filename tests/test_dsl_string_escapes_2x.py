@@ -8,6 +8,15 @@ and the character after it stay verbatim in the token value, so standard
 escapes survive lexing, parsing and compilation losslessly and denote exactly
 the canonical character after one standard decode step. Raw (unescaped)
 newlines still end a quoted string with a located diagnostic.
+
+The classes appended below pin the rest of the canonical 2.x contract: a
+``\"\"\"`` body may hold a bare LF, CR or CRLF and its span advances a row per
+LF (no LF, no row), a backslash + LF and a backslash + CRLF are line
+continuations inside an ordinary literal, a bare break of any spelling ends an
+ordinary literal at the opening quote (the ``L002``/``Unterminated string``
+message), and an unclosed ``\"\"\"`` names the triple form instead. That last
+message is the one lexer divergence this patch corrects; the neighbouring
+suites never asserted it, so it was free to drift.
 """
 
 from __future__ import annotations
@@ -174,6 +183,127 @@ class UnterminatedTrailingBackslashTest(unittest.TestCase):
 
     def test_escaped_backslash_at_eof_is_still_unterminated(self):
         self.assertEqual(unterminated(Q + "abc" + BS * 2).column, 1)
+
+
+class EscapedQuoteTest(unittest.TestCase):
+    def test_escaped_quote_does_not_end_the_literal_early(self):
+        body = "a" + BS + Q + "b"
+        self.assertEqual(located(Q + body + Q + " k"),
+                         [("string", body, 1, 1), ("identifier", None, 1, 8)])
+
+    def test_escaped_apostrophe_keeps_a_single_quoted_literal_open(self):
+        body = "it" + BS + SQ + "s"
+        self.assertEqual(located(SQ + body + SQ + " k"),
+                         [("string", body, 1, 1), ("identifier", None, 1, 9)])
+
+
+class MultilineTripleQuoteTest(unittest.TestCase):
+    def test_body_is_one_token_and_the_next_token_lands_past_the_break(self):
+        found = located(Q * 3 + "line1\nline2" + Q * 3 + " k")
+        self.assertEqual(found[0], ("string", "line1\nline2", 1, 1))
+        self.assertEqual(found[1], ("identifier", None, 2, 10))
+
+    def test_each_lf_advances_one_row(self):
+        found = located(Q * 3 + "a\nb\nc" + Q * 3 + " z")
+        self.assertEqual((found[1][2], found[1][3]), (3, 6))
+
+    def test_bare_break_of_every_spelling_stays_in_the_body(self):
+        # Only LF counts a row: a lone or CRLF pair carries the CR as one
+        # column of body text, never as an unterminated-literal error.
+        for body in ("a\nb", "a\r\nb", "a\rb"):
+            with self.subTest(body=body):
+                self.assertEqual(located(Q * 3 + body + Q * 3), [("string", body, 1, 1)])
+
+    def test_multiline_body_reaches_the_parser_value(self):
+        body = "line1\nline2"
+        source = "search synth\nlet s = solid().text(text: " + Q * 3 + body + Q * 3 + ")\nrender(o0)"
+        arg = parse_dsl(source)["bindings"][0]["value"]["calls"][1]["args"][0]
+        self.assertEqual((arg["name"], arg["value"]), ("text", body))
+        self.assertEqual((arg["loc"]["line"], arg["loc"]["column"]), (2, 28))
+
+
+class LineContinuationTest(unittest.TestCase):
+    def test_backslash_lf_continues_on_the_next_row(self):
+        body = "a" + BS + "\nb"
+        self.assertEqual(located(Q + body + Q + " k"),
+                         [("string", body, 1, 1), ("identifier", None, 2, 4)])
+
+    def test_backslash_crlf_keeps_all_three_characters_and_one_row(self):
+        body = "a" + BS + "\r\nb"
+        self.assertEqual(located(Q + body + Q + " k"),
+                         [("string", body, 1, 1), ("identifier", None, 2, 4)])
+
+    def test_backslash_crlf_continues_a_single_quoted_literal_too(self):
+        body = "a" + BS + "\r\nb"
+        self.assertEqual(located(SQ + body + SQ), [("string", body, 1, 1)])
+
+    def test_continued_literal_value_reaches_a_binding(self):
+        body = "l1" + BS + "\r\nl2"
+        value = parse_dsl("search synth\nlet s = " + Q + body + Q + "\nrender(o0)")["bindings"][0]["value"]
+        self.assertEqual(value, body)
+
+
+class BareBreakTest(unittest.TestCase):
+    def test_bare_break_rejects_at_the_opening_quote(self):
+        # L002: the opening quote of `"a...` sits at column 9 of row 2.
+        for quote in (Q, SQ):
+            for break_text in ("\n", "\r", "\r\n"):
+                with self.subTest(quote=quote, break_text=break_text):
+                    error = unterminated("search synth\nlet s = " + quote + "a" + break_text + "b" + quote)
+                    self.assertEqual((error.line, error.column), (2, 9))
+                    self.assertEqual(str(error), "<dsl>:2:9: Unterminated string")
+
+    def test_caret_points_at_the_opening_quote(self):
+        source = "search synth\nlet s = " + Q + "a\rb" + Q
+        rendered = format_diagnostic(source, unterminated(source)).splitlines()
+        self.assertEqual(rendered[0], "<dsl>:2:9: Unterminated string")
+        self.assertEqual(rendered[2], " " * 8 + "^")
+
+    def test_bare_break_in_a_chain_argument_string(self):
+        # No arrow token exists in this port, so the chain argument is the
+        # statement-body position analogous to a canonical arrow-body string.
+        for break_text in ("\n", "\r", "\r\n"):
+            with self.subTest(break_text=break_text):
+                source = ("search synth\nlet s = solid().text(text: "
+                          + Q + "a" + break_text + "b" + Q + ")")
+                error = unterminated(source)
+                self.assertEqual((error.line, error.column), (2, 28))
+                self.assertEqual(str(error), "<dsl>:2:28: Unterminated string")
+
+    def test_escaped_cr_survives_where_a_bare_cr_does_not(self):
+        body = "a" + BS + "\rb"
+        self.assertEqual(located(Q + body + Q), [("string", body, 1, 1)])
+
+
+class UnterminatedAtEofTest(unittest.TestCase):
+    def test_double_quoted_at_eof(self):
+        self.assertEqual(str(unterminated(Q + "abc")), "<dsl>:1:1: Unterminated string")
+
+    def test_single_quoted_at_eof(self):
+        self.assertEqual(str(unterminated(SQ + "abc")), "<dsl>:1:1: Unterminated string")
+
+    def test_indented_opener_after_crlf_reports_its_own_row_and_column(self):
+        error = unterminated("x\r\n\t  " + Q + "abc")
+        self.assertEqual((error.line, error.column), (2, 4))
+
+    def test_triple_quoted_at_eof_names_the_triple_form(self):
+        error = unterminated(Q * 3 + "abc")
+        self.assertEqual((error.line, error.column), (1, 1))
+        self.assertEqual(str(error), "<dsl>:1:1: Unterminated triple-quoted string")
+
+    def test_triple_quoted_after_breaks_reports_the_opener(self):
+        error = unterminated("x\r\n\t  " + Q * 3 + "abc\ndef")
+        self.assertEqual((error.line, error.column), (2, 4))
+        self.assertEqual(str(error), "<dsl>:2:4: Unterminated triple-quoted string")
+
+    def test_trailing_backslash_in_a_triple_quote_names_the_triple_form(self):
+        for count in (1, 2, 3):
+            with self.subTest(count=count):
+                self.assertEqual(str(unterminated(Q * 3 + "abc" + BS * count)),
+                                 "<dsl>:1:1: Unterminated triple-quoted string")
+
+    def test_ordinary_literal_at_eof_keeps_the_plain_message(self):
+        self.assertEqual(str(unterminated(Q + "abc" + BS)), "<dsl>:1:1: Unterminated string")
 
 
 if __name__ == "__main__":

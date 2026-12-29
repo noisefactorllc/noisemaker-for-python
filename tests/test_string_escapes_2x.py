@@ -75,7 +75,7 @@ class EscapedQuoteTest(unittest.TestCase):
         with self.assertRaises(DslError) as ctx:
             tokenize_dsl("x\n  " + Q * 3 + "abc" + BS)
         self.assertEqual((ctx.exception.line, ctx.exception.column), (2, 3))
-        self.assertIn("Unterminated string", str(ctx.exception))
+        self.assertEqual(str(ctx.exception), "<dsl>:2:3: Unterminated triple-quoted string")
 
     def test_triple_quoted_escaped_quote_argument_reaches_the_parser(self):
         raw = "say " + BS + Q + "hi" + BS + Q
@@ -149,13 +149,15 @@ class UnterminatedStringTest(unittest.TestCase):
         error = self.diagnose('x\n  "a' + "\n" + 'b"')
         self.assertEqual((error.line, error.column), (2, 3))
 
-    def test_unescaped_crlf_is_unterminated_at_the_lf(self):
-        error = self.diagnose("'a" + BS + "\r\nb'")
-        self.assertEqual((error.line, error.column), (1, 1))
+    def test_unescaped_crlf_is_passed_over_as_a_continuation(self):
+        self.assertEqual(tokens("'a" + BS + "\r\nb'")[0]["value"], "a" + BS + "\r\nb")
 
     def test_unterminated_triple_quoted_at_eof(self):
-        error = self.diagnose(Q * 3 + "abc")
+        with self.assertRaises(DslError) as ctx:
+            tokenize_dsl(Q * 3 + "abc")
+        error = ctx.exception
         self.assertEqual((error.line, error.column), (1, 1))
+        self.assertEqual(str(error), "<dsl>:1:1: Unterminated triple-quoted string")
 
     def test_parser_surfaces_the_diagnostic_without_crashing(self):
         source = (

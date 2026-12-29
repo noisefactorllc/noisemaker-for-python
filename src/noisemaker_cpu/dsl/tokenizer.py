@@ -108,7 +108,7 @@ def tokenize_dsl(source, options=None):
             value = ""
             while True:
                 if state["index"] >= length:
-                    raise DslError("Unterminated string", location)
+                    raise DslError("Unterminated triple-quoted string", location)
                 if source.startswith('"""', state["index"]):
                     advance()
                     advance()
@@ -120,7 +120,7 @@ def tokenize_dsl(source, options=None):
                     # quote inside the string instead of closing it early.
                     value += advance()
                     if state["index"] >= length:
-                        raise DslError("Unterminated string", location)
+                        raise DslError("Unterminated triple-quoted string", location)
                     value += advance()
                 else:
                     value += advance()
@@ -131,9 +131,19 @@ def tokenize_dsl(source, options=None):
             advance()
             value = ""
             while state["index"] < length and source[state["index"]] != quote:
-                if source[state["index"]] == "\n":
+                # A bare break of any spelling ends the literal: CRLF must not
+                # slip through as "CR is one column, LF is the line break".
+                if source[state["index"]] in ("\n", "\r"):
                     raise DslError("Unterminated string", location)
                 if source[state["index"]] == "\\":
+                    # A backslash plus a CRLF terminator is a line continuation:
+                    # all three characters stay verbatim and the literal keeps
+                    # going on the next row.
+                    if source.startswith("\\\r\n", state["index"]):
+                        value += advance()
+                        value += advance()
+                        value += advance()
+                        continue
                     # Backslash and the character it precedes stay verbatim:
                     # no escape decoding, no backslash removal.
                     value += advance()
