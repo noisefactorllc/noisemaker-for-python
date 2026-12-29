@@ -70,6 +70,29 @@ class HexColorLiteralLengthTest(unittest.TestCase):
         self.assertEqual(_tokens("x = #123456\n"),
                          [("identifier", "x"), ("punctuation", "="),
                           ("color", "#123456")])
+        # Two literals in a row: the second '#' separates them, so neither run
+        # swallows the other and both keep their own column.
+        self.assertEqual([(t["type"], t["lexeme"], t["column"])
+                          for t in _lex("#fff#123456")],
+                         [("color", "#fff", 1), ("color", "#123456", 5)])
+
+    def test_valid_literal_inside_effect_call_arguments(self):
+        for text in ("#a1b2c3", "#11223344"):
+            with self.subTest(color=text):
+                source = "solid(color: %s)" % text
+                tokens = _lex(source)
+                self.assertEqual(tokens[4]["type"], "color")
+                self.assertEqual(tokens[4]["lexeme"], text)
+                self.assertEqual((tokens[4]["line"], tokens[4]["column"],
+                                  tokens[4]["index"]), (1, 14, 13))
+                # Surrounding punctuation still lexes around the literal.
+                self.assertEqual(
+                    [(t["type"], t["lexeme"]) for t in tokens],
+                    [("identifier", "solid"), ("punctuation", "("),
+                     ("identifier", "color"), ("punctuation", ":"),
+                     ("color", text), ("punctuation", ")")])
+                self.assertEqual((tokens[5]["line"], tokens[5]["column"]),
+                                 (1, 14 + len(text)))
 
 
 class InvalidHexColorLiteralTest(unittest.TestCase):
