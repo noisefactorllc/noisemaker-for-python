@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import sys
 
 from .error import DslError
 from .tokenizer import tokenize_dsl
@@ -18,6 +19,16 @@ from .tokenizer import tokenize_dsl
 _SHADERS_VERSION_RE = re.compile(r"^1(?:\.(?:0|[1-9][0-9]*)){0,2}$")
 _MIGRATION_REV_RE = re.compile(r"^[0-9]+$")
 _MAX_MIGRATION_REV = 4294967295
+# Canonical 2.x parser value-nesting budget. Parenthesised groups, array
+# literals and chained unary operators all recurse through the value grammar,
+# so a hostile program could otherwise drive the interpreter into an
+# uncatchable RecursionError instead of a located syntax error.
+_MAX_NESTING_DEPTH = 512
+# Each value-nesting level costs several interpreter frames in this
+# recursive-descent port, so the depth guard above can only do its job if the
+# interpreter allows that many frames. Parsing temporarily raises the limit to
+# this value and restores the previous one afterwards.
+_PARSE_RECURSION_LIMIT = _MAX_NESTING_DEPTH * 6 + 1000
 
 
 def is_program_camera_statement(chain):
@@ -129,6 +140,16 @@ class _Parser:
     def __init__(self, tokens):
         self.tokens = tokens
         self.current = 0
+        self._nesting_depth = 0
+
+    def _enter_nesting(self):
+        """Count one value-nesting level, rejecting past the canonical budget."""
+        self._nesting_depth += 1
+        if self._nesting_depth > _MAX_NESTING_DEPTH:
+            raise DslError(
+                f"Expression nesting exceeds the maximum depth of {_MAX_NESTING_DEPTH}",
+                _location(self.peek()),
+            )
 
     def peek(self, offset=0):
         return self.tokens[min(self.current + offset, len(self.tokens) - 1)]
@@ -698,11 +719,19 @@ class _Parser:
 
     def parse_value_unary(self):
         if self.match("+"):
-            return self.parse_value_unary()
+            self._enter_nesting()
+            try:
+                return self.parse_value_unary()
+            finally:
+                self._nesting_depth -= 1
         if self.match("-"):
             operator = self.previous()
             op_loc = _location(operator)
-            operand = self.parse_value_unary()
+            self._enter_nesting()
+            try:
+                operand = self.parse_value_unary()
+            finally:
+                self._nesting_depth -= 1
             if _is_deferred(operand):
                 # A deferred `x % 0` keeps its node shape under negation too.
                 return {"kind": "unary", "operator": "-", "argument": operand, "loc": op_loc}
@@ -750,20 +779,28 @@ class _Parser:
         if token["type"] == "surface":
             return self.parse_surface()
         if self.match("["):
-            values = []
-            if not self.check("]"):
-                while True:
-                    values.append(self.parse_value_expression())
-                    if not self.match(","):
-                        break
-                    # A trailing comma before the closing bracket is allowed.
-                    if self.check("]"):
-                        break
-            self.consume("]")
+            self._enter_nesting()
+            try:
+                values = []
+                if not self.check("]"):
+                    while True:
+                        values.append(self.parse_value_expression())
+                        if not self.match(","):
+                            break
+                        # A trailing comma before the closing bracket is allowed.
+                        if self.check("]"):
+                            break
+                self.consume("]")
+            finally:
+                self._nesting_depth -= 1
             return values
         if self.match("("):
-            value = self.parse_value_expression()
-            self.consume(")")
+            self._enter_nesting()
+            try:
+                value = self.parse_value_expression()
+                self.consume(")")
+            finally:
+                self._nesting_depth -= 1
             return value
         if token["type"] == "identifier":
             self.current += 1
@@ -847,4 +884,14 @@ class _Parser:
 
 
 def parse_dsl(source, options=None):
-    return _Parser(tokenize_dsl(source, options or {})).parse_program()
+    # The value grammar is recursive-descent, so the depth guard inside the
+    # parser needs interpreter headroom to fire before CPython's own limit does
+    # (the caller's limit is restored afterwards, even on failure).
+    previous_limit = sys.getrecursionlimit()
+    if previous_limit < _PARSE_RECURSION_LIMIT:
+        sys.setrecursionlimit(_PARSE_RECURSION_LIMIT)
+    try:
+        return _Parser(tokenize_dsl(source, options or {})).parse_program()
+    finally:
+        if sys.getrecursionlimit() != previous_limit:
+            sys.setrecursionlimit(previous_limit)
