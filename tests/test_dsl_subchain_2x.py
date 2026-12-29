@@ -71,6 +71,27 @@ def _raises(source):
     raise AssertionError("expected DslError from %r" % (source,))
 
 
+def _raw_raises(source):
+    """Raise-then-inspect helper for sources that must not gain the footer."""
+    try:
+        parse_dsl(source)
+    except DslError as error:
+        return error
+    raise AssertionError("expected DslError from %r" % (source,))
+
+
+def _position(source, marker):
+    """Line/column of ``marker``'s first character, derived from its index."""
+    index = source.index(marker)
+    before = source[:index]
+    return before.count("\n") + 1, index - before.rfind("\n")
+
+
+def _end_position(source):
+    """Line/column just past the last character — where EOF sits."""
+    return source.count("\n") + 1, len(source) - source.rfind("\n")
+
+
 class SubchainAcceptedFormsTest(unittest.TestCase):
     def test_positional_name_with_two_body_calls(self):
         node = _subchain(
@@ -260,6 +281,48 @@ class SubchainUnclosedDelimiterTest(unittest.TestCase):
         error = _raises('solid(color: #36a).subchain("n") { .invert() // trailing')
         self.assertEqual((error.line, error.column), (3, 1))
         self.assertEqual(str(error), '<dsl>:3:1: Expected "."')
+
+
+class SubchainUnclosedParenLocationTest(unittest.TestCase):
+    """Where ``Expected ")"`` lands when ``(` is not closed before a body/EOF.
+
+    Line 1 is ``search synth`` and line 2 opens the chain with no implicit
+    footer, so the reported position is the source's own geometry.
+    """
+
+    PREFIX = 'read(o0).subchain(name: "a", id: "b"'
+
+    def _source(self, tail):
+        return "search synth\n" + self.PREFIX + tail
+
+    def test_bare_eof_reports_past_the_last_argument(self):
+        source = self._source("")
+        self.assertFalse(source.endswith("\n"))
+        self.assertEqual(source.count("\n"), 1)
+        error = _raw_raises(source)
+        line, column = _end_position(source)
+        self.assertEqual((line, column), (2, len(self.PREFIX) + 1))
+        self.assertEqual((error.line, error.column), (line, column))
+        self.assertEqual(str(error), '<dsl>:2:%d: Expected ")"' % (len(self.PREFIX) + 1,))
+
+    def test_line_comment_then_body_blames_the_brace(self):
+        source = self._source(" // tail\n{ .blur() }")
+        error = _raw_raises(source)
+        self.assertEqual((error.line, error.column), _position(source, "{ .blur() }"))
+        self.assertEqual((error.line, error.column), (3, 1))
+        self.assertEqual(str(error), '<dsl>:3:1: Expected ")"')
+
+    def test_block_comment_then_body_blames_the_brace(self):
+        source = self._source(" /*x*/ { .blur() }")
+        error = _raw_raises(source)
+        self.assertEqual((error.line, error.column), _position(source, "{ .blur() }"))
+        self.assertEqual((error.line, error.column), (2, 44))
+        self.assertEqual(str(error), '<dsl>:2:44: Expected ")"')
+
+    def test_closed_paren_same_arguments_and_body_parses(self):
+        node = _subchain('read(o0).subchain(name: "a", id: "b") { .blur() }')
+        self.assertEqual((node["name"], node["id"]), ("a", "b"))
+        self.assertEqual([call["name"] for call in node["body"]], ["blur"])
 
 
 if __name__ == "__main__":
