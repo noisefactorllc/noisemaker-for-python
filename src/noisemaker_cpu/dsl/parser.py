@@ -630,6 +630,13 @@ class _Parser:
         mode = None
         if not self.check(")"):
             while True:
+                # A comma here is an empty slot (leading, doubled, or trailing
+                # before `)`). It cannot start an argument, so report the empty
+                # slot itself rather than letting it fall through as a
+                # positional one — which would misreport `a: 1,,` as a
+                # positional/named mix.
+                if self.check(","):
+                    raise DslError("Expected DSL value", _location(self.peek()))
                 is_named = self.peek()["type"] == "identifier" and self.peek(1)["lexeme"] == ":"
                 next_mode = "named" if is_named else "positional"
                 if mode and mode != next_mode and name["lexeme"] not in ("midi", "audio", "use"):
