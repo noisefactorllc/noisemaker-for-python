@@ -120,6 +120,16 @@ TWO_LABELS = (
     "render(o0)\n"
 )
 
+PART_TWICE = (
+    "search synth, filter\n"
+    "part layer {\n"
+    '  noise().feedback(_id: "hero", mix: 90).write(o0)\n'
+    "}\n"
+    'use(layer, _id: "left")\n'
+    'use(layer, _id: "right")\n'
+    "render(o0)\n"
+)
+
 def _self_tex_keys(source):
     """The self-texture state key of each feedback step, in step order.
 
@@ -157,6 +167,37 @@ class TestFeedbackKeyReorder(unittest.TestCase):
         self.assertNotEqual(_self_tex_keys(PLAIN_SOLO), _self_tex_keys(PLAIN_AFTER_OUTPUT))
         # An unlabelled step carries no element identity to key history on.
         self.assertIsNone(_feedback_steps(PLAIN_SOLO)[0].get("state_key"))
+
+    def test_part_use_sites_keep_distinct_renderer_keys(self):
+        # One part holding one labelled feedback, used twice: both steps carry
+        # element_id "hero", so only the enclosing use path can separate them.
+        # The renderer derives history from the step, so its key must agree with
+        # the compiler's state_key instead of collapsing both onto id_hero.
+        steps = _feedback_steps(PART_TWICE)
+        self.assertEqual([step["element_id"] for step in steps], ["hero", "hero"])
+        self.assertEqual([step["idScope"] for step in steps], ["left", "right"])
+        self.assertEqual(
+            [step["state_key"] for step in steps],
+            ["id_left/hero@filter.feedback", "id_right/hero@filter.feedback"],
+        )
+        keys = [_self_tex_keys(PART_TWICE)[index] for index in range(2)]
+        self.assertEqual(
+            keys,
+            ["id_left/hero@filter.feedback__selfTex", "id_right/hero@filter.feedback__selfTex"],
+        )
+        self.assertNotEqual(keys[0], keys[1], "two use sites must not share one history")
+
+    def test_renderer_key_matches_compiler_state_key(self):
+        renderer = CpuRenderer()
+        for source in (BOTH, HERO_ONLY, TWO_LABELS, PART_TWICE):
+            for step in _feedback_steps(source):
+                self.assertEqual(renderer.key_of(step, step["stepIndex"]), step["state_key"])
+
+    def test_scoped_key_leaves_an_unlabelled_step_on_its_node_index(self):
+        # idScope alone carries no element identity: an unlabelled step still
+        # keys history by node index, so a scope never invents an id_ key.
+        step = {"kind": "effect", "effect_id": "filter/feedback", "idScope": "left"}
+        self.assertEqual(CpuRenderer.key_of(step, 3), "node_3")
 
     def test_second_label_keeps_an_independent_key(self):
         self.assertEqual(

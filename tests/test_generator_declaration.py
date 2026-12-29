@@ -72,6 +72,69 @@ class StoredPipelineTest(unittest.TestCase):
         with self.assertRaisesRegex(DslError, r"Generator chain must end with write\(oN\)"):
             _compile("noise()")
 
+    def test_stored_pipeline_is_not_callable_through_a_copy(self):
+        # The distinction is the stored value, not the binding name: a plain
+        # alias of a stored pipeline is rejected the same way, while an alias of
+        # a partial (`noise()`) stays callable.
+        with self.assertRaisesRegex(DslError, 'Binding "b" is not callable'):
+            _compile("let a = noise().blur()\nlet b = a\nb().write(o0)")
+        with self.assertRaisesRegex(DslError, 'Binding "a" is not callable'):
+            _compile("let a = noise().blur()\nlet b = a\na().write(o0)")
+        steps = _effect_steps("let a = noise()\nlet b = a\nb().write(o0)")
+        self.assertEqual([step["params"]["seed"] for step in steps], [96])
+
+    def test_a_copy_of_a_stored_pipeline_is_still_a_surface(self):
+        # Copying must not turn the value into a call: the copy is consumed once,
+        # as a surface, into an inline chain that keeps the declaration's draws.
+        steps = _steps("let a = noise().blur()\nlet b = a\nnoise().blendMode(blendTex: b).write(o0)")
+        self.assertEqual([step.get("effect_id") for step in steps], ["synth/noise", "mixer/blendMode", None])
+        self.assertEqual(steps[0]["params"]["seed"], 22)
+        self.assertEqual(tuple(steps[1]["surfaces"]["blendTex"]), ("surface", "inline:0"))
+        wired = steps[1]["inlineChains"][0]["chain"]["steps"]
+        self.assertEqual([step["effect_id"] for step in wired], ["synth/noise", "filter/blur"])
+        self.assertEqual(wired[0]["params"]["seed"], 96)
+
+    def test_an_unused_stored_pipeline_draws_nothing(self):
+        # Declaring the chain holds its draws; it adds no chain to the plan, so
+        # the following call still draws the declaration-order index 22.
+        plan = _compile("let a = noise().blur()\nnoise().write(o0)")
+        self.assertEqual(len(plan["chains"]), 1)
+        self.assertEqual(
+            [step["params"]["seed"] for step in _effect_steps("let a = noise().blur()\nnoise().write(o0)")],
+            [22],
+        )
+        # A body holding only the declaration compiles to no chain at all.
+        self.assertEqual(_compile("let a = noise().blur()")["chains"], [])
+
+    def test_stored_pipeline_reused_twice_keeps_one_draw(self):
+        # Two surface uses of one stored pipeline expand one shared draw (96),
+        # and the two sibling chains draw 22 and 61 in declaration order.
+        plan = _compile(
+            "let a = noise().blur()\n"
+            "noise().blendMode(blendTex: a).write(o1)\n"
+            "noise().blendMode(blendTex: a).write(o0)"
+        )
+        self.assertEqual(
+            [
+                next(step for step in chain["steps"] if step["kind"] == "effect")["params"]["seed"]
+                for chain in plan["chains"]
+            ],
+            [22, 61],
+        )
+        for chain in plan["chains"]:
+            inline = [step for step in chain["steps"] if step.get("inlineChains")]
+            self.assertEqual(len(inline), 1)
+            wired = inline[0]["inlineChains"][0]["chain"]["steps"]
+            self.assertEqual([step["effect_id"] for step in wired], ["synth/noise", "filter/blur"])
+            self.assertEqual(wired[0]["params"]["seed"], 96)
+
+    def test_stored_pipeline_is_a_surface_not_a_chain_segment(self):
+        # Passing the stored chain must not splice its steps into the caller's
+        # chain: the blur stays inside the inline argument chain.
+        steps = _steps("let a = noise().blur()\nnoise().blendMode(blendTex: a).write(o0)")
+        self.assertNotIn("filter/blur", [step.get("effect_id") for step in steps])
+        self.assertEqual([step["kind"] for step in steps], ["effect", "effect", "write"])
+
 
 if __name__ == "__main__":
     unittest.main()

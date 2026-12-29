@@ -1571,6 +1571,12 @@ class CpuRenderer:
             return None
         element_id = step.get("element_id")
         if isinstance(element_id, str) and element_id:
+            # A part-scoped element keeps its enclosing use path, matching the
+            # compiler's state_key: two `use` sites of one part must not share
+            # a history key.
+            id_scope = step.get("idScope")
+            if isinstance(id_scope, str) and id_scope:
+                element_id = f"{id_scope}/{element_id}"
             op = step.get("effect_id")
             if isinstance(op, str) and op:
                 return f"id_{element_id}@{op.replace('/', '.')}"
