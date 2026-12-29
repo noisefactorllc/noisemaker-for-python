@@ -55,6 +55,12 @@ def sample_nearest(surface, u: float, v: float) -> np.ndarray:
     """Nearest-neighbor sample, addressing storage rows top-down (no flip)."""
     width = surface.width
     height = surface.height
+    # Widen to float64 first: JS reads the uv out of a Float32Array and
+    # multiplies in double, so `u * width` must not be a float32 product
+    # (numpy keeps np.float32 scalars at float32, which rounds 5/6 * 6 up to
+    # exactly 5 and lands one texel to the right).
+    u = float(u)
+    v = float(v)
     x = _clamp(_floor(u * width), 0, width - 1)
     y = _clamp(_floor(v * height), 0, height - 1)
     if not (math.isfinite(x) and math.isfinite(y)):
@@ -72,6 +78,9 @@ def sample_nearest_bottom_left(surface, u: float, v: float) -> np.ndarray:
     """
     width = surface.width
     height = surface.height
+    # See sample_nearest: the scaled product must be float64 like JS.
+    u = float(u)
+    v = float(v)
     x = _clamp(_floor(u * width), 0, width - 1)
     shader_y = _clamp(_floor(v * height), 0, height - 1)
     if not (math.isfinite(x) and math.isfinite(shader_y)):
@@ -83,7 +92,12 @@ def sample_nearest_bottom_left(surface, u: float, v: float) -> np.ndarray:
 
 def sample_nearest_texel_bottom_left(surface, u: float, v: float) -> np.ndarray:
     def texel(coordinate, size):
-        scaled = float(_F32(coordinate * size))
+        # Literal `Math.fround(u * size)` on a double-widened read. (For a
+        # float32 coordinate this matches the float32 product exactly, since
+        # c * size is exact in float64 — so this widens for clarity, not
+        # because the texel changes. Unlike sample_nearest, no texel moves
+        # here; fround simply rounds 4.99999988 up to 5.0 for 5/6 * 6.)
+        scaled = float(_F32(float(coordinate) * size))
         return size - 1 if math.isnan(scaled) else int(_clamp(_floor(scaled), 0, size - 1))
 
     x = texel(u, surface.width)
@@ -98,6 +112,15 @@ def sample_bilinear(surface, u: float, v: float) -> np.ndarray:
     width = surface.width
     height = surface.height
     data = surface.data
+
+    # Widen to float64 first, exactly like the nearest samplers: the oracle
+    # computes `u * width - 0.5` in double (a Float32Array read widens), so a
+    # float32 uv must not produce a float32 product/subtract. For width 3 and
+    # u = float32(5/6) the float32 path gives px = 2.0 (a different tap pair)
+    # where the oracle gives 1.9999999403953552, and for u = float32(5/12) it
+    # gives 0.75 where the oracle gives 0.7499999701976776 (different weights).
+    u = float(u)
+    v = float(v)
 
     px = _clamp(u * width - 0.5, 0, width - 1)
     py = _clamp(v * height - 0.5, 0, height - 1)
