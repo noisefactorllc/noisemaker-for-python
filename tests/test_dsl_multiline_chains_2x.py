@@ -17,7 +17,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
-from noisemaker_cpu.dsl import compile_dsl, parse_dsl
+from noisemaker_cpu.dsl import DslError, compile_dsl, parse_dsl
 from noisemaker_cpu.renderer import _meta
 
 EFFECTS = _meta()["effects"]
@@ -121,6 +121,76 @@ class MultilineChainLayoutTest(unittest.TestCase):
             "noise().write(o0)\nrender(o0)",
             "noise().write(o0)\nrender(\no0\n)",
         )
+
+
+def _chain_locs(source):
+    return [
+        [(call["name"], call["loc"]["line"], call["loc"]["column"]) for call in chain["calls"]]
+        for chain in parse_dsl(source)["chains"]
+    ]
+
+
+class ChainLocationParityTest(unittest.TestCase):
+    """Splitting a chain must move locations to the real lines, never fuse or drop."""
+
+    def test_newline_before_dot_reports_each_link_line(self):
+        self.assertEqual(
+            _chain_locs(SEARCH + "noise()\n  .blur()\n  .write(o0)\nrender(o0)"),
+            [[("noise", 2, 1), ("blur", 3, 4), ("write", 4, 4)]],
+        )
+
+    def test_newline_after_dot_reports_each_link_line(self):
+        self.assertEqual(
+            _chain_locs(SEARCH + "noise().\n  blur().\n  write(o0)\nrender(o0)"),
+            [[("noise", 2, 1), ("blur", 3, 3), ("write", 4, 3)]],
+        )
+
+    def test_comments_between_links_shift_locations_past_them(self):
+        self.assertEqual(
+            _chain_locs(SEARCH + "noise()\n  // mid\n  .blur()\n  /* block */\n  .write(o0)\nrender(o0)"),
+            [[("noise", 2, 1), ("blur", 4, 4), ("write", 6, 4)]],
+        )
+
+    def test_multiline_arguments_shift_following_links(self):
+        source = SEARCH + "noise(\n  scaleX: 8\n)\n  .blur(\n  radiusX: 2\n)\n  .write(o0)\nrender(o0)"
+        self.assertEqual(
+            _chain_locs(source),
+            [[("noise", 2, 1), ("blur", 5, 4), ("write", 8, 4)]],
+        )
+
+    def test_render_location_after_multiline_chain(self):
+        source = SEARCH + "noise()\n  .blur()\n  .write(o0)\nrender(o0)"
+        self.assertEqual(parse_dsl(source)["render"]["loc"]["line"], 5)
+
+
+class CrlfChainParityTest(unittest.TestCase):
+    def test_crlf_comments_between_links_match_lf_locations_and_plan(self):
+        lf = SEARCH + "noise()\n  // mid\n  .blur()\n  /* block */\n  .write(o0)\nrender(o0)"
+        crlf = lf.replace("\n", "\r\n")
+        self.assertEqual(_chain_locs(crlf), _chain_locs(lf))
+        self.assertEqual(_plan(crlf), _plan(lf))
+
+    def test_crlf_trailing_dot_locations_match_lf(self):
+        lf = SEARCH + "noise().\n  blur().\n  write(o0)\nrender(o0)"
+        crlf = lf.replace("\n", "\r\n")
+        self.assertEqual(_chain_locs(crlf), _chain_locs(lf))
+        self.assertEqual(_chain_locs(crlf), [[("noise", 2, 1), ("blur", 3, 3), ("write", 4, 3)]])
+
+    def test_crlf_multiline_arguments_match_lf(self):
+        lf = SEARCH + "noise(\n  scaleX: 8\n)\n  .blur(\n  radiusX: 2\n)\n  .write(o0)\nrender(o0)"
+        crlf = lf.replace("\n", "\r\n")
+        self.assertEqual(_chain_locs(crlf), _chain_locs(lf))
+        self.assertEqual(_plan(crlf), _plan(lf))
+        self.assertEqual(len(parse_dsl(crlf)["chains"]), 1)
+
+
+class DanglingChainDotTest(unittest.TestCase):
+    def test_trailing_dot_at_eof_is_rejected_not_silently_dropped(self):
+        with self.assertRaises(DslError) as caught:
+            parse_dsl(SEARCH + "noise().\n")
+        self.assertEqual(caught.exception.line, 3)
+        self.assertEqual(caught.exception.column, 1)
+        self.assertIn("Expected effect or IO function name", caught.exception.msg)
 
 
 class StatementSeparationTest(unittest.TestCase):
