@@ -141,11 +141,11 @@ class EscapedCrLfTest(unittest.TestCase):
         self.assertEqual(tokens[1], ("identifier", "c", 2, 6))
         self.assertEqual(tokens[2], ("eof", "", 2, 7))
 
-    def test_no_arrow_token_in_this_port(self):
-        # The port lexer defines no arrow token: "=>" is "=" then a location
-        # error for ">", and a CRLF before it does not shift that diagnostic.
+    def test_empty_arrow_body_reports_at_the_arrow(self):
+        # "=>" with no expression is the unexpected-character diagnostic at
+        # the ">", and a CRLF before it does not shift that location.
         self.assertEqual(error_at("=>"), (1, 2))
-        self.assertEqual(error_at("a\r\n=> b"), (2, 2))
+        self.assertEqual(error_at("a\r\n=> "), (2, 2))
 
 
 class BlockCommentTest(unittest.TestCase):

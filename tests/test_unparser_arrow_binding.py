@@ -2,11 +2,11 @@
 
 Upstream noisemaker 2.x commit 41e7449e fixed the DSL unparser
 (shaders/src/lang/unparser.js) so that effect bindings holding arrow functions
-serialized as "[object Object]". This port ships no unparser and no arrow
-syntax: the public front-end is exactly ``noisemaker_cpu.dsl.__all__``
-(tokenize_dsl, parse_dsl, compile_dsl, DslError) and the lexer defines no "=>"
-token, so arrow source is rejected as a located lexical error rather than
-mis-serialized.
+serialized as "[object Object]". This port ships no unparser. The public front-end is exactly
+``noisemaker_cpu.dsl.__all__`` (tokenize_dsl, parse_dsl, compile_dsl, DslError)
+and the lexer copies an ``=>`` body into one FUNC token that the parser does
+not accept in any position, so arrow source is rejected with a located error
+rather than mis-serialized.
 
 The arrow-function role -- a callable-producing argument, i.e. a chain handed
 to an effect parameter -- is carried here by inline texture arguments,
@@ -276,15 +276,15 @@ class ArrowBindingRoundTripTest(unittest.TestCase):
             inline[1][3], let_bound[1][3], "the let-bound callback must keep its own inline chain marker"
         )
 
-    def test_arrow_syntax_reports_a_lexical_error_not_object_object(self):
-        # No "=>" token exists in this port's lexer: the program is rejected
-        # with a located lexical error, never silently object-stringified.
+    def test_arrow_syntax_reports_a_located_error_not_object_object(self):
+        # The lexer emits one FUNC token for "=> x", and the parser consumes no
+        # FUNC in this position: the program is rejected with a located error,
+        # never silently object-stringified.
         with self.assertRaises(DslError) as caught:
             parse_dsl(SEARCH + "noise(mix: (x) => x)\n")
         message = str(caught.exception)
-        self.assertIn("Unexpected character", message)
-        self.assertIn('\">\"', message)
         self.assertNotIn("[object Object]", message)
+        self.assertRegex(message, r"^<[^>]+>:\d+:\d+: ")
 
 
 if __name__ == "__main__":
