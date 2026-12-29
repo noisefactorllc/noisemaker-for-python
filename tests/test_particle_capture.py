@@ -12,7 +12,11 @@ emitter.
 
 from __future__ import annotations
 
+import os
+import sys
 import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from noisemaker_cpu.dsl import compile_dsl
 from noisemaker_cpu.iteration import compute_iteration_groups, is_shared_global_texture
@@ -186,6 +190,91 @@ class LabelledEmitterTests(unittest.TestCase):
             },
         )
         self.assertEqual(labelled[POINTS_RENDER], {"global_points_trail": False, "global_rgba": True, "global_xyz": True})
+
+    def test_identity_is_stable_across_seeds(self):
+        keys = set()
+        for head in ("", "seed 0\n", "seed 1\n", "seed 4294967295\n"):
+            source = (
+                "search synth, points, render\n"
+                + head
+                + 'noise(seed: 8).pointsEmit(_id: "emit").life().pointsRender().write(o0)\n'
+                + "render(o0)\n"
+            )
+            plan = _plan(source)
+            keys.add(_step(source, EMITTER)["state_key"])
+            self.assertEqual(plan["elementKeys"]["emit"]["key"], "id_emit@render.pointsEmit")
+            self.assertEqual(plan["diagnostics"], [])
+        self.assertEqual(keys, {"id_emit@render.pointsEmit"})
+
+    def test_identity_is_stable_across_boundary_counts(self):
+        renderer = CpuRenderer()
+        for args in (
+            "iterationCount: 0",
+            "iterationCount: 1",
+            "iterationCount: 60",
+            "iterationCount: 10000",
+            "stateSize: 64",
+            "stateSize: 2048",
+        ):
+            source = _source('_id: "emit", ' + args)
+            plan = _plan(source)
+            emitter = _step(source, EMITTER)
+            self.assertEqual(emitter["state_key"], "id_emit@render.pointsEmit", args)
+            self.assertEqual(plan["elementKeys"], {"emit": {"op": "render.pointsEmit", "key": "id_emit@render.pointsEmit"}}, args)
+            self.assertEqual(renderer.key_of(emitter, emitter["stepIndex"]), emitter["state_key"], args)
+            self.assertEqual(renderer.state_keys_of(emitter, emitter["stepIndex"]), {
+                "global_xyz": "id_emit@render.pointsEmit_global_xyz",
+                "global_vel": "id_emit@render.pointsEmit_global_vel",
+                "global_rgba": "id_emit@render.pointsEmit_global_rgba",
+            }, args)
+
+    def test_zero_iteration_count_keeps_emitter_as_group_owner(self):
+        # iterationCount: 0 does not split ownership: the emitter still opens
+        # (and owns) the particle group, and `life` / `pointsRender` still join
+        # it under the same key. Only the group's iteration count goes to zero,
+        # so the renderer runs no passes for the group.
+        source = _source('_id: "emit", iterationCount: 0')
+        steps = _steps(source)
+        effects = _effects()
+        groups = compute_iteration_groups(steps, effects)
+        self.assertEqual([group["iterated"] for group in groups], [False, True, False])
+        self.assertEqual(
+            [[step.get("effect_id") or step["kind"] for step in group["steps"]] for group in groups],
+            [["synth/noise"], [EMITTER, LIFE, POINTS_RENDER], ["write"]],
+        )
+        owner = next(
+            step for step in groups[1]["steps"] if effects[step["effect_id"]].get("iterated")
+        )
+        self.assertEqual(owner["effect_id"], EMITTER)
+        self.assertEqual(owner["state_key"], "id_emit@render.pointsEmit")
+        self.assertEqual(CpuRenderer.key_of(owner, owner["stepIndex"]), owner["state_key"])
+        self.assertEqual(owner["params"]["iterationCount"], 0.0)
+        self.assertEqual(_step(source, EMITTER)["state_key"], "id_emit@render.pointsEmit")
+
+    def test_distinct_labels_keep_distinct_keys(self):
+        source = (
+            "search synth, points, render\n"
+            'noise().pointsEmit(_id: "a").life().pointsRender().write(o0)\n'
+            'noise().pointsEmit(_id: "b").life().pointsRender().write(o1)\n'
+            "render(o0)\n"
+        )
+        plan = _plan(source)
+        self.assertEqual(
+            plan["elementKeys"],
+            {
+                "a": {"op": "render.pointsEmit", "key": "id_a@render.pointsEmit"},
+                "b": {"op": "render.pointsEmit", "key": "id_b@render.pointsEmit"},
+            },
+        )
+        self.assertEqual(
+            [
+                (step.get("element_id"), step["state_key"])
+                for chain in plan["chains"]
+                for step in chain["steps"]
+                if step.get("element_id")
+            ],
+            [("a", "id_a@render.pointsEmit"), ("b", "id_b@render.pointsEmit")],
+        )
 
     def test_unlabelled_keys_are_node_based(self):
         renderer = CpuRenderer()
