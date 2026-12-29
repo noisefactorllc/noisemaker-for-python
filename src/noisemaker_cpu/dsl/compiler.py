@@ -229,6 +229,23 @@ def _is_surface(value):
     return isinstance(value, dict) and value.get("kind") == "surface"
 
 
+def _terminal_surface_name(value):
+    """Surface name a `write(...)` target binds, or None if it is not one.
+
+    Canonical 2.x write targets are the o0..o7 surface tokens plus `none`, the
+    discard target: `write(none)` parses `none` as a plain identifier and
+    writes nowhere, so it never lands in the surface map.
+    """
+    if isinstance(value, dict):
+        if value.get("kind") == "identifier" and value.get("name") == "none":
+            return "none"
+        if _is_surface(value):
+            return value["name"]
+    elif value == "none":
+        return "none"
+    return None
+
+
 # Mirrors upstream std_enums.js (single source of truth in shared_enums.py).
 _OSC_KINDS = SHARED_ENUMS["oscKind"]
 _STATIC_STD_ENUMS = {k: v for k, v in SHARED_ENUMS.items() if k != "palette"}
@@ -1618,11 +1635,12 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
             has_image = True
             return
         if call["name"] == "write":
+            target = _terminal_surface_name(args[0]["value"]) if len(args) == 1 else None
             if open_loop is not None:
                 raise DslError("loopBegin must be closed by loopEnd before write", call["loc"])
-            if not has_image or len(args) != 1 or not _is_surface(args[0]["value"]):
+            if not has_image or target is None:
                 raise DslError("write(surface) requires a current image", call["loc"])
-            steps.append({"kind": "write", "surface": args[0]["value"]["name"], "loc": call["loc"]})
+            steps.append({"kind": "write", "surface": target, "loc": call["loc"]})
             return
         if call["name"] == "write3d":
             if at_start:
@@ -2347,7 +2365,9 @@ def compile_dsl(source, effects, options=None):
     last_written = None
     for chain in chains:
         for step in chain["steps"]:
-            if step["kind"] == "write":
+            # `none` is the discard target, not a surface, so it never becomes
+            # the implicit render surface.
+            if step["kind"] == "write" and step["surface"] != "none":
                 last_written = step["surface"]
     render_surface = ast["render"]["name"] if ast["render"] else last_written
     if not render_surface:
