@@ -11,9 +11,11 @@ Pins the two lexer/parse rules the canonical JS engine (``lexer.js``) enforces:
   ``.`` (``foo.o8``, ``foo./*c*/o8``) is never range-checked. Names that keep
   the identifier going (``o8x``, ``o10_foo``, ``o8_custom``) are identifiers.
 
-This port reports both failures as a located ``DslError`` with ``code is None``
-and its own message text (the engine's ``L003``/``L004`` codes are not carried
-across); the tests pin that shipped shape and the exact locations.
+This port reports both failures as a located ``DslError`` with its own message
+text. The unterminated comment carries the engine's ``L003`` lexer code, while
+the out-of-range surface ref is a parser diagnostic that still leaves ``code``
+as ``None`` (``L004`` is not carried across); the tests pin that shape and the
+exact locations.
 
 Stdlib unittest only; no pytest.
 """
@@ -87,7 +89,7 @@ class BlockCommentSpanTest(unittest.TestCase):
         error = _tokenize_error("/* unclosed")
         self.assertIn(BLOCK_COMMENT_MSG, str(error))
         self.assertEqual((error.line, error.column), (1, 1))
-        self.assertIsNone(error.code)
+        self.assertEqual(error.code, "L003")
 
         # A multi-line body must not move the reported location to EOF.
         error = _tokenize_error("/* line one\n line two\n line three")

@@ -34,8 +34,8 @@ class UnterminatedBlockCommentTest(unittest.TestCase):
             self.assertEqual(
                 str(error), f"{error.source_name}:{line}:{column}: Unterminated block comment"
             )
-            # A comment failure is not a directive/parse-code diagnostic.
-            self.assertIsNone(error.code)
+            # An unclosed comment carries the canonical lexer code L003.
+            self.assertEqual(error.code, "L003")
 
     def test_eof_directly_after_open(self):
         self.assertUnterminated("/* unclosed", 1, 1)

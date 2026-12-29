@@ -16,8 +16,9 @@ applies before the parser ever sees a token:
 * Leading-underscore and mixed-case identifiers are ordinary ``identifier``
   tokens with exact line/column, including after indentation.
 * ``@``, ``$``, ``~`` and ````` raise the unexpected-character diagnostic
-  (engine ``L001``; this port carries ``code is None``) at the offending char,
-  and unclosed strings/comments report at their opening quote or ``/*``.
+  (engine ``L001``; this port carries ``code is None``) at the offending char;
+  unclosed strings report ``code == "L002"`` and unclosed comments
+  ``code == "L003"``, both at their opening quote or ``/*``.
 
 Stdlib unittest only; no pytest.
 """
@@ -211,7 +212,7 @@ class UnterminatedLiteralLocationTest(unittest.TestCase):
                 error = _tokenize_error(source)
                 self.assertIn(STRING_MSG, str(error))
                 self.assertEqual((error.line, error.column), position)
-                self.assertIsNone(error.code)
+                self.assertEqual(error.code, "L002")
 
     def test_unclosed_comment_reports_the_opening_slash(self):
         for source, position in (

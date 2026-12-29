@@ -124,7 +124,7 @@ class UnterminatedCommentTest(unittest.TestCase):
         self.assertIsInstance(error, SyntaxError)
         self.assertEqual(str(error), "<dsl>:1:1: Unterminated block comment")
         self.assertEqual((error.line, error.column), (1, 1))
-        self.assertIsNone(error.code)
+        self.assertEqual(error.code, "L003")
 
     def test_mid_line_opener_reports_its_column_not_eof(self):
         # The comment body swallows the rest of the row, so EOF is 1:10; the

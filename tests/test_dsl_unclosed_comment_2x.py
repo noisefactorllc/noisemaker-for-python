@@ -11,13 +11,13 @@ Pins the block-comment half of the 2.x lexer contract:
   ``*`` then ``/`` and the parser rejects the program with a located DslError;
 * ``/*`` and ``*/`` inside a string literal are string text.
 
-The canonical JS lexer is not vendored in this checkout (no shaders/ tree, no
-oracle source), so the numeric code the JS engine attaches to its unterminated
-comment diagnostic cannot be checked here. What is asserted is what this port
-ships: a located DslError whose message is ``Unterminated block comment`` and
-whose ``code`` is ``None``, matching how the other uncoded lexer/parser
-diagnostics behave. If a numeric code is introduced these assertions must be
-rewritten to it.
+The canonical 2.x lexer attaches numeric diagnostic codes to these failures and
+this port now carries them: an unterminated block comment raises a located
+``DslError`` with ``code == "L003"`` and an unterminated string literal
+(single-quoted, double-quoted or triple-quoted) with ``code == "L002"``, both
+pointing at the opening marker. The message text itself stays uncoded --
+``str(error)`` contains no ``L0xx`` -- so only the ``code`` attribute carries
+the number.
 
 Stdlib unittest only; no pytest.
 """
@@ -58,7 +58,8 @@ class UnclosedBlockCommentTest(unittest.TestCase):
                     str(error),
                     f"{error.source_name}:{line}:{column}: Unterminated block comment",
                 )
-                self.assertIsNone(error.code)
+                self.assertEqual(error.code, "L003")
+                self.assertNotIn("L003", str(error))
 
     def test_single_line_unclosed_at_start(self):
         self.assertUnterminated("/* unclosed", 1, 1)
@@ -92,6 +93,7 @@ class UnclosedBlockCommentTest(unittest.TestCase):
                 self.assertIn("Unterminated string", str(ctx.exception))
                 self.assertNotIn("block comment", str(ctx.exception))
                 self.assertEqual((ctx.exception.line, ctx.exception.column), (1, 1))
+                self.assertEqual(ctx.exception.code, "L002")
 
     def test_is_a_syntax_error_and_deterministic(self):
         source = "search dsl\nnoise() /* still open"
@@ -196,6 +198,56 @@ class CommentTextInsideStringTest(unittest.TestCase):
         self.assertEqual(lexemes('"*/" /* real */ render(o0)'),
                          [("string", "*/"), ("keyword", "render"),
                           ("punctuation", "("), ("surface", "o0"), ("punctuation", ")")])
+
+
+class UnterminatedStringCodeTest(unittest.TestCase):
+    """L002 on every unterminated string form, whose message stays uncoded."""
+
+    CASES = (
+        ("single quote at EOF", "'abc", 1, 1),
+        ("double quote at EOF", '"abc', 1, 1),
+        ("single quote at newline", "'a\nb'", 1, 1),
+        ("double quote at newline", '"a\nb"', 1, 1),
+        ("triple quote at EOF", '"""abc', 1, 1),
+        ("triple quote at EOF across lines", '"""a\nb', 1, 1),
+        ("after code", "render(o0) 'open", 1, 12),
+        ("after code, triple", 'search dsl\n\n  """open', 3, 3),
+        ("trailing backslash", "'abc\\", 1, 1),
+        ("triple trailing backslash", '"""abc\\', 1, 1),
+    )
+
+    def test_unterminated_string_carries_l002(self):
+        for name, source, line, column in self.CASES:
+            with self.subTest(name=name):
+                for entry in (tokenize_dsl, parse_dsl):
+                    with self.subTest(entry=entry.__name__):
+                        with self.assertRaises(DslError) as ctx:
+                            entry(source)
+                        error = ctx.exception
+                        self.assertEqual(error.code, "L002")
+                        self.assertNotIn("L002", str(error))
+                        self.assertIn("Unterminated", str(error))
+                        self.assertIn("string", str(error))
+                        self.assertEqual((error.line, error.column), (line, column))
+
+    def test_quote_forms_all_carry_the_same_code(self):
+        # `'''` is not a triple-quote opener: the first `'` opens an ordinary
+        # string, closes at the second, and the third reopens one that hits EOF.
+        codes = []
+        for source in ("'a", '"a', '"""a', "'''a"):
+            with self.subTest(source=source):
+                with self.assertRaises(DslError) as ctx:
+                    tokenize_dsl(source)
+                codes.append(ctx.exception.code)
+        self.assertEqual(codes, ["L002"] * 4)
+
+    def test_codes_are_distinct_from_the_comment_code(self):
+        with self.assertRaises(DslError) as string_ctx:
+            tokenize_dsl('"abc')
+        with self.assertRaises(DslError) as comment_ctx:
+            tokenize_dsl("/* abc")
+        self.assertEqual(string_ctx.exception.code, "L002")
+        self.assertEqual(comment_ctx.exception.code, "L003")
 
 
 if __name__ == "__main__":

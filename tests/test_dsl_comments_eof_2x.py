@@ -176,7 +176,7 @@ class TrailingBlockCommentAtEofTest(unittest.TestCase):
                         "<dsl>:%d:%d: Unterminated block comment" % (line, column),
                     )
                     self.assertEqual((error.line, error.column), (line, column))
-                    self.assertIsNone(error.code)
+                    self.assertEqual(error.code, "L003")
 
     def test_unterminated_caret_points_at_opener(self):
         source = "search dsl\nnoise()\n  /* x"

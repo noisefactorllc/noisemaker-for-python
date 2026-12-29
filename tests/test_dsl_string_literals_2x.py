@@ -8,11 +8,10 @@ delimiter; an unescaped LF or end of input raises
 ``DslError("Unterminated string", location)`` where ``location`` is the opening
 quote's own line/column.
 
-``src/noisemaker_cpu/dsl/error.py:13-22`` takes ``code=None`` by default and
-never sets one for this diagnostic, and this checkout defines no ``L0xx`` rule
-codes at all (``grep -rnE "L0[0-9]{2}" src/`` finds none). The assertions below
-therefore pin ``code is None`` and a message with no rule code: that is what
-this port emits, not a coded diagnostic.
+``src/noisemaker_cpu/dsl/error.py:13-22`` takes ``code=None`` by default, but
+the tokenizer passes the canonical 2.x lexer code ``"L002"`` for this
+diagnostic while leaving the message text uncoded. The assertions below
+therefore pin ``code == "L002"`` and a message with no rule code in it.
 
 ``tests/test_string_escapes_2x.py`` and ``tests/test_dsl_quotes.py`` already
 cover escaped quotes, escaped LF/CRLF and basic EOF diagnostics, and
@@ -194,10 +193,10 @@ class ParserPreservationTest(unittest.TestCase):
         self.assertEqual((arg["loc"]["line"], arg["loc"]["column"]), (2, 37))
 
 
-class NoRuleCodeTest(unittest.TestCase):
-    def test_unterminated_string_carries_no_rule_code(self):
+class UnterminatedStringCodeTest(unittest.TestCase):
+    def test_unterminated_string_carries_l002(self):
         error = unterminated(Q + "abc")
-        self.assertIsNone(error.code)
+        self.assertEqual(error.code, "L002")
         self.assertEqual(str(error), "<dsl>:1:1: Unterminated string")
         self.assertNotIn("L0", str(error))
 
