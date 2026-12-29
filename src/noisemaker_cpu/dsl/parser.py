@@ -643,6 +643,13 @@ class _Parser:
                 args.append({"name": arg_name, "value": self.parse_value_expression(), "loc": _location(start)})
                 if not self.match(","):
                     break
+                # A trailing comma before the closing paren is allowed, exactly
+                # as in the canonical 2.x parser: leave the loop for `)`
+                # instead of reading the paren as the next argument. At EOF the
+                # same exit keeps the unclosed `(` reported as `Expected ")"`
+                # rather than as a bogus argument-mode conflict.
+                if self.check(")") or self.at_end():
+                    break
         self.consume(")")
         call = {"kind": "Call", "name": name["lexeme"], "args": args, "argMode": mode, "loc": _location(name)}
         return self.from_call(call) if call["name"] == "from" else call
