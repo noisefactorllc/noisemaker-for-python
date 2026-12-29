@@ -18,6 +18,10 @@ Pinned from ``parse_dsl`` in this checkout, matching the canonical 2.x rules
 * hard errors (P006 unless noted): a non-string argument value, an empty body,
   a body call without its leading ``.``, and an unclosed ``{`` (also reported as
   ``Expected "."``);
+* a value in positional position — a numeral (``subchain(1)``) or a quoted
+  string after keyword arguments (``subchain(name: "a", "b")``) — is an
+  unexpected token, so it is blamed as ``Expected ")"`` at that value and is
+  never routed through the ``Subchain name and id must be strings`` branch;
 
 Diagnostic codes: this port raises parser-level errors with ``code is None``
 here; the ``P00x`` labels belong to the JS engine and only line, column and
@@ -178,6 +182,35 @@ class SubchainHardErrorTest(unittest.TestCase):
         error = _raises('solid(color: #36a).subchain(name: "a" bogus) { .invert() }')
         self.assertEqual((error.line, error.column), (2, 39))
         self.assertEqual(str(error), '<dsl>:2:39: Expected ")"')
+
+    def test_numeric_positional_argument_is_rejected_at_the_number(self):
+        # A numeral is not a string value and not a `key:` pair, so the
+        # positional branch never runs: the closing-parenthesis diagnostic
+        # blames the number, exactly like the JS parser's `Expected ")"`.
+        error = _raises('solid(color: #36a).subchain(1) { .invert() }')
+        self.assertEqual((error.line, error.column), (2, 29))
+        self.assertEqual(str(error), '<dsl>:2:29: Expected ")"')
+        # Negative and fractional numerals are single value tokens, so their
+        # diagnostic sits on the same column as the bare number.
+        for source in ('subchain(-1)', 'subchain(1.5)'):
+            with self.subTest(source=source):
+                error = _raises('solid(color: #36a).' + source + ' { .invert() }')
+                self.assertEqual((error.line, error.column), (2, 29))
+                self.assertEqual(str(error), '<dsl>:2:29: Expected ")"')
+
+    def test_quoted_value_after_keyword_arguments_is_rejected_at_the_value(self):
+        # Reverse ordering of `test_positional_name_cannot_be_followed_by_keyword_args`:
+        # the quoted string lands where a keyword or `)` is required, so it is
+        # blamed at the string, not with the string-value message.
+        error = _raises('solid(color: #36a).subchain(name: "a", "b") { .invert() }')
+        self.assertEqual((error.line, error.column), (2, 40))
+        self.assertEqual(str(error), '<dsl>:2:40: Expected ")"')
+        numeric = _raises('solid(color: #36a).subchain(name: "a", 7) { .invert() }')
+        self.assertEqual((numeric.line, numeric.column), (2, 40))
+        self.assertEqual(str(numeric), '<dsl>:2:40: Expected ")"')
+        other_key = _raises('solid(color: #36a).subchain(id: "i", "b") { .invert() }')
+        self.assertEqual((other_key.line, other_key.column), (2, 38))
+        self.assertEqual(str(other_key), '<dsl>:2:38: Expected ")"')
 
     def test_body_call_missing_leading_dot(self):
         error = _raises('solid(color: #36a).subchain("n") { bloom() }')
