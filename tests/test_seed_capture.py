@@ -126,6 +126,33 @@ class ArgumentCaptureTest(unittest.TestCase):
         self.assertEqual(_kinds(program), ["effect", "effect", "effect", "write"])
 
 
+class SharedCaptureTest(unittest.TestCase):
+    """Two lets may capture the same earlier binding, each independently."""
+
+    def test_two_lets_capture_the_same_binding(self):
+        program = _compile(
+            "let a = noise()\nlet c = blendMode(blendTex: a())\nlet d = blendMode(blendTex: a())\nlet a = perlin()"
+        )
+        # Both captures read the noise() that existed at declaration time, not
+        # the perlin() that replaced the name afterwards; only the capture that
+        # is actually drawn appears as an inline chain.
+        self.assertEqual(_nested(program), [[("synth/noise", 96)]])
+        self.assertEqual(_effects(program)[:4], [
+            ("synth/noise", 22),
+            ("mixer/blendMode", None),
+            ("synth/noise", 96),
+            ("synth/noise", 61),
+        ])
+        self.assertNotIn("elementKeys", program)
+
+    def test_one_capture_reused_twice_keeps_its_seed(self):
+        program = _compile(
+            "let a = noise()\nlet c = blendMode(blendTex: a())\nlet a = perlin()",
+            "\nnoise().c().c().write(o0)\nrender(o0)",
+        )
+        self.assertEqual(_nested(program), [[("synth/noise", 96)], [("synth/noise", 96)]])
+
+
 class CalleeIsNotCapturedTest(unittest.TestCase):
     """A callee resolves where it is used; only arguments are captured."""
 

@@ -18,7 +18,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
-from noisemaker_cpu.dsl import compile_dsl
+from noisemaker_cpu.dsl import DslError, compile_dsl
 from noisemaker_cpu.iteration import compute_iteration_groups, is_shared_global_texture
 from noisemaker_cpu.renderer import CpuRenderer, _meta
 
@@ -291,6 +291,49 @@ class LabelledEmitterTests(unittest.TestCase):
         )
         labelled = _step(LABELLED, EMITTER)
         self.assertEqual(CpuRenderer.key_of(labelled, labelled["stepIndex"]), "id_emit@render.pointsEmit")
+
+
+class CapturedEmitterIdTest(unittest.TestCase):
+    """An `_id` inside a let's argument keeps its element key when captured."""
+
+    CAPTURE = (
+        "search synth, mixer, points, render\nseed 7\n"
+        "let a = noise()\n"
+        'let c = blendMode(blendTex: a().pointsEmit(_id: "k"))\n'
+        "let a = perlin()\n"
+    )
+
+    def test_single_use_of_the_capture_keeps_the_emitter_key(self):
+        plan = compile_dsl(self.CAPTURE + "noise().c().write(o0)\nrender(o0)\n", _effects())
+        self.assertEqual(plan["elementKeys"], {"k": {"op": "render.pointsEmit", "key": "id_k@render.pointsEmit"}})
+        emitter = next(
+            step
+            for chain in plan["chains"]
+            for outer in chain["steps"]
+            for inline in (outer.get("inlineChains") or ())
+            for step in inline["chain"]["steps"]
+            if step.get("effect_id") == EMITTER
+        )
+        self.assertEqual(emitter["state_key"], "id_k@render.pointsEmit")
+
+    def test_two_uses_of_the_capture_would_share_one_id(self):
+        source = self.CAPTURE + "noise().c().c().write(o0)\nrender(o0)\n"
+        with self.assertRaises(DslError) as caught:
+            compile_dsl(source, _effects())
+        self.assertIn('_id: "k" is in a \'let\' value used more than once', str(caught.exception))
+
+
+class IterationCountBoundaryTest(unittest.TestCase):
+    """`iterationCount: 0` runs no passes; a negative count is rejected."""
+
+    def test_zero_iterations_render_an_empty_frame(self):
+        image = CpuRenderer().render(_source('_id: "emit", iterationCount: 0'), width=8, height=8, seed=3)
+        self.assertEqual((image.width, image.height), (8, 8))
+
+    def test_negative_iteration_count_is_rejected_by_the_renderer(self):
+        with self.assertRaises(Exception) as caught:
+            CpuRenderer().render(_source('_id: "emit", iterationCount: -1'), width=8, height=8, seed=3)
+        self.assertEqual(type(caught.exception).__name__, "ParameterRangeError")
 
 
 if __name__ == "__main__":
