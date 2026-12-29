@@ -552,18 +552,26 @@ class _Parser:
             self.current += 1
         else:
             while self.peek()["type"] == "identifier" and self.peek(1)["lexeme"] == ":":
-                key = self.identifier()["lexeme"]
+                key_token = self.identifier()
                 self.consume(":")
-                if self.peek()["type"] != "string":
-                    break
-                value = self.peek()["value"]
+                value_token = self.peek()
+                if value_token["type"] != "string":
+                    # Only `name` and `id` take strings; any other value is a
+                    # hard error reported at the value, not at the key.
+                    raise DslError("Subchain name and id must be strings", _location(value_token))
+                value = value_token["value"]
                 self.current += 1
-                if key in meta:
-                    meta[key] = value
+                if key_token["lexeme"] in meta:
+                    # Last value wins; unknown keys are discarded.
+                    meta[key_token["lexeme"]] = value
+                # A trailing comma is allowed and a missing one only warns
+                # upstream, so both keep the argument loop going.
                 self.match(",")
         self.consume(")")
         self.consume("{")
         body = []
+        # An empty body is rejected: the token after `{` must be the `.` that
+        # starts a body call, so `subchain("n") {}` reports at the `}`.
         while True:
             self.consume(".")
             call = self.parse_call()
