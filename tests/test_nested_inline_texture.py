@@ -183,6 +183,57 @@ class NestedInlineTextureTest(unittest.TestCase):
         self.assertAlmostEqual(shallow_leaf["params"]["seed"], 3.0)
         self.assertAlmostEqual(deep_leaf["params"]["seed"], 3.0)
 
+    def test_four_levels_keep_one_effect_per_level_and_distinct_surfaces(self):
+        # The depth-3 case holds one level deeper: no level duplicates the
+        # generator it wraps, and every level owns its own inline surface.
+        program = _compile(
+            "subdivide(colorTex: subdivide(colorTex: subdivide(colorTex: "
+            "subdivide(colorTex: noise(seed: 5))))).write(o0)"
+        )
+        outer = _top_effects(program)
+        self.assertEqual([step["effect_id"] for step in outer], [SUBDIVIDE])
+        chain = [outer[0]] + [_descend(outer[0], level) for level in (1, 2, 3, 4)]
+        self.assertEqual([step["effect_id"] for step in chain], [SUBDIVIDE] * 4 + [NOISE])
+        surfaces = [step["surfaces"]["colorTex"][1] for step in chain[:4]]
+        self.assertEqual(len(set(surfaces)), 4)
+        self.assertAlmostEqual(chain[4]["params"]["seed"], 5.0)
+        self.assertEqual(
+            [step["effect_id"] for step in _all_effects(_steps(program))],
+            [SUBDIVIDE] * 4 + [NOISE],
+        )
+
+    def test_deep_nesting_keeps_one_inline_surface_per_level(self):
+        # Depth is not capped: twelve wrappers still yield twelve wrappers and
+        # one leaf, all on distinct surfaces, with the leaf seed untruncated.
+        for levels in (6, 12):
+            with self.subTest(levels=levels):
+                program = _compile("subdivide(colorTex: " * levels + "noise(seed: 5)" + ")" * levels + ".write(o0)")
+                effects = list(_all_effects(_steps(program)))
+                self.assertEqual(
+                    [step["effect_id"] for step in effects], [SUBDIVIDE] * levels + [NOISE]
+                )
+                surfaces = [
+                    step["surfaces"]["colorTex"][1] for step in effects if step["surfaces"]
+                ]
+                self.assertEqual(len(surfaces), levels)
+                self.assertEqual(len(set(surfaces)), levels)
+                self.assertAlmostEqual(effects[-1]["params"]["seed"], 5.0)
+
+    def test_same_let_at_two_levels_of_one_argument_keeps_two_chains(self):
+        program = _compile(
+            "let t = noise(seed: 3)",
+            "subdivide(colorTex: subdivide(colorTex: t)).write(o0)",
+        )
+        outer = _top_effects(program)[0]
+        middle = _descend(outer, 1)
+        leaf = _descend(outer, 2)
+        self.assertEqual((middle["effect_id"], leaf["effect_id"]), (SUBDIVIDE, NOISE))
+        self.assertAlmostEqual(leaf["params"]["seed"], 3.0)
+        # The bare `t` and the wrapping subdivide never share an inline surface.
+        self.assertNotEqual(
+            outer["surfaces"]["colorTex"][1], middle["surfaces"]["colorTex"][1]
+        )
+
     def test_repeated_partial_in_sibling_blend_texture_arguments_resolves(self):
         program = _compile(
             "let t = noise(seed: 3)",

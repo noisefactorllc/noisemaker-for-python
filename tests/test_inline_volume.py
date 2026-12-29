@@ -6,12 +6,19 @@ solid -- flagged as the chain's inline starter, carrying no volumeSize from the
 3D input and, having no surface-typed input, no volume binding at all.
 """
 
+import os
+import sys
 import unittest
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+
 from noisemaker_cpu.dsl import compile_dsl
+from noisemaker_cpu.dsl.error import DslError
 from noisemaker_cpu.renderer import _meta
 
 SEARCH = "search synth, synth3d\n"
+# The same program with the volume filter and renderer namespaces open.
+SEARCH_3D = "search synth, synth3d, filter3d, render\n"
 PROGRAM = (
     SEARCH
     + "noise3d(volumeSize: x16).solid(color: #00ff00).write(o0)\n"
@@ -65,6 +72,35 @@ class InlineVolumeReplacementTest(unittest.TestCase):
         self.assertEqual(cell_step["surfaces"], {})
         self.assertIn("volumeSize", steps[0]["params"])
         self.assertEqual(plan["render_surface"], "o0")
+
+    def test_volume_consumer_after_inline_starter_is_rejected(self):
+        # An inline 2D starter ends the volume segment, so a volume filter or
+        # renderer after it has no volume to read and must fail, not silently
+        # consume the replaced volume.
+        for call, message in (
+            ("flow3d()", "volume filter filter3d/flow3d requires a volume input"),
+            ("render3d()", "volume renderer render/render3d requires a volume input"),
+        ):
+            with self.subTest(call=call):
+                source = SEARCH_3D + f"noise3d(volumeSize: x16).solid().{call}.write(o0)\nrender(o0)\n"
+                with self.assertRaises(DslError) as raised:
+                    compile_dsl(source, self.effects)
+                self.assertIn(message, str(raised.exception))
+
+    def test_new_volume_after_inline_starter_reopens_the_volume(self):
+        # The inverse boundary: a 3D generator later in the chain is itself an
+        # inline starter but restores the volume, so a renderer after it works.
+        source = SEARCH_3D + "noise3d(volumeSize: x16).solid().fractal3d(volumeSize: x16).render3d().write(o0)\nrender(o0)\n"
+        steps = compile_dsl(source, self.effects)["chains"][0]["steps"]
+        self.assertEqual(
+            [step["effect_id"] for step in steps if step["kind"] == "effect"],
+            ["synth3d/noise3d", "synth/solid", "synth3d/fractal3d", "render/render3d"],
+        )
+        fractal, renderer = steps[2], steps[3]
+        self.assertIs(fractal.get("inline_starter"), True)
+        self.assertIn("volumeSize", fractal["params"])
+        self.assertEqual(renderer["surfaces"], {})
+        self.assertNotIn("inline_starter", renderer)
 
 
 if __name__ == "__main__":
