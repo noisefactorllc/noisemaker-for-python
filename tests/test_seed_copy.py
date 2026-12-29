@@ -6,6 +6,7 @@ partial without re-naming that draw: the copy keeps the mark the original
 earned, while the surrounding chain keeps counting normally.
 """
 
+import json
 import unittest
 
 from noisemaker_cpu.dsl.compiler import compile_dsl
@@ -58,6 +59,53 @@ class CopiedBlendPartialTest(unittest.TestCase):
         outer, inline = _draws(_steps("let b = a\nnoise().a().b().noise().write(o0)"))
         self.assertEqual(outer, [22, 61])
         self.assertEqual(inline, [[61], [61]])
+
+    def test_copy_is_seed_isolated_from_the_original(self):
+        # Reusing the copy twice must not consume a draw of its own: both uses
+        # report the same inline mark, so the surrounding chain is unaffected.
+        _, repeated = _draws(_steps("let b = a\nnoise().b().b().b().write(o0)"))
+        self.assertEqual(repeated, [[61], [61], [61]])
+        _, direct = _draws(_steps("noise().a().a().a().write(o0)"))
+        self.assertEqual(direct, repeated)
+
+    def test_copy_carries_the_same_seed_as_its_source_across_statements(self):
+        # A second statement that uses the copy draws exactly where a statement
+        # using the original would, so a copy neither inherits nor resets the
+        # program's running draw index.
+        via_copy = [
+            _draws(compile_dsl(f"{PREFIX}{body}\nrender(o0)", _meta()["effects"])["chains"][index]["steps"])
+            for body, index in (
+                ("let b = a\nnoise().a().write(o0)\nnoise().b().write(o0)", 0),
+                ("let b = a\nnoise().a().write(o0)\nnoise().b().write(o0)", 1),
+            )
+        ]
+        self.assertEqual(via_copy, [([22], [[61]]), ([61], [[61]])])
+        self.assertEqual(_draws(_steps("let b = a\nnoise().a().write(o0)")), ([22], [[61]]))
+        # The copy declaration itself takes the first let draw, so a lone use
+        # of the copy opens at the seed the original statement would have had.
+        self.assertEqual(_draws(_steps("let b = a\nnoise().b().write(o0)")), ([22], [[61]]))
+
+    def test_copy_of_a_copy_keeps_one_shared_mark(self):
+        # Two copy hops still resolve to the declaration's mark, not a fresh
+        # draw per hop.
+        outer, inline = _draws(_steps(
+            "let b = a\nlet c = b\nnoise().c().b().a().write(o0)"))
+        self.assertEqual(outer, [22])
+        self.assertEqual(inline, [[61], [61], [61]])
+        self.assertEqual(len(set(seed for group in inline for seed in group)), 1)
+
+    def test_compilation_is_deterministic_and_leaves_effects_untouched(self):
+        # The draw marks must be reproducible across compiles and must not be
+        # written back into the shared effect metadata.
+        effects = _meta()["effects"]
+        snapshot = json.dumps(effects, sort_keys=True, default=str)
+        source = f"{PREFIX}let b = a\nnoise().b(_id: \"x\").a(_id: \"x\").write(o0)\nrender(o0)"
+        first = compile_dsl(source, effects)
+        second = compile_dsl(source, effects)
+        self.assertEqual(first["chains"], second["chains"])
+        self.assertEqual(snapshot, json.dumps(effects, sort_keys=True, default=str))
+        self.assertEqual(_draws(first["chains"][0]["steps"]), ([22], [[61], [61]]))
+        self.assertEqual(_draws(_steps("let b = a\nnoise().b().a().write(o0)")), ([22], [[61], [61]]))
 
 
 if __name__ == "__main__":
