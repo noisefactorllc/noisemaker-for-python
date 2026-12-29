@@ -5,7 +5,11 @@ copying `c` afterwards must re-declare the held call under the destination name
 instead of dropping the captured chain.
 """
 
+import os
+import sys
 import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from noisemaker_cpu.dsl.compiler import DslError, compile_dsl
 from noisemaker_cpu.renderer import _meta
@@ -28,6 +32,20 @@ let a = noise().blendMode(blendTex: noise())
 let c = a()
 let a = noise().noise()
 let a = noise()
+let d = c
+d().write(o0)
+render(o0)
+"""
+
+# The same capture, copied into a card that rebinds the callee to a bare alias
+# (`let a = noise`). The copy resolves the alias, so it draws the stamp `let c`
+# reserved, and the chain's `blendTex` argument is not expanded into a second
+# effect: the copy re-declares the held draw, it does not re-run the chain.
+BARE_CALLEE_COPY_IN_CARD = """search synth, mixer
+seed 7
+let a = noise().blendMode(blendTex: noise())
+let c = a()
+let a = noise
 let d = c
 d().write(o0)
 render(o0)
@@ -177,6 +195,23 @@ class SavedDeferredCopyTest(unittest.TestCase):
             "e().write(o0)",
         )
         self.assertEqual(_seeds(source), [25])
+
+    def test_copying_the_copy_of_a_chain_keeps_the_same_single_draw(self):
+        # `d = c` and `e = d` both copy the capture declared before the rebind,
+        # so `e` draws the one stamp `let c` reserved rather than a second one.
+        source = _card(
+            "let a = noise().noise()\nlet c = a()\nlet a = noise\nlet d = c\nlet e = d\n",
+            "e().write(o0)",
+        )
+        self.assertEqual(_seeds(source), [32])
+        self.assertEqual([step["kind"] for step in _steps(source)], ["effect", "write"])
+
+    def test_a_bare_alias_rebind_of_a_chain_callee_does_not_expand_the_chain(self):
+        # `let a = noise` is a plain alias, so the copy resolves it and draws
+        # the saved stamp; the chain's `blendTex: noise()` argument is not
+        # re-run, so the card holds one effect and no inline chain.
+        self.assertEqual(_seeds(BARE_CALLEE_COPY_IN_CARD), [32])
+        self.assertEqual(_inline_effects(BARE_CALLEE_COPY_IN_CARD), [])
 
 
 if __name__ == "__main__":

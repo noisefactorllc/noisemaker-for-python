@@ -8,7 +8,11 @@ back to the built-in `synth/solid` that still answers to that name.
 
 from __future__ import annotations
 
+import os
+import sys
 import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from noisemaker_cpu.dsl.compiler import DslError, compile_dsl
 from noisemaker_cpu.renderer import _meta
@@ -215,6 +219,45 @@ class CopiedBuiltinNameTest(unittest.TestCase):
         with self.assertRaises(DslError) as raised:
             _compile("let c = a()\nlet d = c\nd().write(o0)")
         self.assertIn('Unknown effect "a"', str(raised.exception))
+
+
+class CopiedBuiltinNameScopeTest(unittest.TestCase):
+    """The copy's own declaration site decides which binding answers.
+
+    A copy declared inside a part body resolves the name against that body's
+    scope at the point `use(P)` expands it, so it sees rebinds the enclosing
+    scope makes after the body was written.
+    """
+
+    def test_a_copy_in_a_part_body_resolves_the_name_rebound_before_the_use(self):
+        body = "part P {\nlet d = c\nd().write(o0)\n}\nlet c = solid()\nlet solid = noise()\nuse(P)"
+        self.assertEqual(_drawn(body), [("synth/noise", 27)])
+
+    def test_the_same_body_without_the_rebind_still_draws_the_builtin(self):
+        # Same body, no rebind of `solid` anywhere: the scope change is what
+        # moves the draw, not the body itself.
+        body = "part P {\nlet d = c\nd().write(o0)\n}\nlet c = solid()\nuse(P)"
+        self.assertEqual(_drawn(body), [("synth/solid", None)])
+
+    def test_a_copy_in_a_part_body_and_an_outer_copy_draw_in_separate_scopes(self):
+        # The outer copy `e` is declared before the rebind, so it keeps the
+        # built-in; the copy inside the body resolves at `use(P)`, after it, and
+        # takes the rebound partial: one capture name, two different answers.
+        body = (
+            "part P {\nlet d = c\nd().write(o0)\n}\n"
+            "let c = solid()\nlet e = c\nlet solid = noise()\ne().write(o1)\nuse(P)"
+        )
+        self.assertEqual(_drawn(body), [("synth/solid", None), ("synth/noise", 27)])
+
+    def test_a_copy_declared_before_an_in_body_rebind_keeps_the_builtin(self):
+        # A rebind inside the body follows its first copy: `d` was declared
+        # before it and keeps the built-in, while the later copy `f` re-resolves
+        # the name and draws the rebound effect.
+        body = (
+            "part P {\nlet d = c\nlet solid = perlin\nlet f = d\n"
+            "d().write(o1)\nf().write(o0)\n}\nlet c = solid()\nuse(P)"
+        )
+        self.assertEqual(_drawn(body), [("synth/solid", None), ("synth/perlin", 69)])
 
 
 if __name__ == "__main__":
