@@ -719,6 +719,9 @@ class _Parser:
                     values.append(self.parse_value_expression())
                     if not self.match(","):
                         break
+                    # A trailing comma before the closing bracket is allowed.
+                    if self.check("]"):
+                        break
             self.consume("]")
             return values
         if self.match("("):
