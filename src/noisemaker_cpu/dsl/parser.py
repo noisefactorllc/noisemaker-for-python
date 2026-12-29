@@ -231,19 +231,37 @@ class _Parser:
         if not self._is_migration_directive_start():
             return None
         self.current += 1
+        # Guard order is part of the contract: duplicate, then placement, then
+        # the search requirement, then the revision value. All four carry P013.
         if ast["migration"] is not None:
-            raise DslError("Only one migration directive is allowed per program", _location(start))
+            raise DslError(
+                "Only one migration directive is allowed per program",
+                _location(start),
+                "P013",
+            )
         if ast["chains"] or ast["bindings"] or ast["parts"] or ast["cameraStatements"] or ast["render"] is not None:
-            raise DslError("'migration' directive must appear before other statements", _location(start))
+            raise DslError(
+                "'migration' directive must appear before other statements",
+                _location(start),
+                "P013",
+            )
         if not ast["search"]:
-            raise DslError("'migration' directive must follow the search directive", _location(start))
+            raise DslError(
+                "'migration' directive must follow the search directive",
+                _location(start),
+                "P013",
+            )
         value = self.peek()
         if (
             value["type"] != "number"
             or not _MIGRATION_REV_RE.match(value["lexeme"])
             or not (1 <= int(value["lexeme"]) <= _MAX_MIGRATION_REV)
         ):
-            raise DslError("The migration revision must be a whole number from 1 to 4294967295", _location(value))
+            raise DslError(
+                "The migration revision must be a whole number from 1 to 4294967295",
+                _location(value),
+                "P013",
+            )
         self.current += 1
         while self.match(";"):
             continue

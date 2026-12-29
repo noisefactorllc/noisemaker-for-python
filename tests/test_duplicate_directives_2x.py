@@ -189,7 +189,7 @@ class DirectivesAfterChainsTests(_Rejects):
         for directive, code in (
             ("gamut p3", "P012"),
             ("shaders 1", "P014"),
-            ("migration 1", None),
+            ("migration 1", "P013"),
         ):
             with self.subTest(directive=directive):
                 error = self.assert_rejected(
