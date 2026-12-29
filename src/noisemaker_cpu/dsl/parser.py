@@ -827,7 +827,13 @@ class _Parser:
         if token["type"] != "surface":
             raise DslError("Expected surface reference", _location(token))
         self.current += 1
-        index = int(token["lexeme"][1:])
+        digits = token["lexeme"][1:]
+        # A digit run longer than the interpreter's int() string-conversion
+        # limit would raise a bare ValueError out of the parser; keep every DSL
+        # failure a located DslError.
+        if len(digits) > 4300:
+            raise DslError("Surface reference must be o0 through o7", _location(token))
+        index = int(digits)
         if index < 0 or index > 7:
             raise DslError("Surface reference must be o0 through o7", _location(token))
         return {"kind": "surface", "name": token["lexeme"], "loc": _location(token)}
