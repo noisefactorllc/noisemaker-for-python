@@ -423,6 +423,21 @@ class _Parser:
     def parse_binding(self, start, in_part_body=False):
         name = self.identifier("Expected binding name after let")
         self.consume("=")
+        expression_start = self.peek()
+        if (
+            self.at_end()
+            or self.check("}")
+            or (
+                expression_start["type"] == "keyword"
+                and expression_start["lexeme"] not in ("true", "false")
+            )
+        ):
+            # The canonical 2.x engine names this case explicitly and reports it
+            # at the token that would have started the right-hand side (EOF,
+            # `}`, or a keyword statement such as `render`/`let`/`search`),
+            # never at the `=`. `true`/`false` are values, not statements, so a
+            # boolean may sit on the line after the `=`.
+            raise DslError("Expected expression after '='", _location(expression_start))
         value_call_start = self.peek()["lexeme"] in ("vec2", "vec3", "vec4")
         if self.peek()["type"] == "identifier" and self.peek(1)["lexeme"] == "(" and not value_call_start:
             value = self.to_use(self.parse_call())
