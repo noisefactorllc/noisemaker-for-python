@@ -647,6 +647,20 @@ class _Parser:
     def parse_call(self):
         name = self.identifier("Expected effect or IO function name")
         self.consume("(")
+        # A call is a value-nesting level too: its arguments recurse through the
+        # value grammar (and `noise(noise(...))` recurses through parse_call
+        # itself), so the enclosing call must draw on the same budget as a
+        # group, an array literal or a unary sign. Flat chains stay unbounded
+        # because each call leaves the level before the next sibling starts.
+        self._enter_nesting()
+        try:
+            args, mode = self._parse_call_args(name)
+        finally:
+            self._nesting_depth -= 1
+        call = {"kind": "Call", "name": name["lexeme"], "args": args, "argMode": mode, "loc": _location(name)}
+        return self.from_call(call) if call["name"] == "from" else call
+
+    def _parse_call_args(self, name):
         args = []
         mode = None
         if not self.check(")"):
@@ -679,8 +693,7 @@ class _Parser:
                 if self.check(")") or self.at_end():
                     break
         self.consume(")")
-        call = {"kind": "Call", "name": name["lexeme"], "args": args, "argMode": mode, "loc": _location(name)}
-        return self.from_call(call) if call["name"] == "from" else call
+        return args, mode
 
     def parse_value_expression(self, min_precedence=0):
         left = self.parse_value_unary()
