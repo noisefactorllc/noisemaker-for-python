@@ -179,6 +179,17 @@ def test_discrete_int_rounding_clamping_and_2_24_refusal():
         with pytest.raises(TypeError):
             _coerce(spec, non_finite, "speed")
 
+    # A declared clamp bound is read through the same finite-number contract:
+    # an unusable bound must not leak the interpreter's ValueError
+    # ('cannot convert float NaN to integer') or OverflowError out of the
+    # coercion, and must not raise the value's ParameterRangeError either.
+    for unusable in (math.nan, math.inf, -math.inf, 10**400):
+        with pytest.raises(TypeError):
+            coerce_discrete_int(0, min_val=unusable, max_val=10, clamp=True, name="speed")
+        with pytest.raises(TypeError):
+            coerce_discrete_int(0, min_val=-10, max_val=unusable, clamp=True, name="speed")
+    assert coerce_discrete_int(0, min_val=5, max_val=9, clamp=True, name="speed") == 5
+
 
 @pytest.mark.parametrize(
     ("pragma", "expected_version", "expected_precision", "resolved_version", "revision"),
@@ -269,6 +280,14 @@ def test_immutable_legacy_1x_editions_are_independent_and_differentiate_pixels()
 
 
 def test_shaders_pragma_enforces_1x_version_and_placement():
+    # A multi-digit version component is a valid 1.x spelling at parse time
+    # (precision is decided by the number of parts alone); only the edition
+    # lookup is what refuses it later, so the parser must not reject it here.
+    wide = parse_dsl("search synth\nshaders 1.123456789012345678\nnoise().write(o0)\n")
+    assert wide["shaders"]["version"] == "1.123456789012345678"
+    assert wide["shaders"]["precision"] == "minor"
+    assert parse_dsl("search synth\nshaders 1.0.1234\nnoise().write(o0)\n")["shaders"]["precision"] == "patch"
+
     for bad in (
         "shaders 1\nsearch synth\nnoise().write(o0)\nrender(o0)\n",
         "search synth\nshaders 2\nnoise().write(o0)\nrender(o0)\n",

@@ -220,5 +220,44 @@ class IntegerPrecisionTest(unittest.TestCase):
                 self.assertEqual(_coerce({"type": kind}, np.int64(5), "n"), 5)
 
 
+    def test_non_finite_or_unrepresentable_clamp_bound_is_a_type_error(self):
+        # A bound is copied into the result after the value's own guards, so it
+        # must not smuggle in what they refuse. Before this guard, float(nan)
+        # leaked ValueError('cannot convert float NaN to integer') out of the
+        # coercion (via int(_js_round(...))), infinities and 10**400 leaked
+        # OverflowError. Every unusable bound is the same TypeError a value
+        # would get, and the error is never ParameterRangeError.
+        for bounds in (
+            {"min_val": float("nan")},
+            {"max_val": float("nan")},
+            {"min_val": float("inf")},
+            {"max_val": float("inf")},
+            {"min_val": float("-inf")},
+            {"max_val": float("-inf")},
+            {"min_val": Decimal("Infinity")},
+            {"max_val": Decimal("-Infinity")},
+            {"min_val": 10**400},
+            {"max_val": -(10**400)},
+            {"min_val": Fraction(10**400)},
+        ):
+            with self.subTest(bounds=sorted(bounds)):
+                with self.assertRaises(TypeError) as raised:
+                    coerce_discrete_int(0, clamp=True, name="n", **bounds)
+                self.assertNotIsInstance(raised.exception, ParameterRangeError)
+                self.assertIn("bound", str(raised.exception))
+        # A bound is rejected even when the value itself would have been
+        # clamped away by it, and even when the other bound is usable.
+        with self.assertRaises(TypeError):
+            coerce_discrete_int(5, clamp=True, name="n", min_val=float("nan"), max_val=9)
+        with self.assertRaises(TypeError):
+            coerce_discrete_int(5, clamp=True, name="n", min_val=1, max_val=float("inf"))
+        # Usable finite bounds keep their existing behavior (no regression in
+        # the clamp path, including a fractional bound read through JS round).
+        self.assertEqual(coerce_discrete_int(0, clamp=True, min_val=5, max_val=9, name="n"), 5)
+        self.assertEqual(coerce_discrete_int(0, clamp=True, max_val=-1, name="n"), -1)
+        self.assertEqual(coerce_discrete_int(0, clamp=True, min_val=0.5, name="n"), 1)
+        self.assertEqual(coerce_discrete_int(0, clamp=True, max_val=-0.5, name="n"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

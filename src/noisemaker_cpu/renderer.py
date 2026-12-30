@@ -258,6 +258,26 @@ def _check_param_range(spec: dict, name: str | None, value) -> None:
 DISCRETE_INT_LIMIT = 1 << 24
 
 
+def _clamp_bound_int(bound, label: str) -> int:
+    """Read a declared clamp bound through the same finite/rounded rules as a value.
+
+    A bound is copied into the result after the value's own guards, so it must
+    not be able to carry in what those guards refuse: ``float(bound)`` on NaN or
+    an infinity leaks the interpreter's ``ValueError``/``OverflowError`` out of
+    the coercion, and a bound past the float64 range does the same. Refuse it
+    as the shared ``TypeError`` instead.
+    """
+    try:
+        number = float(bound)
+    except OverflowError:
+        raise TypeError(f"{label} bound must be an integer") from None
+    except (TypeError, ValueError) as exc:
+        raise TypeError(f"{label} bound must be an integer") from exc
+    if not math.isfinite(number):
+        raise TypeError(f"{label} bound must be an integer")
+    return int(_js_round(number))
+
+
 def coerce_discrete_int(value, *, min_val=None, max_val=None, name: str | None = None, clamp: bool = False) -> int:
     """Round a numeric value using JS Math.round semantics and enforce the 2^24 discrete integer bound."""
     label = f'Parameter "{name}"' if name is not None else "Integer parameter"
@@ -293,9 +313,9 @@ def coerce_discrete_int(value, *, min_val=None, max_val=None, name: str | None =
         raise ParameterRangeError(f"{label} must have magnitude below 2^24 ({DISCRETE_INT_LIMIT})")
     if clamp:
         if min_val is not None:
-            rounded = max(int(_js_round(float(min_val))), rounded)
+            rounded = max(_clamp_bound_int(min_val, label), rounded)
         if max_val is not None:
-            rounded = min(int(_js_round(float(max_val))), rounded)
+            rounded = min(_clamp_bound_int(max_val, label), rounded)
         # A declared bound can itself sit on or past 2^24, which would lift a
         # value that passed both guards above the discrete bound. The clamp is
         # not an escape hatch: report the same 2^24 breach instead of returning
