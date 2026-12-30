@@ -16,8 +16,10 @@ from __future__ import annotations
 import math
 import unittest
 
+import numpy as np
+
 from noisemaker_cpu.dsl import compile_dsl
-from noisemaker_cpu.renderer import _meta
+from noisemaker_cpu.renderer import _meta, render_dsl
 
 EFFECT_ID = "filter/celShading"
 DEFAULT_LIGHT = [0.5, 0.5, 1]
@@ -43,6 +45,10 @@ def _compile(source):
 
 def _s002(plan):
     return [d for d in plan.get("diagnostics") or () if d.get("code") == "S002"]
+
+
+def _pixels(source):
+    return np.asarray(render_dsl(source, width=4, height=4).data)
 
 
 class NonfiniteLightDirectionTest(unittest.TestCase):
@@ -102,6 +108,48 @@ class NonfiniteLightDirectionTest(unittest.TestCase):
         self.assertEqual(light, [0.1, 0.2, 0.3])
         for component in light:
             self.assertTrue(math.isfinite(component), f"compiled {light!r}")
+
+    def test_finite_literal_array_is_preserved(self):
+        plan, light = _compile(SRC.format("[0.1, 0.2, 0.3]"))
+        self.assertEqual(_s002(plan), [], f"unexpected S002 {_s002(plan)!r}")
+        self.assertEqual(light, [0.1, 0.2, 0.3])
+
+    def test_nonfinite_component_after_first_position_is_reported(self):
+        # One diagnostic per argument: the port stops at the first offending
+        # component, even when more than one is nonfinite.
+        for expression in ("vec3(0.1, 1 / 0, 0.3)", "[0.1, 0.2, 1 / 0]"):
+            with self.subTest(expression=expression):
+                plan, light = _compile(SRC.format(expression))
+                self.assert_single_warning(plan, expression)
+                self.assertEqual(light, DEFAULT_LIGHT, f"{expression} compiled {light!r}")
+
+    def test_let_nonfinite_array_after_first_position_compiles_to_null(self):
+        source = (
+            "search synth, filter\n"
+            "let v = [0.1, 1 / 0, 0.3]\n"
+            + CALL.format("v")
+            + "\nrender(o0)\n"
+        )
+        plan, light = _compile(source)
+        self.assert_single_warning(plan, "let v = [0.1, 1 / 0, 0.3]")
+        self.assertIsNone(light, f"let-bound nonfinite array got {light!r}, expected null")
+
+    def test_nonfinite_light_never_reaches_the_rendered_frame(self):
+        for expression in (
+            "vec3(1 / 0, 0, 0)",
+            "[1 / 0, 0, 0]",
+            "vec3(0.1, 1 / 0, 0.3)",
+            "vec3(0.1, 0 / 0, 0.3)",
+        ):
+            with self.subTest(expression=expression):
+                self.assertTrue(
+                    np.all(np.isfinite(_pixels(SRC.format(expression)))),
+                    f"{expression} produced a nonfinite pixel",
+                )
+        self.assertTrue(
+            np.all(np.isfinite(_pixels(LET_SRC))),
+            "let-bound nonfinite array produced a nonfinite pixel",
+        )
 
 
 if __name__ == "__main__":
