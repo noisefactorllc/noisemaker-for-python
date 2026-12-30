@@ -102,6 +102,19 @@ class CopiedBindingSeedTest(unittest.TestCase):
         self.assertNotEqual(copied, fresh)
         self.assertEqual(copied, [58, 58, 22])
 
+    def test_a_copy_is_the_same_texture_as_the_original_binding(self):
+        # The copy replays the saved seed, so drawing through `a` and through
+        # `d` yields one seed, and the order of the two calls does not matter.
+        self.assertEqual(
+            _seeds("let a = noise()\nlet d = a\na().write(o0)\nd().write(o1)"),
+            [96, 96],
+        )
+        self.assertEqual(
+            _seeds("let a = noise()\nlet d = a\nd().write(o0)\na().write(o1)"),
+            [96, 96],
+        )
+        self.assertEqual(_seeds("let a = noise()\na().write(o0)"), [96])
+
     def test_chain_copy(self):
         source = (
             "search synth, mixer\n"

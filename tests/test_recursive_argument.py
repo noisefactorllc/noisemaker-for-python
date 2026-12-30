@@ -269,6 +269,36 @@ class UnboundRecursiveArgumentTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, "S005")
         self.assertIn("Texture argument cycle detected: d -> e -> d", str(caught.exception))
 
+    def test_a_self_read_reached_through_a_later_copy_reports_s001_at_the_argument(self):
+        # `let a = blendMode(blendTex: c)` reads a name no earlier let declares,
+        # so it is left alone; `let c = a()` then copies that partial, and the
+        # copy's expansion reads its own binding. The cycle is the automation
+        # path at the argument token, not a texture cycle.
+        with self.assertRaises(DslError) as caught:
+            _compile(
+                "let a = blendMode(blendTex: c)",
+                "let c = a()",
+                "noise().c().write(o0)",
+            )
+        self.assertEqual(caught.exception.code, "S001")
+        self.assertEqual(
+            str(caught.exception).split(": ", 1)[1],
+            "Automation cycle detected: c -> c",
+        )
+        self.assertEqual((caught.exception.line, caught.exception.column), (3, 29))
+
+    def test_the_same_forward_read_compiles_when_no_copy_expands_it(self):
+        # Control for the case above: identical lets, nothing expands the copy.
+        program = _compile(
+            "let a = blendMode(blendTex: c)",
+            "let c = a()",
+            "noise().write(o0)",
+        )
+        self.assertEqual(
+            [step["effect_id"] for step in _steps(program) if step["kind"] == "effect"],
+            ["synth/noise"],
+        )
+
     @staticmethod
     def _effect_ids(program):
         def walk(steps):
