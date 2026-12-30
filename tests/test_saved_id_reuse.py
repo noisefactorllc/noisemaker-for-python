@@ -7,7 +7,11 @@ engine and the pre-2.x compiler do; the id must not be re-originated per copy.
 One use keeps working and still draws the id's seed.
 """
 
+import os
+import sys
 import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from noisemaker_cpu.dsl.compiler import DslError, compile_dsl
 from noisemaker_cpu.renderer import _meta
@@ -96,6 +100,14 @@ class SavedIdReuseTest(unittest.TestCase):
             "d().write(o0)\ne().write(o1)\nrender(o0)\n"
         )
         self.assertEqual(_seeds(source), [32, 32])
+
+    def test_a_copy_of_a_copy_still_charges_the_one_written_id(self):
+        # The marker must survive a second copy: `d` is itself a let holding the
+        # saved call, so using `d` twice is the same double charge as `c` twice.
+        copy_of_copy = HEADER + "let d = c\nlet e = d\nd().write(o0)\ne().write(o1)\nrender(o0)\n"
+        with self.assertRaises(DslError) as raised:
+            compile_dsl(copy_of_copy, EFFECTS)
+        self.assertEqual((raised.exception.line, raised.exception.column), (4, 16))
 
     def test_a_chain_rebound_over_the_saved_callee_fails_s011_too(self):
         source = (

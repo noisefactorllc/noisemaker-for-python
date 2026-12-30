@@ -86,12 +86,17 @@ def evaluate_release_gate(text: str, *, declared_skips=None, accepted_failures=N
         errors.append(f"expected one PARITY-SUMMARY line, found {len(parsed['summaries'])}")
     else:
         try:
-            summary = json.loads(parsed["summaries"][0])
+            decoded = json.loads(parsed["summaries"][0])
         except ValueError as error:
             errors.append(f"PARITY-SUMMARY line is not JSON: {error}")
-    if summary is not None and not isinstance(summary, dict):
-        errors.append("PARITY-SUMMARY line is not a JSON object")
-        summary = None
+        else:
+            # `null`, a list or a bare number all decode to something that is
+            # not a counts object; skipping the count checks for them would let
+            # such a summary through the gate unvalidated.
+            if isinstance(decoded, dict):
+                summary = decoded
+            else:
+                errors.append("PARITY-SUMMARY line is not a JSON object")
 
     for case_id in parsed["duplicates"]:
         errors.append(f"{case_id} is reported more than once")
@@ -151,7 +156,16 @@ def evaluate_release_gate(text: str, *, declared_skips=None, accepted_failures=N
         for key, value in expected_counts.items():
             if summary.get(key) != value:
                 errors.append(f"PARITY-SUMMARY {key}={summary.get(key)}, expected {value}")
-        if summary.get("expected") != summary.get("executed", 0) + summary.get("fail", 0) + summary.get("missing", 0):
+        # A count that is not an int (a string, a list, a bool) is a malformed
+        # summary, not a usage error: report it as a finding instead of letting
+        # the arithmetic below raise and turn the gate into exit 2.
+        counts_are_ints = all(
+            isinstance(summary.get(key), int) and not isinstance(summary.get(key), bool)
+            for key in ("expected", "executed", "fail", "missing")
+        )
+        if not counts_are_ints:
+            errors.append("PARITY-SUMMARY counts are not all integers")
+        elif summary.get("expected") != summary.get("executed") + summary.get("fail") + summary.get("missing"):
             errors.append("PARITY-SUMMARY expected does not equal executed + fail + missing")
 
     return {
