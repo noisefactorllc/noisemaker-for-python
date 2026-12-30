@@ -87,9 +87,18 @@ def _bounded_inflate(compressed: bytes, max_length: int) -> bytes:
     output = decompressor.decompress(bytes(compressed), max_length)
     if decompressor.unconsumed_tail:
         raise ValueError("decompressed data exceeds the expected length")
+    # A stream that stops filling max_length without reaching its end marker is
+    # truncated (no Adler-32 trailer verified); Node's inflateSync raises
+    # Z_BUF_ERROR here. This is only an early exit: a stream cut exactly at
+    # max_length is caught by the same eof check after flush(), which is where
+    # the unverified trailer lands.
+    if len(output) < max_length and not decompressor.eof:
+        raise ValueError("compressed data ended before the end-of-stream marker")
     output += decompressor.flush()
     if len(output) > max_length:
         raise ValueError("decompressed data exceeds the expected length")
+    if not decompressor.eof:
+        raise ValueError("compressed data ended before the end-of-stream marker")
     return output
 
 
