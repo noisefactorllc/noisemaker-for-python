@@ -296,6 +296,12 @@ def coerce_discrete_int(value, *, min_val=None, max_val=None, name: str | None =
             rounded = max(int(_js_round(float(min_val))), rounded)
         if max_val is not None:
             rounded = min(int(_js_round(float(max_val))), rounded)
+        # A declared bound can itself sit on or past 2^24, which would lift a
+        # value that passed both guards above the discrete bound. The clamp is
+        # not an escape hatch: report the same 2^24 breach instead of returning
+        # an unwritable integer.
+        if abs(rounded) >= DISCRETE_INT_LIMIT:
+            raise ParameterRangeError(f"{label} must have magnitude below 2^24 ({DISCRETE_INT_LIMIT})")
     return rounded
 
 

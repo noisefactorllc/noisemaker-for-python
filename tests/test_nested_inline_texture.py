@@ -183,6 +183,34 @@ class NestedInlineTextureTest(unittest.TestCase):
         self.assertAlmostEqual(shallow_leaf["params"]["seed"], 3.0)
         self.assertAlmostEqual(deep_leaf["params"]["seed"], 3.0)
 
+    def test_repeated_nested_partial_keeps_per_level_params_and_own_chain(self):
+        # A partial whose own argument is itself a two-level wrapper, used in
+        # two sibling texture arguments: each argument gets a separate chain,
+        # and each call site keeps its own `mode` rather than inheriting the
+        # level above it.
+        program = _compile(
+            "let t = noise(seed: 3)",
+            "channelCombine(rTex: subdivide(colorTex: subdivide(colorTex: t), mode: 2), "
+            "gTex: subdivide(colorTex: subdivide(colorTex: t), mode: 4)).write(o0)",
+            search="synth, filter, mixer",
+        )
+        combine = _top_effects(program)[0]
+        self.assertEqual(len(combine["inlineChains"]), 2)
+        modes = []
+        for chain in combine["inlineChains"]:
+            wrapper = _effect_steps(chain["chain"]["steps"])
+            self.assertEqual([step["effect_id"] for step in wrapper], [SUBDIVIDE])
+            mid = _descend(wrapper[0], 1)
+            self.assertEqual(mid["effect_id"], SUBDIVIDE)
+            leaf = _descend(wrapper[0], 2)
+            self.assertEqual(leaf["effect_id"], NOISE)
+            self.assertAlmostEqual(leaf["params"]["seed"], 3.0)
+            modes.append(wrapper[0]["params"]["mode"])
+        # Each sibling call site keeps the mode it was written with; the mid
+        # level was declared without one and falls back to its own default
+        # rather than inheriting the wrapper's.
+        self.assertEqual(modes, [2.0, 4.0])
+
     def test_four_levels_keep_one_effect_per_level_and_distinct_surfaces(self):
         # The depth-3 case holds one level deeper: no level duplicates the
         # generator it wraps, and every level owns its own inline surface.
@@ -233,6 +261,38 @@ class NestedInlineTextureTest(unittest.TestCase):
         self.assertNotEqual(
             outer["surfaces"]["colorTex"][1], middle["surfaces"]["colorTex"][1]
         )
+
+    def test_every_inline_surface_marker_resolves_exactly_once(self):
+        # A plan's surface markers are a contract: a texture argument may only
+        # name a surface some inline chain declares, and no chain may reuse
+        # another chain's name. Broken sharing (one chain object entered twice,
+        # or a sibling chain grafted in) shows up here before it shows up in a
+        # rendered frame.
+        programs = (
+            "subdivide(colorTex: subdivide(colorTex: subdivide(colorTex: noise(seed: 5)))).write(o0)",
+            "let t = noise(seed: 3)",
+            "channelCombine(rTex: subdivide(colorTex: subdivide(colorTex: t), mode: 2), "
+            "gTex: subdivide(colorTex: subdivide(colorTex: t), mode: 4)).write(o0)",
+        )
+        for statements in (programs[:1], programs[1:]):
+            with self.subTest(statements=statements[0]):
+                program = _compile(*statements, search="synth, filter, mixer")
+                references, declared = [], []
+
+                def visit(steps):
+                    for step in _effect_steps(steps):
+                        for value in step["surfaces"].values():
+                            if isinstance(value, tuple) and value[0] == "surface":
+                                references.append(value[1])
+                        for bundle in step.get("inlineChains") or ():
+                            declared.append(bundle["surface"])
+                            visit(bundle["chain"]["steps"])
+
+                for chain in program["chains"]:
+                    visit(chain["steps"])
+                self.assertGreaterEqual(len(declared), 2)
+                self.assertEqual(sorted(set(references) - set(declared)), [])
+                self.assertEqual(len(declared), len(set(declared)))
 
     def test_repeated_partial_in_sibling_blend_texture_arguments_resolves(self):
         program = _compile(
