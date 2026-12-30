@@ -126,6 +126,36 @@ def _positive_iterations(step, effects):
         return False
 
 
+def _is_nonzero_number(value) -> bool:
+    """Tolerant ``value != 0`` for a resolved param.
+
+    ``speed`` may hold an ``osc()`` automation value (a dict) or a non-numeric
+    string until the renderer resolves it, so a raw ``int()`` probe on the step
+    params raised TypeError out of grouping. An unresolvable value is treated as
+    unavailable instead of crashing the render.
+    """
+    try:
+        return float(value) != 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _is_animated_speed(step, effects) -> bool:
+    """Resolve ``speed`` like the renderer: step param over the effect default.
+
+    The DSL emits only the params a program sets, so an omitted ``speed`` must
+    fall back to the definition default (``synth3d/noise3d`` defaults to 1) or
+    an animated noise3d would look static and stop joining flow3d.
+    """
+    if step.get("kind") != "effect" or "effect_id" not in step:
+        return False
+    speed = step.get("params", {}).get("speed")
+    if speed is None:
+        spec = effects[step["effect_id"]].get("params", {}).get("speed")
+        speed = spec.get("default") if isinstance(spec, dict) else None
+    return _is_nonzero_number(speed)
+
+
 def compute_iteration_groups(steps, effects, *, legacy_1x: bool = False, iteration_count=None):
     groups = []
     open_group = None
@@ -198,7 +228,7 @@ def compute_iteration_groups(steps, effects, *, legacy_1x: bool = False, iterati
             and previous is not None
             and len(previous["steps"]) == 1
             and previous["steps"][0].get("effect_id") == "synth3d/noise3d"
-            and int(previous["steps"][0].get("params", {}).get("speed") or 0) != 0
+            and _is_animated_speed(previous["steps"][0], effects)
         ):
             groups.pop()
             groups.append({"steps": [previous["steps"][0], step], "iterated": True})
