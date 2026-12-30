@@ -21,6 +21,7 @@ code stores into a ``Float32Array``.
 from __future__ import annotations
 
 import math
+import operator
 import re
 
 import numpy as np
@@ -28,6 +29,25 @@ import numpy as np
 UNROUTED = 0
 
 _F32 = np.float32
+
+
+def _as_byte(value, high: int):
+    """Return ``value`` as a plain int in ``0..high`` or None.
+
+    A JS byte is a number in range; ``True``/``False`` are ``int`` subclasses in
+    Python but never a status/key/velocity (the oracle's ``===`` misses them), so
+    booleans are rejected. Integral carriers (NumPy scalars) normalize through
+    ``__index__`` and stay routable.
+    """
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(operator.index(value))
+    except TypeError:
+        return None
+    if not 0 <= number <= high:
+        return None
+    return number
 
 
 class MidiChannelState:
@@ -119,9 +139,27 @@ class MidiState:
     def handle_message(self, data) -> int:
         """Process a raw MIDI message ``[status, data1, data2]``. Returns 0 when
         routed, -1 when the status byte is unhandled."""
-        if data is None or len(data) < 1:
+        if data is None:
+            return UNROUTED
+        try:
+            length = len(data)
+        except TypeError:
+            # The oracle indexes data[0] of an array; a bare byte or a lazy
+            # generator is not a message, so nothing routes -- but it must not
+            # raise out of the parser either.
+            return -1
+        if length < 1:
             return UNROUTED
         status = data[0]
+        # MIDI status is a single byte. A float/string/out-of-range status is not
+        # a status any oracle branch matches (`===` misses it, and the 0xF8/0xFF
+        # checks above are exact), so reject it before the `&` mask instead of
+        # raising a TypeError on non-int operands. An integral carrier such as a
+        # NumPy byte is still a byte (`__index__` succeeds) and normalizes here,
+        # so packed buffers keep routing exactly as plain ints do.
+        status = _as_byte(status, 0xFF)
+        if status is None:
+            return -1
         if status == 0xF8:
             self.clock_count += 1
             return 0
@@ -137,10 +175,13 @@ class MidiState:
         message_type = status & 0xF0
         if message_type == 0xF0:
             return -1
-        if not isinstance(key, int) or not 0 <= key <= 127:
+        key = _as_byte(key, 0x7F)
+        if key is None:
             return -1
-        if message_type != 0xD0 and (not isinstance(velocity, int) or not 0 <= velocity <= 127):
-            return -1
+        if message_type != 0xD0:
+            velocity = _as_byte(velocity, 0x7F)
+            if velocity is None:
+                return -1
         channel_state = self.get_channel(channel)
         if channel_state is None:
             return -1

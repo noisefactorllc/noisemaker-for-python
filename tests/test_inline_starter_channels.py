@@ -10,9 +10,13 @@ Runs the production binding path (`_effect_step_inputs`, `_bundle_output`,
 `Surface`, `_meta`) -- no kernels, no rendering, no NumPy use in this file.
 """
 
+import os
+import sys
 import unittest
 
-from noisemaker_cpu.dsl import compile_dsl
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+
+from noisemaker_cpu.dsl import compile_dsl  # noqa: E402
 from noisemaker_cpu.renderer import (
     _bundle_output,
     _effect_step_inputs,
@@ -29,6 +33,10 @@ PROGRAM = (
     + "render(o0)\n"
 )
 PROBE = SEARCH + "noise3d(volumeSize: x16).cellularAutomata().write(o0)\nrender(o0)\n"
+
+# Sentinel for "the step dict has no `surfaces` key at all", distinct from an
+# explicit ``None``.
+_OMITTED = object()
 
 
 def _synthetic_bundle(volume_width=16):
@@ -106,12 +114,98 @@ class InlineStarterChannelsTest(unittest.TestCase):
         self.assertIs(inputs["inputTex3d"], bundle["volume"])
         self.assertIs(inputs["inputGeo"], bundle["geometry"])
 
+    def test_step_without_a_surfaces_key_binds_no_extra_channels(self):
+        # A hand-built or 1.x-shaped step may omit "surfaces" entirely, and a
+        # starter may carry an explicit null. Neither may raise KeyError or bind
+        # a surface the step never named.
+        for surfaces in (_OMITTED, None):
+            with self.subTest(surfaces=surfaces):
+                step = {"kind": "effect", "effect_id": "filter/bulge", "params": {}}
+                if surfaces is not _OMITTED:
+                    step["surfaces"] = surfaces
+                inputs = _effect_step_inputs(
+                    step, _synthetic_bundle(), {}, None, effect=self.effects["filter/bulge"]
+                )
+                self.assertEqual(sorted(inputs), ["inputGeo", "inputTex", "inputTex3d"])
+
+    def test_starter_without_a_surfaces_key_still_releases_volume(self):
+        for surfaces in (_OMITTED, None):
+            with self.subTest(surfaces=surfaces):
+                step = {"kind": "effect", "effect_id": "synth/solid", "params": {},
+                        "inline_starter": True}
+                if surfaces is not _OMITTED:
+                    step["surfaces"] = surfaces
+                inputs = _effect_step_inputs(
+                    step, _synthetic_bundle(), {}, None, effect=self.effects["synth/solid"]
+                )
+                self.assertEqual(sorted(inputs), ["inputTex"])
+
+    def test_string_surface_binding_keeps_a_two_character_name_whole(self):
+        # A hand-built or reloaded step may name the surface directly ("o7")
+        # instead of the compiled ("surface", "o7") pair. Unpacking a bare name
+        # as a two-tuple would silently bind "o" and raise for a written "o7".
+        explicit = Surface(4, 4)
+        for marker in ("o7", ("surface", "o7"), ["surface", "o7"]):
+            with self.subTest(marker=marker):
+                step = {"kind": "effect", "effect_id": "filter/bulge", "params": {},
+                        "surfaces": {"inputTex": marker}}
+                inputs = _effect_step_inputs(
+                    step, _synthetic_bundle(), {"o7": explicit}, None,
+                    effect=self.effects["filter/bulge"],
+                )
+                self.assertIs(inputs["inputTex"], explicit)
+                # A non-starter still inherits the upstream 3D channels.
+                self.assertEqual(sorted(inputs), ["inputGeo", "inputTex", "inputTex3d"])
+
+    def test_unwritten_surface_binding_still_raises(self):
+        # The boundary relaxations must not turn a typo into a silent blank: a
+        # binding that names a surface nobody wrote is still an error, in every
+        # marker shape.
+        for marker in ("o9", ("surface", "o9"), ["surface", "o9"]):
+            with self.subTest(marker=marker):
+                step = {"kind": "effect", "effect_id": "filter/bulge", "params": {},
+                        "surfaces": {"inputTex": marker}}
+                with self.assertRaises(ValueError):
+                    _effect_step_inputs(
+                        step, _synthetic_bundle(), {}, None,
+                        effect=self.effects["filter/bulge"],
+                    )
+
     def test_legacy_1x_style_step_without_flag_keeps_volume(self):
         step = {"kind": "effect", "effect_id": "synth/solid", "params": {}, "surfaces": {}}
         inputs = _effect_step_inputs(
             step, _synthetic_bundle(), {}, None, effect=self.effects["synth/solid"]
         )
         self.assertIn("inputTex3d", inputs)
+
+    def test_starter_with_no_current_bundle_binds_no_stale_channels(self):
+        # A starter that opens the chain (nothing upstream yet) must not raise
+        # and must not synthesize an inputTex / 3D channel out of nothing.
+        inputs = _effect_step_inputs(
+            self.solid_step, None, {}, None, effect=self.effects["synth/solid"]
+        )
+        self.assertEqual(inputs, {})
+
+    def test_explicit_volume_input_survives_the_starter(self):
+        # The release drops only the implicit @current inheritance; a starter
+        # that names a volume/geometry surface keeps that binding.
+        volume = Surface(16, 256)
+        step = {
+            "kind": "effect",
+            "effect_id": "synth/solid",
+            "params": {},
+            "surfaces": {"inputTex3d": ("surface", "o1"), "inputGeo": ("surface", "o2")},
+            "inline_starter": True,
+        }
+        inputs = _effect_step_inputs(
+            step,
+            _synthetic_bundle(),
+            {"o1": volume, "o2": volume},
+            None,
+            effect=self.effects["synth/solid"],
+        )
+        self.assertIs(inputs["inputTex3d"], volume)
+        self.assertIs(inputs["inputGeo"], volume)
 
     def test_new_authored_volume_output_is_reported(self):
         authored = Surface(16, 256)

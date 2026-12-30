@@ -1163,9 +1163,18 @@ def render_effect(
 
 def _resolve_surface_marker(marker, current, surfaces):
     """Turn a compiled surface binding into a Surface (or None for unbound)."""
+    if marker is None:
+        # An explicitly unbound binding names no surface; nothing to bind.
+        return None
     if marker == "@current":
         return _chain_bundle(current)["image"]
-    _, name = marker
+    if isinstance(marker, str):
+        # A hand-built or 1.x-shaped step names the surface directly. Unpacking
+        # a bare name as a tuple would misread a two-character name ("o7" ->
+        # "o", "7") and resolve the wrong surface, so keep the name whole.
+        name = marker
+    else:
+        _, name = marker
     surf = surfaces.get(name)
     if surf is None:
         raise ValueError(f"Surface {name} has not been written")
@@ -1223,7 +1232,7 @@ def _effect_step_inputs(step, current, surfaces, external_textures, particle_sur
             inputs["inputTex3d"] = bundle["volume"]
         if bundle["geometry"] is not None:
             inputs["inputGeo"] = bundle["geometry"]
-    for pname, marker in step["surfaces"].items():
+    for pname, marker in (step.get("surfaces") or {}).items():
         surf = _resolve_surface_marker(marker, current, surfaces)
         if surf is not None:
             inputs[pname] = surf
