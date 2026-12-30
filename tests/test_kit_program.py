@@ -20,7 +20,7 @@ import numpy as np
 from noisemaker_cpu.dsl.compiler import compile_dsl
 from noisemaker_cpu.iteration import compute_iteration_groups
 from noisemaker_cpu.png import decode_png
-from noisemaker_cpu.renderer import _coerce, _meta
+from noisemaker_cpu.renderer import ParameterRangeError, _coerce, _meta
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "export-kit" / "kit.config.json"
@@ -182,6 +182,52 @@ class KitProgramTest(unittest.TestCase):
         self.assertIn(points_render, group["steps"])
         self.assertEqual(steps[4]["kind"], "write")
         self.assertEqual(steps[4]["surface"], "o0")
+
+    def test_fractional_octaves_round_half_away_from_zero_at_the_bounds(self):
+        name = _program_name()
+        count = 8
+        flags = ("--width", str(count), "--height", str(count), "--output", "art.png")
+        octaves = _meta()["effects"]["synth/perlin"]["params"]["octaves"]
+        # 6.49 rounds into range; 6.5 is an exact half tie that JS Math.round
+        # takes to 7, one past the declared max, so it must be refused -- not
+        # silently clamped to 6 and not rendered. The source spellings pin the
+        # text->double step too: "6.4999999999999999" parses to exactly 6.5, so
+        # the tie is decided after parsing, not by the digits that were written.
+        for label, expected in (("6.49", 6), ("6.499999999999", 6), ("2.5000001", 3), ("0.5", 1)):
+            self.assertEqual(_coerce(octaves, float(label), "octaves"), expected, label)
+        # "6.4999999999999999" is lexically below 6.5 but rounds to the double
+        # 6.5, so the tie (and the refusal) is decided after text->double, not
+        # by the digits that were written.
+        self.assertEqual(float("6.4999999999999999"), 6.5)
+        with self.assertRaises(ParameterRangeError):
+            _coerce(octaves, float("6.4999999999999999"), "octaves")
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            accepted = _render(directory, name, PERLIN % "6.49", flags)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertTrue((directory / "art.png").is_file())
+            (directory / "art.png").unlink()
+            refused = _render(directory, name, PERLIN % "6.5", flags)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn('Parameter "octaves" must be at most 6', refused.stderr)
+            self.assertFalse((directory / "art.png").exists())
+            # 0.5 rounds *up* to 1 rather than Python's round(0.5) == 0, so the
+            # floor is met by rounding, not by clamping; 0.49 rounds to 0 and is
+            # below min.
+            low = _render(directory, name, PERLIN % "0.49", flags)
+            self.assertNotEqual(low.returncode, 0)
+            self.assertIn('Parameter "octaves" must be at least 1', low.stderr)
+            self.assertFalse((directory / "art.png").exists())
+
+    def test_negative_half_tie_still_fails_the_lower_bound(self):
+        # The mirror tie: JS Math.round(-0.5) is -0, so rounding cannot rescue
+        # the lower bound from below, unlike the +0.5 tie.
+        octaves = _meta()["effects"]["synth/perlin"]["params"]["octaves"]
+        self.assertEqual(_coerce(octaves, 0.5, "octaves"), 1)
+        for value in (-0.5, 0.0, -0.49):
+            with self.assertRaises(ParameterRangeError) as raised:
+                _coerce(octaves, value, "octaves")
+            self.assertIn('Parameter "octaves" must be at least 1', str(raised.exception))
 
     def test_unsupported_shaders_edition_fails_without_output(self):
         name = _program_name()

@@ -44,6 +44,33 @@ noise(seed: 9).write(o0)
 render(o0)
 """
 
+# `none` leaves the parameter unbound (blank surface) and `inputTex` names the
+# chain's current image; for lighting both sample what the omitted default
+# samples, so their pixels must equal FALLBACK's rather than differ from it.
+UNBOUND = """
+search synth, filter
+noise(seed: 9).write(o1)
+solid(color: #808080).lighting(heightTex: none).write(o0)
+render(o0)
+"""
+
+EXPLICIT_CURRENT = """
+search synth, filter
+noise(seed: 9).write(o1)
+solid(color: #808080).lighting(heightTex: inputTex).write(o0)
+render(o0)
+"""
+
+# The same read bound through `let`: the alias keeps the surface identity, so it
+# must render the named surface, not the chain's current image.
+ALIASED = """
+search synth, filter
+noise(seed: 9).write(o1)
+let ht = read(o1)
+solid(color: #808080).lighting(heightTex: ht).write(o0)
+render(o0)
+"""
+
 
 def _effects():
     return _meta()["effects"]
@@ -114,6 +141,82 @@ class LightingHeightTexSurfaceTest(unittest.TestCase):
         o2 = _pixels(render_dsl(OTHER_SURFACE, width=24, height=24, seed=1))
         self.assertEqual(o1.shape, o2.shape)
         self.assertFalse(np.array_equal(o1, o2))
+
+    def test_unset_and_current_markers_match_the_omitted_default(self):
+        # `none` lowers to no binding and `inputTex` to '@current'; lighting's
+        # heightTex default *is* inputTex. Assert the difference that carries
+        # the invariant: `none` *is* unbound -- the kernel reads the unbound
+        # sampler's blank surface -- so no pixel can tell it from an omitted
+        # argument. Pixels alone would prove nothing here: a constant height
+        # surface renders exactly FALLBACK, so equal pixels cannot distinguish
+        # "blank" from "the current image".
+        seen = {}
+        original = renderer.render_effect
+
+        def spy(effect_id, params, inputs, **kwargs):
+            if effect_id == "filter/lighting":
+                seen["has"] = "heightTex" in inputs
+                seen["same"] = inputs.get("heightTex") is inputs.get("inputTex")
+            return original(effect_id, params, inputs, **kwargs)
+
+        renderer.render_effect = spy
+        try:
+            fallback = _pixels(render_dsl(FALLBACK, width=16, height=16, seed=1))
+            seen_fallback = dict(seen)
+            seen.clear()
+            unbound = _pixels(render_dsl(UNBOUND, width=16, height=16, seed=1))
+            seen_unbound = dict(seen)
+            seen.clear()
+            current = _pixels(render_dsl(EXPLICIT_CURRENT, width=16, height=16, seed=1))
+            seen_current = dict(seen)
+        finally:
+            renderer.render_effect = original
+
+        # Omitted and explicit inputTex both bind heightTex to the current image.
+        self.assertEqual({"has": True, "same": True}, seen_fallback)
+        self.assertEqual({"has": True, "same": True}, seen_current)
+        # `none` binds nothing; the kernel still samples a surface (blank), so
+        # the render is well defined and matches FALLBACK pixel for pixel.
+        self.assertEqual({"has": False, "same": False}, seen_unbound)
+        self.assertTrue(np.array_equal(fallback, current))
+        self.assertTrue(np.array_equal(fallback, unbound))
+        # Guard the guard: a flat height surface renders exactly FALLBACK, so
+        # the equality above is only meaningful if the fixture's height image
+        # actually varies. HEIGHT_ONLY is that variable image.
+        height = _pixels(render_dsl(HEIGHT_ONLY, width=16, height=16, seed=1))
+        self.assertGreater(len(set(map(tuple, height.reshape(-1, 4).tolist()))), 1)
+
+    def test_bare_none_lowers_to_no_height_tex_marker(self):
+        # Compile-level boundary for the same marker: `none` leaves the param
+        # absent from surfaces while an explicit inputTex records '@current'.
+        unbound = _lighting_steps(compile_dsl(UNBOUND, self.effects))
+        self.assertEqual(1, len(unbound))
+        self.assertEqual({}, unbound[0]["surfaces"])
+        self.assertEqual(["heightTex"], unbound[0]["explicit_params"])
+        current = _lighting_steps(compile_dsl(EXPLICIT_CURRENT, self.effects))
+        self.assertEqual({"heightTex": "@current"}, current[0]["surfaces"])
+
+    def test_let_alias_of_a_read_renders_the_named_surface(self):
+        # A let-bound texture lowers to a synthetic surface whose chain is the
+        # binding's own expression, not to ("surface", "o1"): the alias keeps
+        # the *identity* of the read, and the read reaches o1 through the
+        # inline chain. Asserting the raw surface name here would be wrong --
+        # the compiler only names o1 when the call is written at the argument
+        # site (EXPLICIT).
+        aliased = _lighting_steps(compile_dsl(ALIASED, self.effects))
+        surfaces = aliased[0]["surfaces"]
+        marker = surfaces["heightTex"]
+        self.assertEqual("surface", marker[0])
+        self.assertTrue(marker[1].startswith("inline:"), marker)
+        chains = {chain["surface"]: chain["chain"] for chain in aliased[0]["inlineChains"]}
+        self.assertEqual(
+            [{"kind": "read", "surface": "o1"}],
+            [{k: s[k] for k in ("kind", "surface")} for s in chains[marker[1]]["steps"]],
+        )
+        explicit = _pixels(render_dsl(EXPLICIT, width=16, height=16, seed=1))
+        self.assertTrue(np.array_equal(explicit, _pixels(render_dsl(ALIASED, width=16, height=16, seed=1))))
+        fallback = _pixels(render_dsl(FALLBACK, width=16, height=16, seed=1))
+        self.assertFalse(np.array_equal(fallback, _pixels(render_dsl(ALIASED, width=16, height=16, seed=1))))
 
 
 if __name__ == "__main__":
