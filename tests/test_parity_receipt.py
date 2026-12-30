@@ -9,19 +9,38 @@ generation time. This test re-renders the Python side and asserts the recorded
 hashes still match, so a renderer or bundle change that breaks byte parity with
 the pinned -cpu oracle fails here without needing node or the sibling
 checkout.
+
+Written against stdlib `unittest` so `python3 -m unittest tests/test_parity_receipt.py`
+really runs them; the pytest markers are still applied when pytest is importable
+so the CI `-m "not slow and not oracle"` selection keeps working.
 """
 
 import hashlib
 import importlib.util
 import json
 import os
+import subprocess
+import sys
+import tempfile
+import unittest
 from pathlib import Path
 
-import pytest
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+
+try:  # pytest is optional: the stdlib runner must work in a plain interpreter.
+    import pytest
+except ImportError:  # pragma: no cover - exercised by `python3 -m unittest`
+    pytest = None
+
+# Markers keep pytest's `-m "not slow and not oracle"` deselection; without
+# pytest they degrade to no-ops so the tests simply run.
+slow = pytest.mark.slow if pytest is not None else (lambda fn: fn)
+oracle = pytest.mark.oracle if pytest is not None else (lambda fn: fn)
 
 RECEIPT = Path(__file__).parent / "data" / "parity-receipt-0bd35aa1.json"
+ROOT = Path(__file__).parents[1]
 
-spec = importlib.util.spec_from_file_location("parity_harness", Path(__file__).parents[1] / "scripts" / "parity.py")
+spec = importlib.util.spec_from_file_location("parity_harness", ROOT / "scripts" / "parity.py")
 parity_harness = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parity_harness)
 
@@ -42,120 +61,156 @@ def _python_render(effect_id, effects):
     return parity_harness.py_render(effect_id, effects[effect_id]["kind"], effects[effect_id].get("externalTexture"))
 
 
-def test_receipt_binds_the_pinned_cpu_revision():
-    doc = json.loads(RECEIPT.read_text(encoding="utf-8"))
-    assert doc["cpu"]["revision"] == "0bd35aa1adf866a17d22f4cbff1a3d0597625f7c"
-    assert doc["cpu"]["snapshotRevision"] == "0bd35aa1adf866a17d22f4cbff1a3d0597625f7c"
-    assert doc["cpu"]["sourceDigest"] == "f18fb089b6cb88c47dc3c706a96d5e4487d9e017ad85ad84e91cc0710683dc9c"
-    assert doc["cpu"]["cpuHead"] == "e5744a1054a165200aa50c026b09dcdf5af16520"
-    assert doc["cpu"]["cpuTree"] == "e222fedc519eb363db8a9f8328fd534839a3c88c"
-    assert doc["settings"] == {"size": 8, "seed": 1, "time": 0.25, "tolerance": 0}
-    assert doc["counts"]["diffs"] == 0
-    assert doc["counts"]["runtimeErrors"] == 0
-    assert doc["counts"]["oracleErrors"] == 0
+def _receipt():
+    return json.loads(RECEIPT.read_text(encoding="utf-8"))
 
 
-def test_receipt_covers_the_full_noniterated_image_catalog():
-    doc = json.loads(RECEIPT.read_text(encoding="utf-8"))
-    effects = parity_harness._meta()["effects"]
-    eligible = [
-        i
-        for i in effects
-        if not (effects[i].get("iterated") or effects[i].get("domain", "image") != "image")
-    ]
-    assert sorted(doc["byteExact"]) == sorted(eligible), (
-        "receipt must cover every eligible non-iterated image effect; regenerate with scripts/parity.py --json"
-    )
+class ReceiptBindingTest(unittest.TestCase):
+    def test_receipt_binds_the_pinned_cpu_revision(self):
+        doc = _receipt()
+        self.assertEqual(doc["cpu"]["revision"], "0bd35aa1adf866a17d22f4cbff1a3d0597625f7c")
+        self.assertEqual(doc["cpu"]["snapshotRevision"], "0bd35aa1adf866a17d22f4cbff1a3d0597625f7c")
+        self.assertEqual(
+            doc["cpu"]["sourceDigest"], "f18fb089b6cb88c47dc3c706a96d5e4487d9e017ad85ad84e91cc0710683dc9c"
+        )
+        self.assertEqual(doc["cpu"]["cpuHead"], "e5744a1054a165200aa50c026b09dcdf5af16520")
+        self.assertEqual(doc["cpu"]["cpuTree"], "e222fedc519eb363db8a9f8328fd534839a3c88c")
+        self.assertEqual(doc["settings"], {"size": 8, "seed": 1, "time": 0.25, "tolerance": 0})
+        self.assertEqual(doc["counts"]["diffs"], 0)
+        self.assertEqual(doc["counts"]["runtimeErrors"], 0)
+        self.assertEqual(doc["counts"]["oracleErrors"], 0)
 
-
-@pytest.mark.slow
-def test_python_renders_match_the_recorded_oracle_hashes():
-    doc = json.loads(RECEIPT.read_text(encoding="utf-8"))
-    effects = parity_harness._meta()["effects"]
-    for eid, entry in sorted(doc["byteExact"].items()):
-        py = _python_render(eid, effects)
-        sha = hashlib.sha256(py.to_rgba8()).hexdigest()
-        assert sha == entry["pythonRgba8Sha256"] == entry["oracleRgba8Sha256"], (
-            f"{eid} no longer matches the pinned -cpu oracle output recorded in {RECEIPT.name}"
+    def test_receipt_covers_the_full_noniterated_image_catalog(self):
+        doc = _receipt()
+        effects = parity_harness._meta()["effects"]
+        eligible = [
+            i
+            for i in effects
+            if not (effects[i].get("iterated") or effects[i].get("domain", "image") != "image")
+        ]
+        self.assertEqual(
+            sorted(doc["byteExact"]),
+            sorted(eligible),
+            "receipt must cover every eligible non-iterated image effect; regenerate with scripts/parity.py --json",
         )
 
-
-@pytest.mark.oracle
-@pytest.mark.slow
-def test_receipt_is_current_when_the_oracle_is_available():
-    """If the sibling -cpu checkout at the pinned revision and node are present,
-    regenerate the receipt and require it to be unchanged. Otherwise skip."""
-    cli = parity_harness.CLI
-    doc = json.loads(RECEIPT.read_text(encoding="utf-8"))
-    try:
-        lock = parity_harness._cpu_revision()
-    except OSError:
-        lock = {}
-    has_oracle = os.path.exists(cli) and lock.get("revision") == doc["cpu"]["revision"]
-    if not has_oracle:
-        pytest.skip(f"oracle checkout at {doc['cpu']['revision'][:7]} not available")
-    import subprocess
-    import sys
-    import tempfile
-
-    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
-        tmp_path = tmp.name
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(Path(__file__).parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
-    result = subprocess.run(
-        [sys.executable, str(Path(__file__).parents[1] / "scripts" / "parity.py"), "--json", tmp_path],
-        capture_output=True,
-        text=True,
-        cwd=str(Path(__file__).parents[1]),
-        env=env,
-    )
-    fresh = json.loads(Path(tmp_path).read_text(encoding="utf-8"))
-    assert fresh["byteExact"].keys() == doc["byteExact"].keys()
-    # Node's zlib output can differ across platforms while decoding to identical
-    # pixels. Keep its PNG hash as provenance; compare exact RGBA8 on both sides.
-    # The port's PNG bytes pass through the host zlib as well: a different zlib
-    # build may compress byte-identical scanlines differently (observed for
-    # classicNoisedeck/shapes3d on Windows where the decoded RGBA8 still matched
-    # exactly). The port's contract is pixel-identical output, so where the
-    # compressed bytes differ, require the fresh PNG hash to reproduce on this
-    # host from the same render and to decode to the committed RGBA8 bytes.
-    effects = parity_harness._meta()["effects"]
-    for effect_id, expected in doc["byteExact"].items():
-        fresh_entry = fresh["byteExact"][effect_id]
-        for key in ("oracleRgba8Sha256", "pythonRgba8Sha256"):
-            assert fresh_entry[key] == expected[key], (effect_id, key)
-        if fresh_entry["pythonPngSha256"] == expected["pythonPngSha256"]:
-            continue
-        py = _python_render(effect_id, effects)
-        png = parity_harness.encode_png(py)
-        assert hashlib.sha256(png).hexdigest() == fresh_entry["pythonPngSha256"], (
-            effect_id,
-            "fresh receipt PNG hash does not reproduce on this host",
-        )
-        assert (
-            hashlib.sha256(parity_harness.decode_png(png).to_rgba8()).hexdigest() == expected["pythonRgba8Sha256"]
-        ), (effect_id, "fresh PNG does not decode to the committed RGBA8 pixels")
-    assert result.returncode == 0
+    def test_every_entry_records_both_hashes(self):
+        doc = _receipt()
+        for effect_id, entry in doc["byteExact"].items():
+            with self.subTest(effect=effect_id):
+                # A byte-exact entry is only meaningful if both sides were
+                # recorded and agree; an entry that records one hash would let
+                # a divergence pass unnoticed.
+                self.assertEqual(entry["pythonRgba8Sha256"], entry["oracleRgba8Sha256"])
+                self.assertEqual(len(entry["pythonPngSha256"]), 64)
+                self.assertEqual(len(entry["oraclePngSha256"]), 64)
 
 
-def test_parity_scratch_is_isolated_and_uses_platform_temp(tmp_path):
-    import subprocess
-    import sys
+class ReceiptReplayTest(unittest.TestCase):
+    @slow
+    def test_python_renders_match_the_recorded_oracle_hashes(self):
+        doc = _receipt()
+        effects = parity_harness._meta()["effects"]
+        for eid, entry in sorted(doc["byteExact"].items()):
+            py = _python_render(eid, effects)
+            sha = hashlib.sha256(py.to_rgba8()).hexdigest()
+            self.assertEqual(
+                sha,
+                entry["pythonRgba8Sha256"],
+                f"{eid} no longer matches the pinned -cpu oracle output recorded in {RECEIPT.name}",
+            )
 
-    script = str(Path(__file__).parents[1] / 'scripts/parity.py')
-    probe = f'''import json, pathlib, runpy
+    @oracle
+    @slow
+    def test_receipt_is_current_when_the_oracle_is_available(self):
+        """If the sibling -cpu checkout at the pinned revision and node are present,
+        regenerate the receipt and require it to be unchanged. Otherwise skip."""
+        doc = _receipt()
+        try:
+            lock = parity_harness._cpu_revision()
+        except OSError:
+            lock = {}
+        has_oracle = os.path.exists(parity_harness.CLI) and lock.get("revision") == doc["cpu"]["revision"]
+        if not has_oracle:
+            self.skipTest(f"oracle checkout at {doc['cpu']['revision'][:7]} not available")
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT / "src") + os.pathsep + env.get("PYTHONPATH", "")
+        with tempfile.TemporaryDirectory() as scratch:
+            fresh_path = Path(scratch) / "receipt.json"
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "parity.py"), "--json", str(fresh_path)],
+                capture_output=True,
+                text=True,
+                cwd=str(ROOT),
+                env=env,
+            )
+            fresh = json.loads(fresh_path.read_text(encoding="utf-8"))
+        self.assertEqual(fresh["byteExact"].keys(), doc["byteExact"].keys())
+        # Node's zlib output can differ across platforms while decoding to identical
+        # pixels. Keep its PNG hash as provenance; compare exact RGBA8 on both sides.
+        # The port's PNG bytes pass through the host zlib as well: a different zlib
+        # build may compress byte-identical scanlines differently (observed for
+        # classicNoisedeck/shapes3d on Windows where the decoded RGBA8 still matched
+        # exactly). The port's contract is pixel-identical output, so where the
+        # compressed bytes differ, require the fresh PNG hash to reproduce on this
+        # host from the same render and to decode to the committed RGBA8 bytes.
+        effects = parity_harness._meta()["effects"]
+        for effect_id, expected in doc["byteExact"].items():
+            fresh_entry = fresh["byteExact"][effect_id]
+            for key in ("oracleRgba8Sha256", "pythonRgba8Sha256"):
+                self.assertEqual(fresh_entry[key], expected[key], (effect_id, key))
+            if fresh_entry["pythonPngSha256"] == expected["pythonPngSha256"]:
+                continue
+            py = _python_render(effect_id, effects)
+            png = parity_harness.encode_png(py)
+            self.assertEqual(
+                hashlib.sha256(png).hexdigest(),
+                fresh_entry["pythonPngSha256"],
+                (effect_id, "fresh receipt PNG hash does not reproduce on this host"),
+            )
+            self.assertEqual(
+                hashlib.sha256(parity_harness.decode_png(png).to_rgba8()).hexdigest(),
+                expected["pythonRgba8Sha256"],
+                (effect_id, "fresh PNG does not decode to the committed RGBA8 pixels"),
+            )
+        self.assertEqual(result.returncode, 0)
+
+
+class ParityScratchTest(unittest.TestCase):
+    def test_parity_scratch_is_isolated_and_uses_platform_temp(self):
+        script = str(ROOT / "scripts/parity.py")
+        probe = f"""import json, pathlib, runpy
 scope = runpy.run_path({script!r})
 paths = [scope['EXT_PNG'], scope['JS_PNG']]
 for name in paths:
     pathlib.Path(name).write_bytes(b'probe')
 print(json.dumps(paths))
-'''
-    env = dict(os.environ, TMPDIR=str(tmp_path), TEMP=str(tmp_path), TMP=str(tmp_path))
-    results = []
-    for _ in range(2):
-        result = subprocess.run([sys.executable, '-c', probe], env=env, capture_output=True, text=True, check=True)
-        paths = [Path(p) for p in json.loads(result.stdout)]
-        assert all(p.is_relative_to(tmp_path) for p in paths)
-        assert all(not p.exists() for p in paths), 'Scratch files must be removed on exit'
-        results.append(paths)
-    assert set(results[0]).isdisjoint(results[1]), 'Concurrent runs must not share oracle output paths'
+"""
+        with tempfile.TemporaryDirectory() as scratch:
+            tmp_dir = Path(scratch)
+            # The probe imports parity.py, which imports noisemaker_cpu; the child
+            # interpreter needs src/ on its path just like the oracle test above.
+            env = dict(
+                os.environ,
+                TMPDIR=str(tmp_dir),
+                TEMP=str(tmp_dir),
+                TMP=str(tmp_dir),
+                PYTHONPATH=str(ROOT / "src") + os.pathsep + os.environ.get("PYTHONPATH", ""),
+            )
+            results = []
+            for _ in range(2):
+                result = subprocess.run(
+                    [sys.executable, "-c", probe], env=env, capture_output=True, text=True, check=True
+                )
+                paths = [Path(p) for p in json.loads(result.stdout)]
+                self.assertTrue(all(p.is_relative_to(tmp_dir) for p in paths))
+                self.assertTrue(all(not p.exists() for p in paths), "Scratch files must be removed on exit")
+                self.assertIn("noisemaker-python-parity-", paths[0].parent.name)
+                results.append(paths)
+        self.assertTrue(
+            set(results[0]).isdisjoint(results[1]), "Concurrent runs must not share oracle output paths"
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
