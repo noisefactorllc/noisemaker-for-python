@@ -321,6 +321,62 @@ class CapturedEmitterIdTest(unittest.TestCase):
         with self.assertRaises(DslError) as caught:
             compile_dsl(source, _effects())
         self.assertIn('_id: "k" is in a \'let\' value used more than once', str(caught.exception))
+        # The blame points at the captured `_id` string literal (line 4,
+        # column 49), not at the later use site, so editors can jump straight to
+        # the offending label.
+        error = caught.exception
+        self.assertEqual((error.line, error.column), (4, 49))
+        self.assertIsNone(getattr(error, "code", None))
+
+    def test_duplicate_labels_warn_and_keep_the_first_key(self):
+        # A repeated label across chains is a warning, not an error: the first
+        # emitter keeps the labelled key and the later one falls back to its
+        # positional key, so no two emitters alias one identity.
+        source = (
+            "search synth, points, render\n"
+            'noise().pointsEmit(_id: "a").write(o0)\n'
+            'noise().pointsEmit(_id: "a").write(o1)\n'
+            "render(o0)\n"
+        )
+        plan = compile_dsl(source, _effects())
+        self.assertEqual(
+            plan["elementKeys"], {"a": {"op": "render.pointsEmit", "key": "id_a@render.pointsEmit"}}
+        )
+        self.assertEqual(
+            [(d["code"], d["severity"], d["loc"]["line"], d["loc"]["column"]) for d in plan["diagnostics"]],
+            [("S010", "warning", 3, 25)],
+        )
+        self.assertEqual(
+            'Duplicate _id "a" in program; using positional state key',
+            plan["diagnostics"][0]["message"],
+        )
+        renderer = CpuRenderer()
+        emitters = [
+            step
+            for chain in plan["chains"]
+            for step in chain["steps"]
+            if step.get("effect_id") == EMITTER
+        ]
+        self.assertEqual(
+            [renderer.key_of(step, step["stepIndex"]) for step in emitters],
+            ["id_a@render.pointsEmit", f"node_{emitters[1]['stepIndex']}"],
+        )
+
+    def test_malformed_label_is_a_syntax_error_at_the_label(self):
+        # `_id` accepts only a leading-letter identifier, so the contract fails
+        # loudly at the label rather than producing an unusable element key.
+        for bad in ("", "1a", "_x", "a-b"):
+            with self.subTest(label=bad):
+                source = (
+                    "search synth, points, render\n"
+                    f'noise().pointsEmit(_id: "{bad}").write(o0)\n'
+                    "render(o0)\n"
+                )
+                with self.assertRaises(DslError) as caught:
+                    compile_dsl(source, _effects())
+                error = caught.exception
+                self.assertEqual(error.code, "S001")
+                self.assertEqual((error.line, error.column), (2, 25))
 
 
 class IterationCountBoundaryTest(unittest.TestCase):
