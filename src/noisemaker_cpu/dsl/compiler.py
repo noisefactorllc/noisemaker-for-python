@@ -25,7 +25,10 @@ from .error import DslError
 from .migration_entries import draw_key_effect_name, draw_key_param_name, is_valid_draw_origin
 from .parser import _HexColor, parse_dsl
 
-_ELEMENT_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+# `\Z`, not `$`: `$` also matches just before a trailing newline, so a
+# triple-quoted `_id: """hero\n"""` would pass as "hero\n" and key history
+# under a name that no single-line spelling can ever reproduce.
+_ELEMENT_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*\Z")
 ELEMENT_IDENTITY = r"[A-Za-z][A-Za-z0-9_]*'*(?:/[A-Za-z][A-Za-z0-9_]*'*)*"
 _ELEMENT_IDENTITY_RE = re.compile(f"^{ELEMENT_IDENTITY}$")
 _SANITIZE_ENUM_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")

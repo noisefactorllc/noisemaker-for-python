@@ -139,6 +139,22 @@ class QuotedEmitterNameTest(unittest.TestCase):
             )
         self.assertNotEqual(emitters[0]["state_key"], emitters[1]["state_key"])
 
+    def test_trailing_newline_is_not_part_of_the_identifier(self):
+        # A triple-quoted literal can carry a real newline, and a `$`-anchored
+        # id pattern would accept it as ending right before the break: the id
+        # would then be "emit\n" and key history under "id_emit\n@...", a name
+        # no single-line spelling can reproduce. It must be refused instead.
+        for literal in ('"""emit\n"""', '"""emit\r\n"""', '"""emit\r"""'):
+            with self.subTest(literal=literal):
+                with self.assertRaises(DslError) as caught:
+                    compile_dsl(_program(f"pointsEmit(_id: {literal})"), _effects())
+                self.assertEqual(caught.exception.code, "S001")
+
+    def test_triple_quoted_id_without_a_break_still_keys_history(self):
+        plan = compile_dsl(_program('pointsEmit(_id: """emit""")'), _effects())
+        self.assertEqual(plan["elementKeys"], {"emit": {"op": "render.pointsEmit", "key": "id_emit@render.pointsEmit"}})
+        self.assertEqual(_emit_step(plan)["state_key"], "id_emit@render.pointsEmit")
+
     def test_reused_label_across_effect_ops_keeps_first_owner(self):
         # One `_id` on different effect ops still collides (S010): the identity
         # map keys by decoded name, so the later emitter falls back to node_N.
