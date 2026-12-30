@@ -86,6 +86,9 @@ class InlineVolumeReplacementTest(unittest.TestCase):
                 with self.assertRaises(DslError) as raised:
                     compile_dsl(source, self.effects)
                 self.assertIn(message, str(raised.exception))
+                # Reported at the call that needs the volume (line 2, the
+                # column of the name after the dot), not at the chain start.
+                self.assertEqual((raised.exception.line, raised.exception.column), (2, 34))
 
     def test_new_volume_after_inline_starter_reopens_the_volume(self):
         # The inverse boundary: a 3D generator later in the chain is itself an

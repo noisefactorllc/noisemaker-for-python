@@ -188,6 +188,22 @@ class StoredPipelineTest(unittest.TestCase):
             self.assertEqual([step["effect_id"] for step in wired], ["synth/noise", "filter/blur"])
             self.assertEqual(wired[0]["params"]["seed"], 96)
 
+    def test_internal_inline_surface_is_not_a_write_or_read_target(self):
+        # A stored pipeline binds no surface name: it lowers to the internal
+        # "inline:N" marker, which is a value, not a target. Writing to it or
+        # reading from it must be refused, not recorded as a surface.
+        with self.assertRaisesRegex(DslError, r"write\(surface\) requires a current image"):
+            _compile("let a = noise().blur()\nnoise().write(a)")
+        with self.assertRaisesRegex(DslError, r"read\(surface\) must begin a chain"):
+            _compile("let a = noise().blur()\nread(a).write(o0)")
+        # The same program with an ordinary output keeps o0 the only surface.
+        steps = _steps("let a = noise().blur()\nnoise().blendMode(blendTex: a).write(o0)")
+        self.assertEqual([step.get("surface") for step in steps if step["kind"] == "write"], ["o0"])
+        # Rejecting the internal marker must not narrow real output tokens: the
+        # parser keeps zero-padded spellings verbatim, so write(o00) still binds.
+        padded = _steps("let a = noise().blur()\nnoise().write(o00)")
+        self.assertEqual([step.get("surface") for step in padded if step["kind"] == "write"], ["o00"])
+
 
 if __name__ == "__main__":
     unittest.main()

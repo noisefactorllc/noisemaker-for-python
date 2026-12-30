@@ -249,7 +249,7 @@ def _terminal_surface_name(value):
     if isinstance(value, dict):
         if value.get("kind") == "identifier" and value.get("name") == "none":
             return "none"
-        if _is_surface(value):
+        if _is_surface(value) and _IMAGE_SURFACE_RE.match(value.get("name") or ""):
             return value["name"]
     elif value == "none":
         return "none"
@@ -884,6 +884,12 @@ def _merge_partial(stored, call):
 
 
 _SURFACE_TARGET_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# An image surface token usable as a read/write target: o0..o7 only. The parser
+# keeps zero-padded spellings verbatim (o00, o007 are valid 2.x refs), so the
+# pattern allows any run of zeros before the index. An inline argument chain
+# lowers to an internal "inline:N" surface, which is a value, not a name a
+# program may read or write.
+_IMAGE_SURFACE_RE = re.compile(r"^o0*[0-7]$")
 
 # Names that belong to the object model rather than to a surface. A target with
 # one of these names would shadow (or be shadowed by) `__proto__`,
@@ -1652,7 +1658,12 @@ def _compile_chain(chain, bindings, search, effects, inline=False, legacy_1x=Fal
             inline_chains = bindings.pending
             bindings.pending = outer_pending
         if call["name"] == "read":
-            if not at_start or len(args) != 1 or not _is_surface(args[0]["value"]):
+            if (
+                not at_start
+                or len(args) != 1
+                or not _is_surface(args[0]["value"])
+                or not _IMAGE_SURFACE_RE.match(args[0]["value"].get("name") or "")
+            ):
                 raise DslError("read(surface) must begin a chain", call["loc"])
             steps.append({"kind": "read", "surface": args[0]["value"]["name"], "loc": call["loc"]})
             has_image = True
