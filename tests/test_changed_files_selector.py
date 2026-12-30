@@ -121,6 +121,38 @@ class ChangedFilesSelectorTest(unittest.TestCase):
             [os.path.normpath("tests/test_alpha.py")],
         )
 
+    def test_bundle_kernel_basename_matches_both_its_identifier_forms(self):
+        # A kernel lives at kernels/python/<a>__<b>__<c>.py but the runtime
+        # refers to it as <a>/<b>/<c>; the selector expands the doubled
+        # underscores so either spelling in a test file selects it.
+        self._write("test_identifier.py", "kernels/python/filter__blur__blurH.py\n")
+        self._write("test_path_form.py", "the filter/blur/blurH kernel\n")
+        self._write("test_unrelated.py", "nothing relevant\n")
+
+        self.assertEqual(
+            _run_selection("kernels/python/filter__blur__blurH.py", self.root),
+            [os.path.normpath("tests/test_identifier.py"), os.path.normpath("tests/test_path_form.py")],
+        )
+
+    def test_trailing_slash_on_a_dotted_path_still_matches_its_stem(self):
+        # A directory-style changed entry ("<path>/") normalizes to the file
+        # path, so its basename and stem still select the covering test.
+        self._write("test_kernel.py", "covers kernel/render.py behavior\n")
+        self._write("test_unrelated.py", "unrelated\n")
+
+        self.assertEqual(
+            _run_selection("kernel/render.py/", self.root),
+            [os.path.normpath("tests/test_kernel.py")],
+        )
+
+    def test_directory_only_change_selects_no_stem_by_itself(self):
+        # An extensionless entry expands no stem, so its own text is the only
+        # token; a test that never names the directory is not selected.
+        self._write("test_alpha.py", "touches alpha/mod.py\n")
+        self._write("test_unrelated.py", "nothing relevant\n")
+
+        self.assertEqual(_run_selection("gamma/", self.root), [])
+
 
 if __name__ == "__main__":
     unittest.main()
