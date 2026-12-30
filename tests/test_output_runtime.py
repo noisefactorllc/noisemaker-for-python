@@ -827,6 +827,98 @@ def test_cpu_renderer_does_not_submit_failed_renders_and_dispose_is_idempotent()
         renderer.add_sink(RecordingSink())
 
 
+def _reference_straight_bytes(values):
+    """Independent straight-mode contract: non-finite -> 0, clamp to [0, 1],
+    then ``Math.round`` (half up) in float64. Deliberately shares no code with
+    either the surface or the adapter, so an agreement test is not a tautology."""
+    out = bytearray()
+    for value in np.asarray(values, dtype=np.float64):
+        value = value if np.isfinite(value) else 0.0
+        out.append(int(np.floor(min(max(value, 0.0), 1.0) * 255.0 + 0.5)))
+    return bytes(out)
+
+
+def test_cpu_frame_export_straight_mode_matches_surface_rgba8_across_the_boundary():
+    rng = np.random.default_rng(0)
+    # Values chosen so the interesting samples survive to the quantizer. np.clip
+    # strips +-inf, so the non-finite samples are concatenated after the clip --
+    # otherwise the +-inf zeroing branch is never exercised.
+    edge = np.array(
+        [0.0, 1.0, 0.5, -0.0, 1.0 + 1e-7, 255.5 / 255, -0.5, 1.5, 0.6098039150238037], dtype=np.float32
+    )
+    non_finite = np.array([np.inf, -np.inf, np.nan, 7.0], dtype=np.float32)
+    head = np.clip(rng.uniform(-0.25, 1.25, 400 - edge.size - non_finite.size), -3.0, 3.0).astype(np.float32)
+    values = np.concatenate([head, edge, non_finite])
+    assert values.size == 400
+    # The zeroing branch needs real +-inf in the buffer, not just NaN.
+    assert int(np.isinf(values).sum()) == 2 and int(np.isnan(values).sum()) == 1
+    surface = Surface(10, 10, values)
+
+    exported = export_bytes(surface, "straight")
+    # One byte per channel, so channel i lands at export offset i.
+    assert len(exported) == values.size
+    # Straight mode must satisfy the documented contract value-for-value, and
+    # agree with the surface's own quantizer (the two paths are coded apart).
+    assert exported == _reference_straight_bytes(values)
+    assert exported == surface.to_rgba8()
+    # Pin the last channels: +inf, -inf, NaN -> 0; 7.0 clamps to 255.
+    assert list(exported[-4:]) == [0, 0, 0, 255]
+    # 0.6098039 * 255 is 155.5; a float32 scale rounds it to 156, float64 to 155.
+    assert exported[395] == 155
+    assert int(np.floor(np.float32(np.float32(values[395]) * np.float32(255.0)) + np.float32(0.5))) == 156
+    # 255.5/255 is exactly half way: ties round up to 255, not to 254.
+    assert exported[392] == 255
+
+
+def test_cpu_frame_export_premultiplied_zero_alpha_zeroes_rgb_not_alpha():
+    # rgb * 0 alpha yields 0; NaN rgb is zeroed rather than leaking through.
+    assert export_bytes(Surface(1, 1, np.array([np.nan, 0.5, 1.0, 0.0], dtype=np.float32)), "premultiplied") == bytes(
+        [0, 0, 0, 0]
+    )
+
+
+def test_cpu_frame_export_configure_replaces_slots_and_close_remains_terminal():
+    adapter = FakeAdapter()
+    queue = FrameExportQueue(adapter, slots=2)
+    queue.configure({"width": 4, "height": 4})
+    first_generation = list(adapter.slots)
+    queue.configure({"width": 5, "height": 5})
+
+    # Reconfiguring destroys the previous generation exactly once, then builds fresh slots.
+    assert [slot.destroys for slot in first_generation] == [1, 1]
+    assert [slot.descriptor["width"] for slot in adapter.slots[2:]] == [5, 5]
+    assert queue.available
+
+    queue.close(backend_lost=True)
+    assert not queue.available
+    assert not queue.enqueue(Surface(5, 5), 0, lambda *_args: None)
+    # A closed queue stays closed: configure is a no-op and nothing new is allocated.
+    queue.configure({"width": 6, "height": 6})
+    assert [slot.destroys for slot in adapter.slots[2:]] == [0, 0]
+    assert len(adapter.slots) == 4
+    assert queue.stats == {"accepted": 0, "dropped": 1, "completed": 0, "failed": 0}
+
+
+def test_sink_manager_close_once_on_duplicate_remove_and_reattach():
+    manager = SinkManager()
+    sink = RecordingSink()
+    remove = manager.add(sink)
+    with pytest.raises(RuntimeError, match="already registered"):
+        manager.add(sink)
+
+    remove()
+    remove()
+    assert [event[0] for event in sink.events] == ["close"]
+    assert len(manager.stats) == 0
+
+    # Re-adding a removed sink starts a fresh registration and a fresh stats entry.
+    again = manager.add(sink)
+    assert manager.stats.get(sink) == {"accepted": 0, "dropped": 0, "failed": 0}
+    manager.submit("frame", 1)
+    again()
+    assert [event[0] for event in sink.events] == ["close", "submit", "close"]
+
+
 @pytest.mark.parametrize(
     ("options", "message"),
     [

@@ -445,6 +445,170 @@ def test_lookup_4_bare_external_texture_reaches_all_media_steps():
     assert _rgba8_list(out) == [100, 120, 140, 255]
 
 
+def test_lookup_positional_key_is_used_at_step_index_zero():
+    effects = _meta()["effects"]
+    source = 'search synth\nmedia(imageSize: vec2(1, 1)).write(o0)\nrender(o0)'
+    plan = compile_dsl(source, effects)
+    assert plan["mediaSteps"] == [
+        {
+            "stepIndex": 0,
+            "op": "synth.media",
+            "textureId": "imageTex_step_0",
+            "externalTexture": "imageTex",
+        },
+    ]
+
+    # Step index 0 is falsy: the positional key must still win over the bare one.
+    out = render_dsl(
+        source,
+        width=1,
+        height=1,
+        external_textures={"imageTex_step_0": _solid(9, 8, 7), "imageTex": _solid(1, 2, 3)},
+    )
+    assert _rgba8_list(out) == [9, 8, 7, 255]
+
+
+def test_lookup_null_and_blank_candidates_fall_through_in_order():
+    effects = _meta()["effects"]
+    plan = compile_dsl('search synth\nmedia(imageSize: vec2(1, 1)).write(o0)\nrender(o0)', effects)
+    step = dict(plan["chains"][0]["steps"][0])
+    step["mediaTextureId"] = "unbound"
+    step["stateKey"] = None
+    step["stepIndex"] = 0
+
+    def run(slots):
+        return _rgba8_list(_run_effect_step(step, None, {}, slots, 1, 1, 1, 0.0))
+
+    # A None value in a higher-priority slot is "absent", not the resolved texture.
+    assert run({"unbound": None, "imageTex_step_0": _solid(9, 8, 7), "imageTex": _solid(1, 2, 3)}) == [9, 8, 7, 255]
+    # Blank and non-string state keys cannot claim the <stateKey>_<externalTexture> slot.
+    for blank in ("", 7, None):
+        step["stateKey"] = blank
+        assert run({"imageTex_step_0": _solid(9, 8, 7), "imageTex": _solid(1, 2, 3)}) == [9, 8, 7, 255]
+    # All keyed slots absent: the bare texture is the last resort.
+    step["stateKey"] = "id_photo@synth.media"
+    assert run({"imageTex": _solid(1, 2, 3)}) == [1, 2, 3, 255]
+
+
+def test_lookup_media_texture_id_requires_a_nonempty_string():
+    effects = _meta()["effects"]
+    plan = compile_dsl('search synth\nmedia(imageSize: vec2(1, 1)).write(o0)\nrender(o0)', effects)
+    step = dict(plan["chains"][0]["steps"][0])
+    step["stateKey"] = None
+    step["stepIndex"] = None
+
+    def run(slots):
+        return _rgba8_list(_run_effect_step(step, None, {}, slots, 1, 1, 1, 0.0))
+
+    # A blank or non-string mediaTextureId is not a lookup key: it must not be
+    # stringified into one ("7" is a live slot here), and the bare texture resolves.
+    for not_a_key in ("", 7, None):
+        step["mediaTextureId"] = not_a_key
+        assert run({"imageTex": _solid(1, 2, 3), "7": _solid(9, 9, 9)}) == [1, 2, 3, 255]
+    # A non-empty string id still wins over every positional and bare slot.
+    step["mediaTextureId"] = "unbound"
+    assert run({"unbound": _solid(4, 5, 6), "imageTex": _solid(1, 2, 3)}) == [4, 5, 6, 255]
+
+
+def test_keyed_and_positional_media_resolve_independently_in_one_chain():
+    source = (
+        'search synth, mixer\n'
+        'media(_id: "a", imageSize: vec2(1, 1)).write(o1)\n'
+        'media(imageSize: vec2(1, 1)).write(o2)\n'
+        'read(o1).blendMode(blendTex: read(o2), mode: add, mix: 0).write(o0)\n'
+        'render(o0)'
+    )
+    out = render_dsl(
+        source,
+        width=1,
+        height=1,
+        external_textures={
+            "id_a@synth.media_imageTex": _solid(10, 0, 0),
+            "imageTex_step_2": _solid(20, 0, 0),
+        },
+    )
+    assert _rgba8_list(out) == [30, 0, 0, 255]
+
+
+def test_lookup_camel_step_index_shadows_snake_alias_even_when_absent():
+    effects = _meta()["effects"]
+    plan = compile_dsl('search synth\nmedia(imageSize: vec2(1, 1)).write(o0)\nrender(o0)', effects)
+    step = dict(plan["chains"][0]["steps"][0])
+    step["mediaTextureId"] = None
+    step["stateKey"] = None
+    step["step_index"] = 3
+    step.pop("stepIndex", None)
+
+    def run(slots):
+        return _rgba8_list(_run_effect_step(step, None, {}, slots, 1, 1, 1, 0.0))
+
+    conds = {"imageTex_step_3": _solid(77, 88, 99), "imageTex": _solid(1, 2, 3)}
+    # Only the compiled snake alias is present: it resolves the positional key.
+    assert run(conds) == [77, 88, 99, 255]
+    # An explicit camelCase key wins over the alias even when its value is not a
+    # usable index, so the lookup falls through to the bare texture -- it must
+    # not silently resurrect the snake value and bind a different image.
+    step["stepIndex"] = None
+    assert run(conds) == [1, 2, 3, 255]
+
+
+def test_lookup_bool_step_index_never_formats_itself_into_a_key():
+    # True == 1 in Python and `f"{True}"` is "True", not "1": the bool guard, not
+    # the key spelling, is what excludes a bool. Seed the key the value formats to,
+    # so a resolver that drops the guard binds "cast" instead of falling through.
+    from noisemaker_cpu.renderer import _resolve_external_texture
+
+    for flag in (True, False):
+        assert (
+            _resolve_external_texture(
+                {"stepIndex": flag}, "imageTex", {f"imageTex_step_{flag}": "cast", "imageTex": "bare"}
+            )
+            == "bare"
+        )
+    # A non-empty-string mediaTextureId must never be numeric-coerced into a live
+    # slot: int 7 is present in the map, so a truthiness check would bind it.
+    assert _resolve_external_texture({"mediaTextureId": 7}, "imageTex", {7: "int7", "imageTex": "bare"}) == "bare"
+
+
+def test_lookup_unhashable_media_texture_id_falls_through_instead_of_raising():
+    # `.get()` on an unhashable value raises TypeError; the isinstance(str) gate
+    # must reject it first so a malformed step degrades to the bare texture.
+    from noisemaker_cpu.renderer import _resolve_external_texture
+
+    for bogus in ([1, 2], {"a": 1}, ("t",)):
+        assert _resolve_external_texture({"mediaTextureId": bogus}, "imageTex", {"imageTex": "bare"}) == "bare"
+
+
+def test_lookup_none_valued_state_key_slot_falls_through_to_positional():
+    # Presence is not binding: a <stateKey>_<externalTexture> entry holding None
+    # must not stop the lookup -- the positional key still wins. A membership-
+    # only test (`key in ext_map`) returns None here and binds nothing.
+    from noisemaker_cpu.renderer import _resolve_external_texture
+
+    assert (
+        _resolve_external_texture(
+            {"stateKey": "k", "stepIndex": 0},
+            "imageTex",
+            {"k_imageTex": None, "imageTex_step_0": "p0", "imageTex": "bare"},
+        )
+        == "p0"
+    )
+
+
+def test_lookup_blank_state_key_falls_back_to_compiled_snake_alias():
+    # `stateKey=""` is falsy but the compiled snake alias still names the element,
+    # so stateKey must be read with `or`, not an `in` presence test that stops at
+    # the empty string and skips the alias.
+    from noisemaker_cpu.renderer import _resolve_external_texture
+
+    assert (
+        _resolve_external_texture(
+            {"stateKey": "", "state_key": "k"}, "imageTex", {"k_imageTex": "sk", "imageTex": "bare"}
+        )
+        == "sk"
+    )
+
+
 def test_missing_external_texture_raises_value_error():
     source = 'search synth\nmedia(_id: "photo", imageSize: vec2(1, 1)).write(o0)\nrender(o0)'
     for ext in (
