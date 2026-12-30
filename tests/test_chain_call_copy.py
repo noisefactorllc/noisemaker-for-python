@@ -206,6 +206,28 @@ class SavedDeferredCopyTest(unittest.TestCase):
         self.assertEqual(_seeds(source), [32])
         self.assertEqual([step["kind"] for step in _steps(source)], ["effect", "write"])
 
+    def test_a_copy_straddling_the_rebind_still_draws_one_stamp(self):
+        # `d` copies before the rebind and `e` after it; the declaration saved
+        # one stamp, so both copies resolve that same draw instead of adding a
+        # second effect for the later copy. Seed 32 is the stamp `let c`
+        # reserved for `a_1`, the same one `test_copying_the_copy_of_a_chain...`
+        # observes without the straddling copy.
+        source = _card(
+            "let a = noise().noise()\nlet c = a()\nlet d = c\nlet a = noise\nlet e = c\n",
+            "e().write(o0)",
+        )
+        self.assertEqual(_seeds(source), [32])
+        self.assertEqual([step["kind"] for step in _steps(source)], ["effect", "write"])
+
+    def test_a_copy_of_a_chain_capture_under_a_null_rebind_still_errors(self):
+        # The null rebind is rejected at the let, so a copy declared after it
+        # can never quietly draw the chain the capture came from.
+        source = _card("let a = noise().noise()\nlet c = a()\nlet a = null\nlet d = c\n")
+        with self.assertRaises(DslError) as raised:
+            _steps(source)
+        self.assertIn("Cannot assign null or undefined", str(raised.exception))
+        self.assertEqual(raised.exception.code, "S004")
+
     def test_a_bare_alias_rebind_of_a_chain_callee_does_not_expand_the_chain(self):
         # `let a = noise` is a plain alias, so the copy resolves it and draws
         # the saved stamp; the chain's `blendTex: noise()` argument is not

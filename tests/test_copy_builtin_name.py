@@ -214,6 +214,33 @@ class CopiedBuiltinNameTest(unittest.TestCase):
             [("synth/noise", 83)],
         )
 
+    def test_two_copies_declared_before_the_rebind_both_keep_the_builtin(self):
+        # Both copies precede the rebind, so neither re-resolves `solid`: each
+        # draws the built-in, and the rebound partial is never constructed into
+        # their steps.
+        self.assertEqual(
+            _drawn(
+                "let c = solid()\nlet d = c\nlet e = c\nlet solid = noise()\n"
+                "d().write(o0)\ne().write(o0)"
+            ),
+            [("synth/solid", None), ("synth/solid", None)],
+        )
+
+    def test_a_rebind_to_an_undefined_name_is_still_an_error(self):
+        # A forward reference is rejected before any copy can fall back to the
+        # built-in, so rebinding the captured name to an unknown identifier
+        # cannot silently restore `synth/solid`.
+        with self.assertRaises(DslError) as raised:
+            _compile("let c = solid()\nlet solid = notAnEffect\nlet d = c\nd().write(o0)")
+        self.assertIn("Variable used before assignment", str(raised.exception))
+
+    def test_a_rebind_to_null_is_still_an_error(self):
+        # A null rebind is S004 at the let, not a silent fallback for the copy.
+        with self.assertRaises(DslError) as raised:
+            _compile("let c = solid()\nlet solid = null\nlet d = c\nd().write(o0)")
+        self.assertIn("Cannot assign null or undefined", str(raised.exception))
+        self.assertEqual(raised.exception.code, "S004")
+
     def test_an_unknown_callee_still_errors(self):
         # Unchanged from before the fix: an unknown `a` is still a compile error.
         with self.assertRaises(DslError) as raised:
