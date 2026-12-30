@@ -142,6 +142,80 @@ class DirectLetIdControlTest(unittest.TestCase):
         self.assertEqual([d["code"] for d in plan["diagnostics"]], ["S010"])
 
 
+class PartScopeSavedIdTest(unittest.TestCase):
+    """A part body charges the saved `_id:` per use of the part, not per copy."""
+
+    PART_HEAD = HEADER + "part p { let d = c\nd().write(o0) }\n"
+
+    def test_one_copy_inside_a_part_used_once_keeps_the_written_id(self):
+        source = self.PART_HEAD + 'use(p, _id: "P")\nrender(o0)\n'
+        self.assertEqual(_element_ids(source), ["q", None])
+        self.assertEqual(_seeds(source), [62])
+
+    def test_two_copies_inside_one_part_fail_s011(self):
+        source = (
+            HEADER
+            + "part p { let d = c\nlet e = c\nd().write(o0)\ne().write(o1) }\n"
+            + 'use(p, _id: "P")\nrender(o0)\n'
+        )
+        with self.assertRaises(DslError) as raised:
+            compile_dsl(source, EFFECTS)
+        self.assertEqual((raised.exception.line, raised.exception.column), (4, 16))
+
+    def test_the_same_part_used_twice_still_charges_the_one_written_id(self):
+        # Each use makes its own copy, but both copies share the single `_id:`
+        # written in the let value, so the second use must still fail S011.
+        source = self.PART_HEAD + 'use(p, _id: "P")\nuse(p, _id: "R")\nrender(o0)\n'
+        with self.assertRaises(DslError) as raised:
+            compile_dsl(source, EFFECTS)
+        self.assertIn(
+            '_id: "q" is in a \'let\' value used more than once', str(raised.exception)
+        )
+
+
+class ScopeCrossingSavedIdTest(unittest.TestCase):
+    """The one saved `_id:` is charged across the program and part scopes.
+
+    Each `use` is its own occurrence scope, but the marker belongs to the
+    saved `let` value, so a part body and the program body still share it.
+    """
+
+    def test_a_main_use_and_a_part_use_still_charge_the_one_written_id(self):
+        source = (
+            HEADER
+            + "let d = c\nd().write(o0)\n"
+            + "part p { let e = c\ne().write(o1) }\n"
+            + 'use(p, _id: "P")\nrender(o0)\n'
+        )
+        with self.assertRaises(DslError) as raised:
+            compile_dsl(source, EFFECTS)
+        self.assertEqual((raised.exception.line, raised.exception.column), (4, 16))
+
+    def test_two_parts_each_using_the_saved_call_once_fail_s011(self):
+        # Two `use`s are two scopes; both copies still charge the single `_id:`
+        # written on `c`, so the second scope's copy fails instead of being
+        # re-originated.
+        source = (
+            HEADER
+            + "part p { let d = c\nd().write(o0) }\n"
+            + "part r { let e = c\ne().write(o0) }\n"
+            + 'use(p, _id: "P")\nuse(r, _id: "R")\nrender(o0)\n'
+        )
+        with self.assertRaises(DslError) as raised:
+            compile_dsl(source, EFFECTS)
+        self.assertEqual((raised.exception.line, raised.exception.column), (4, 16))
+        self.assertIn(
+            '_id: "q" is in a \'let\' value used more than once', str(raised.exception)
+        )
+
+
+class UnusedCopyTest(unittest.TestCase):
+    def test_an_unused_copy_does_not_charge_the_written_id(self):
+        source = HEADER + "let d = c\nlet e = c\nd().write(o0)\nrender(o0)\n"
+        self.assertEqual(_element_ids(source), ["q", None])
+        self.assertEqual(_seeds(source), [93])
+
+
 class ShadowingControlTest(unittest.TestCase):
     def test_a_builtin_name_shadowed_by_a_value_still_calls_the_effect(self):
         source = (
