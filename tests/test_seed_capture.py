@@ -225,5 +225,124 @@ class DiagnosticNamesTest(unittest.TestCase):
         self.assertEqual([s["params"].get("octaves") for s in steps], [3.0])
 
 
+class CaptureBoundaryTest(unittest.TestCase):
+    """A let captures once, however many times a name appears in its arguments."""
+
+    def test_a_name_repeated_in_one_argument_list_is_captured_once(self):
+        program = _compile(
+            "let n = 3\nlet c = noise(scaleX: n, scaleY: n)\nlet n = 5",
+            "\nc().write(o0)\nrender(o0)",
+        )
+        self.assertEqual(
+            _effects(program), [("synth/noise", 83)]
+        )
+        noise = [
+            step
+            for step in _steps(program["chains"][0])
+            if step.get("effect_id") == "synth/noise"
+        ]
+        self.assertEqual(
+            [(s["params"].get("scaleX"), s["params"].get("scaleY")) for s in noise],
+            [(3.0, 3.0)],
+        )
+
+    def test_a_replacement_that_captures_its_own_name_reads_the_old_binding(self):
+        # `a` is redeclared as a blendMode whose argument captures the earlier
+        # `a()`; the capture must resolve to the first noise, not recurse.
+        program = _compile(
+            "let a = noise()\nlet c = blendMode(blendTex: a())\n"
+            "let a = blendMode(blendTex: a())",
+            "\nnoise().c().write(o0)\nrender(o0)",
+        )
+        self.assertEqual(
+            _effects(program),
+            [("synth/noise", 22), ("mixer/blendMode", None), ("synth/noise", 96)],
+        )
+        self.assertEqual(_nested(program), [[("synth/noise", 96)]])
+
+    def test_capture_through_a_bare_alias_survives_rebinding_the_alias(self):
+        # `b` copies `a`; `c` captures `b()`. Rebinding `b` afterwards must not
+        # change what `c` draws.
+        program = _compile(
+            "let a = noise()\nlet b = a\nlet c = blendMode(blendTex: b())\n"
+            "let b = perlin()",
+            "\nnoise().c().write(o0)\nrender(o0)",
+        )
+        self.assertEqual(
+            _effects(program),
+            [("synth/noise", 22), ("mixer/blendMode", None), ("synth/noise", 96)],
+        )
+        self.assertEqual(_nested(program), [[("synth/noise", 96)]])
+
+    def test_capture_inside_a_part_body_reads_the_binding_at_declaration(self):
+        source = (
+            HEADER
+            + "part layer {\n"
+            + "  let n = 3\n"
+            + "  let c = noise(scaleX: n)\n"
+            + "  let n = 5\n"
+            + "  c().write(o0)\n"
+            + "}\n"
+            + 'use(layer, _id: "one")\n'
+            + "render(o0)"
+        )
+        program = compile_dsl(source, _meta()["effects"])
+        noise = [
+            step
+            for step in _steps(program["chains"][0])
+            if step.get("effect_id") == "synth/noise"
+        ]
+        self.assertEqual([s["params"].get("scaleX") for s in noise], [3.0])
+        self.assertEqual([s["params"].get("seed") for s in noise], [87])
+
+    def test_two_distinct_captured_names_keep_their_old_values(self):
+        program = _compile(
+            "let n = 3\nlet k = 2\nlet c = noise(scaleX: n, scaleY: k)\nlet n = 5\nlet k = 7",
+            "\nc().write(o0)\nrender(o0)",
+        )
+        noise = [
+            step
+            for step in _steps(program["chains"][0])
+            if step.get("effect_id") == "synth/noise"
+        ]
+        self.assertEqual(
+            [(s["params"].get("scaleX"), s["params"].get("scaleY")) for s in noise],
+            [(3.0, 2.0)],
+        )
+
+    def test_capture_does_not_travel_through_a_value_alias(self):
+        # `m` copies `n`, but a plain value let is read where it is used, so
+        # rebinding `n` before `c` is drawn is what `c`'s argument sees.
+        program = _compile(
+            "let n = 3\nlet m = n\nlet c = noise(scaleX: m)\nlet n = 5",
+            "\nc().write(o0)\nrender(o0)",
+        )
+        noise = [
+            step
+            for step in _steps(program["chains"][0])
+            if step.get("effect_id") == "synth/noise"
+        ]
+        self.assertEqual([s["params"].get("scaleX") for s in noise], [5.0])
+
+    def test_names_inside_a_nested_subchain_argument_are_captured(self):
+        program = _compile(
+            "let n = 3\nlet k = 2\n"
+            "let c = blendMode(blendTex: noise().noise(scaleX: n, octaves: k))\n"
+            "let n = 5\nlet k = 9",
+            "\nnoise().c().write(o0)\nrender(o0)",
+        )
+        inline = [
+            step
+            for step in program["chains"][0]["steps"]
+            for chain in step.get("inlineChains") or ()
+            for step in chain["chain"]["steps"]
+            if step.get("effect_id") == "synth/noise" and "scaleX" in step["params"]
+        ]
+        self.assertEqual(
+            [(s["params"].get("scaleX"), s["params"].get("octaves")) for s in inline],
+            [(3.0, 2.0)],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
