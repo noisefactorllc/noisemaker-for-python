@@ -14,7 +14,7 @@ import re
 import sys
 
 from .error import DslError
-from .tokenizer import tokenize_dsl
+from .tokenizer import _WS, tokenize_dsl
 
 _SHADERS_VERSION_RE = re.compile(r"^1(?:\.(?:0|[1-9][0-9]*)){0,2}$")
 _MIGRATION_REV_RE = re.compile(r"^[0-9]+$")
@@ -67,6 +67,79 @@ def _location(token):
         "column": token["column"],
         "index": token["index"],
     }
+
+
+def _string_token_end(body, token):
+    """Index just past a string token's raw source text.
+
+    A string token's ``lexeme`` is its *decoded* value, so the raw span cannot
+    be measured from it. Only the termination rules matter here, and they are
+    the tokenizer's: a backslash keeps the next character verbatim (so an
+    escaped quote does not close the literal), and a triple quote closes only
+    on its own three characters. The token was already accepted, so a
+    terminator always exists.
+    """
+    index = token["index"]
+    quote = body[index]
+    if body.startswith(quote * 3, index):
+        index += 3
+        while index < len(body) and not body.startswith(quote * 3, index):
+            index += 2 if body[index] == "\\" else 1
+        return min(index + 3, len(body))
+    index += 1
+    while index < len(body) and body[index] != quote:
+        index += 2 if body[index] == "\\" else 1
+    return min(index + 1, len(body))
+
+
+def _index_location(body, index):
+    """Line/column of ``index``, with the tokenizer's line and column duties.
+
+    Columns are one-based and count every character since the last LF, so a
+    bare CR advances the column instead of resetting it, exactly as the lexer
+    reports token columns.
+    """
+    return {
+        "line": body.count("\n", 0, index) + 1,
+        "column": index - body.rfind("\n", 0, index),
+        "index": index,
+    }
+
+
+def _comment_tail_location(source, token):
+    """Where ``Expected ")"`` lands when only comments follow ``token``.
+
+    The tokenizer drops comments, so the token stream cannot point at them and
+    the tail is rescanned with the lexer's own trivia rules: ``\\s`` is
+    whitespace, ``//`` runs to the next LF (a bare CR does not end it), and
+    ``/*`` runs to its ``*/``. The scan starts at the raw end of the last token
+    the parser consumed, so no literal text is ever re-read as a comment.
+    Returns the *first* comment opener's location, or ``None`` when the tail is
+    only whitespace (the caller then keeps the ``eof`` location).
+    """
+    body = source[1:] if source[:1] == "\ufeff" else source
+    index = _string_token_end(body, token) if token["type"] == "string" else token["index"] + len(token["lexeme"])
+    length = len(body)
+    first = None
+    while index < length:
+        char = body[index]
+        if _WS.match(char):
+            index += 1
+            continue
+        if body.startswith("//", index):
+            if first is None:
+                first = index
+            while index < length and body[index] != "\n":
+                index += 1
+            continue
+        if body.startswith("/*", index):
+            if first is None:
+                first = index
+            close = body.find("*/", index + 2)
+            index = length if close < 0 else close + 2
+            continue
+        return _index_location(body, index)
+    return None if first is None else _index_location(body, first)
 
 
 def _to_number(node, loc):
@@ -137,8 +210,9 @@ def _modulo(left, right):
 
 
 class _Parser:
-    def __init__(self, tokens):
+    def __init__(self, tokens, source=""):
         self.tokens = tokens
+        self.source = source
         self.current = 0
         self._nesting_depth = 0
 
@@ -169,9 +243,17 @@ class _Parser:
         self.current += 1
         return True
 
-    def consume(self, lexeme, message=None):
+    def consume(self, lexeme, message=None, blame_trailing_comment=False):
         if not self.check(lexeme):
-            raise DslError(message or f'Expected "{lexeme}"', _location(self.peek()))
+            token = self.peek()
+            location = _location(token)
+            if blame_trailing_comment and token["type"] == "eof":
+                # A tail of only comments reports where the first one starts;
+                # any real token after them blames that token, as always.
+                blamed = _comment_tail_location(self.source, self.previous())
+                if blamed is not None:
+                    location = {"sourceName": token["sourceName"], **blamed}
+            raise DslError(message or f'Expected "{lexeme}"', location)
         token = self.tokens[self.current]
         self.current += 1
         return token
@@ -603,7 +685,10 @@ class _Parser:
                 # A trailing comma is allowed and a missing one only warns
                 # upstream, so both keep the argument loop going.
                 self.match(",")
-        self.consume(")")
+        # A `)` missing at the end of the argument list is blamed on the first
+        # trailing comment when nothing but comments follows it, and on the
+        # first non-comment token otherwise.
+        self.consume(")", blame_trailing_comment=True)
         self.consume("{")
         body = []
         # An empty body is rejected: the token after `{` must be the `.` that
@@ -904,7 +989,7 @@ def parse_dsl(source, options=None):
     if previous_limit < _PARSE_RECURSION_LIMIT:
         sys.setrecursionlimit(_PARSE_RECURSION_LIMIT)
     try:
-        return _Parser(tokenize_dsl(source, options or {})).parse_program()
+        return _Parser(tokenize_dsl(source, options or {}), source).parse_program()
     finally:
         if sys.getrecursionlimit() != previous_limit:
             sys.setrecursionlimit(previous_limit)

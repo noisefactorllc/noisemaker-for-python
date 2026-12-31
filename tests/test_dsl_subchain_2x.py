@@ -325,5 +325,203 @@ class SubchainUnclosedParenLocationTest(unittest.TestCase):
         self.assertEqual([call["name"] for call in node["body"]], ["blur"])
 
 
+def _index_position(source, index):
+    """Line/column of a character index, using the tokenizer's own duties."""
+    before = source[:index]
+    return before.count("\n") + 1, index - before.rfind("\n")
+
+
+def _after_comments(source, start):
+    """Scan ``source`` from ``start`` the way the lexer classifies trivia.
+
+    Returns ``(first_comment, trailing_token)``: the index of the first comment
+    opener, and the index of the first character that is neither whitespace nor
+    inside a comment (``None`` when the tail ends after comments). Comment
+    markers are recognised only outside ``start``.., which callers place just
+    past the last argument token, so literal text is never rescanned.
+    """
+    index, length = start, len(source)
+    first = None
+    while index < length:
+        char = source[index]
+        if char.isspace():
+            index += 1
+            continue
+        if source.startswith("//", index):
+            if first is None:
+                first = index
+            while index < length and source[index] != "\n":
+                index += 1
+            continue
+        if source.startswith("/*", index):
+            if first is None:
+                first = index
+            close = source.find("*/", index + 2)
+            index = length if close < 0 else close + 2
+            continue
+        return first, index
+    return first, None
+
+
+class SubchainUnclosedParenTrailingCommentTest(unittest.TestCase):
+    """``Expected ")"`` for a ``subchain(`` left open by only comments.
+
+    Line 1 is ``search synth`` and line 2 holds the chain, so every reported
+    position is the source's own geometry. The contract, restated: a tail of
+    nothing but whitespace and comments reports at the *first* comment opener;
+    a tail that reaches another token reports at that token; an empty or
+    whitespace-only tail keeps the ``eof`` position.
+
+    Expected positions are derived from the input by ``_after_comments``, never
+    hardcoded, so a parser that blames EOF (or a later comment) fails here.
+    """
+
+    PREFIX = 'read(o0).subchain(name: "a", id: "b"'
+    _header = "search synth\n"
+
+    def _source(self, tail, prefix=None):
+        return self._header + (prefix or self.PREFIX) + tail
+
+    def _assert_location(self, tail, prefix=None):
+        prefix = prefix or self.PREFIX
+        source = self._source(tail, prefix)
+        comment, token = _after_comments(source, len(self._header) + len(prefix))
+        if token is not None:
+            expected, why = token, "the first non-comment token"
+        elif comment is not None:
+            expected, why = comment, "the first trailing comment opener"
+        else:
+            expected, why = len(source), "the eof position"
+        error = _raw_raises(source)
+        self.assertEqual(
+            (error.line, error.column),
+            _index_position(source, expected),
+            "expected blame at %s for tail %r" % (why, tail),
+        )
+        self.assertEqual(
+            str(error),
+            '<dsl>:%d:%d: Expected ")"' % _index_position(source, expected),
+        )
+        return source, error, comment, token
+
+    def test_bare_eof_reports_the_eof_position(self):
+        source, error, comment, token = self._assert_location("")
+        self.assertIsNone(comment)
+        self.assertIsNone(token)
+        self.assertEqual((error.line, error.column), _end_position(source))
+
+    def test_whitespace_only_tail_reports_the_eof_position(self):
+        source, error, _, _ = self._assert_location("   ")
+        self.assertEqual((error.line, error.column), _end_position(source))
+
+    def test_line_comment_at_eof_reports_its_opener(self):
+        source, error, comment, token = self._assert_location(" // tail")
+        self.assertIsNone(token)
+        self.assertEqual((error.line, error.column), _position(source, "// tail"))
+        self.assertEqual((error.line, error.column), (2, 38))
+        self.assertNotEqual((error.line, error.column), _end_position(source))
+
+    def test_line_comment_before_final_newline_reports_its_opener(self):
+        source, error, _, _ = self._assert_location(" // tail\n")
+        self.assertEqual((error.line, error.column), (2, 38))
+        self.assertNotEqual((error.line, error.column), _end_position(source))
+        self.assertEqual(_end_position(source), (3, 1))
+
+    def test_block_comment_at_eof_reports_its_opener(self):
+        source, error, _, _ = self._assert_location(" /* tail */")
+        self.assertEqual((error.line, error.column), _position(source, "/* tail */"))
+        self.assertEqual((error.line, error.column), (2, 38))
+        self.assertNotEqual((error.line, error.column), _end_position(source))
+
+    def test_two_block_comments_reports_the_first(self):
+        source, error, _, _ = self._assert_location(" /*a*/ /*b*/")
+        self.assertEqual((error.line, error.column), _position(source, "/*a*/"))
+        self.assertNotEqual((error.line, error.column), _position(source, "/*b*/"))
+
+    def test_two_line_comments_across_a_newline_report_the_first(self):
+        source, error, _, _ = self._assert_location(" // a\n// b")
+        self.assertEqual((error.line, error.column), _position(source, "// a"))
+        self.assertEqual((error.line, error.column), (2, 38))
+        self.assertEqual(_position(source, "// b"), (3, 1))
+        self.assertNotEqual((error.line, error.column), _position(source, "// b"))
+
+    def test_three_mixed_comments_report_the_first(self):
+        for tail, first, later in (
+            (" // a\n/*b*/ /*c*/", "// a", "/*b*/"),
+            (" /*a*/ // b\n// c", "/*a*/", "// c"),
+            (" /*a*/\n\n/*b*/", "/*a*/", "/*b*/"),
+        ):
+            with self.subTest(tail=tail):
+                source, error, _, _ = self._assert_location(tail)
+                self.assertEqual((error.line, error.column), _position(source, first))
+                self.assertNotEqual((error.line, error.column), _position(source, later))
+
+    def test_comments_then_body_blame_the_brace(self):
+        for tail in (" /*a*/ // b\n{ .blur() }", " // a\n/*b*/ /*c*/ { .blur() }"):
+            with self.subTest(tail=tail):
+                source, error, comment, token = self._assert_location(tail)
+                self.assertIsNotNone(comment)
+                self.assertEqual((error.line, error.column), _position(source, "{"))
+                self.assertEqual(str(error), '<dsl>:%d:%d: Expected ")"'
+                                 % _position(source, "{"))
+
+    def test_line_comment_after_a_positional_argument(self):
+        source, error, _, _ = self._assert_location(
+            " // tail", prefix='read(o0).subchain("n"')
+        self.assertEqual((error.line, error.column), _position(source, "// tail"))
+        self.assertEqual((error.line, error.column), (2, 23))
+
+    def test_marker_inside_a_literal_is_not_the_blamed_comment(self):
+        for prefix, literal_marker, opener in (
+            ('read(o0).subchain(name: "a//b", id: "c"', "//b", "// c"),
+            ('read(o0).subchain(name: "a/*x*/b", id: "c"', "/*x*/", "/* c */"),
+        ):
+            with self.subTest(prefix=prefix):
+                source, error, _, _ = self._assert_location(" " + opener, prefix=prefix)
+                self.assertEqual((error.line, error.column), _position(source, opener))
+                # The marker spelled inside the literal is not a comment, so it
+                # is never the blamed position even though it comes first.
+                self.assertLess(source.index(literal_marker), source.index(opener))
+                self.assertNotEqual((error.line, error.column),
+                                    _position(source, literal_marker))
+
+    def test_string_literal_ending_in_a_continuation_before_the_comment(self):
+        # The last argument's literal ends with a backslash-CRLF continuation,
+        # so the argument tokens' raw span is longer than the decoded value.
+        # The scanner must start past the literal's real terminator and still
+        # blame the `//` opener, not the eof after it.
+        prefix = 'read(o0).subchain(name: "a", id: "b\\\r\nc"'
+        source, error, comment, token = self._assert_location(" // tail", prefix=prefix)
+        self.assertIsNone(token)
+        # The continuation's CRLF puts the comment on line 3, column 4.
+        self.assertEqual((error.line, error.column), _position(source, "// tail"))
+        self.assertEqual((error.line, error.column), (3, 4))
+        self.assertNotEqual((error.line, error.column), _end_position(source))
+
+    def test_bare_cr_inside_a_line_comment_does_not_end_it(self):
+        # The lexer ends `//` only at a LF, so a bare CR keeps `{ .blur() }`
+        # inside the comment: there is no brace token, and the blame is the
+        # comment opener rather than a token on the "next" line.
+        source, error, comment, token = self._assert_location(" // a\r{ .blur() }")
+        self.assertIsNone(token)
+        self.assertIsNotNone(comment)
+        self.assertEqual((error.line, error.column), _position(source, "// a"))
+        self.assertEqual((error.line, error.column), (2, 38))
+        self.assertNotEqual((error.line, error.column), _position(source, "{"))
+        # The LF-only control does end the comment, so the brace is blamed.
+        lf_source, lf_error, _, lf_token = self._assert_location(" // a\n{ .blur() }")
+        self.assertIsNotNone(lf_token)
+        self.assertEqual((lf_error.line, lf_error.column), (3, 1))
+
+    def test_closed_paren_with_trailing_comments_still_parses(self):
+        for tail in (" // tail\n{ .blur() }", " /*a*/ /*b*/ { .blur() }",
+                     " { .blur() } // tail", " { .blur() } /* t */",
+                     " // a\n// b\n{ .blur() }"):
+            with self.subTest(tail=tail):
+                node = _subchain('read(o0).subchain(name: "a", id: "b")' + tail)
+                self.assertEqual((node["name"], node["id"]), ("a", "b"))
+                self.assertEqual([call["name"] for call in node["body"]], ["blur"])
+
+
 if __name__ == "__main__":
     unittest.main()
