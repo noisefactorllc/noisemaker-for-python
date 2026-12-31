@@ -19,6 +19,17 @@ from .tokenizer import _WS, tokenize_dsl
 _SHADERS_VERSION_RE = re.compile(r"^1(?:\.(?:0|[1-9][0-9]*)){0,2}$")
 _MIGRATION_REV_RE = re.compile(r"^[0-9]+$")
 _MAX_MIGRATION_REV = 4294967295
+# Longest decimal rendering of any integer this parser converts back from
+# digits: `_MAX_MIGRATION_REV` has 10 digits. A run with more significant
+# digits than this is out of range for every caller, so the guard never needs
+# int(): the host's string-conversion budget (sys.get_int_max_str_digits, which
+# a host may lower below the 4300 default) cannot be tripped.
+_MAX_SIGNIFICANT_DIGITS = len(str(_MAX_MIGRATION_REV))
+# Longest digit run a surface reference may carry at all. This is the existing
+# contract, not a conversion detail: a padded run longer than this is rejected
+# like any other non-canonical target (tests/test_expander_target_validation.py
+# pins `o0` + 4998 zeros as invalid), so it is checked before the value is.
+_MAX_SURFACE_REF_DIGITS = 4300
 # Canonical 2.x parser value-nesting budget. Parenthesised groups, array
 # literals and chained unary operators all recurse through the value grammar,
 # so a hostile program could otherwise drive the interpreter into an
@@ -90,6 +101,23 @@ def _string_token_end(body, token):
     while index < len(body) and body[index] != quote:
         index += 2 if body[index] == "\\" else 1
     return min(index + 1, len(body))
+
+
+def _digits_to_int(digits):
+    """Convert an all-ASCII-digit run, or return None when it cannot be in range.
+
+    Strips leading zeros first, so a padded run of any length shrinks to its
+    significant digits and stays cheap. A run with more than
+    ``_MAX_SIGNIFICANT_DIGITS`` significant digits is larger than every value
+    this module converts, so ``None`` is returned without calling ``int()``:
+    that keeps the guard independent of sys.get_int_max_str_digits().
+    """
+    significant = digits.lstrip("0")
+    if not significant:
+        return 0
+    if len(significant) > _MAX_SIGNIFICANT_DIGITS:
+        return None
+    return int(significant)
 
 
 def _index_location(body, index):
@@ -355,11 +383,12 @@ class _Parser:
                 "P013",
             )
         value = self.peek()
-        if (
-            value["type"] != "number"
-            or not _MIGRATION_REV_RE.match(value["lexeme"])
-            or not (1 <= int(value["lexeme"]) <= _MAX_MIGRATION_REV)
-        ):
+        revision = (
+            _digits_to_int(value["lexeme"])
+            if value["type"] == "number" and _MIGRATION_REV_RE.match(value["lexeme"])
+            else None
+        )
+        if revision is None or not (1 <= revision <= _MAX_MIGRATION_REV):
             raise DslError(
                 "The migration revision must be a whole number from 1 to 4294967295",
                 _location(value),
@@ -368,7 +397,7 @@ class _Parser:
         self.current += 1
         while self.match(";"):
             continue
-        return {"value": int(value["lexeme"]), "loc": _location(start)}
+        return {"value": revision, "loc": _location(start)}
 
     def parse_shaders_pragma(self, ast):
         start = self.peek()
@@ -970,13 +999,16 @@ class _Parser:
             raise DslError("Expected surface reference", _location(token))
         self.current += 1
         digits = token["lexeme"][1:]
-        # A digit run longer than the interpreter's int() string-conversion
-        # limit would raise a bare ValueError out of the parser; keep every DSL
-        # failure a located DslError.
-        if len(digits) > 4300:
+        # Two separate duties share this guard. A digit run longer than the
+        # interpreter's int() string-conversion limit would raise a bare
+        # ValueError out of the parser, so every DSL failure stays a located
+        # DslError. The same cap is the pre-existing surface-reference contract:
+        # an over-long zero-padded run is a non-canonical target and is
+        # rejected, never quietly canonicalised to o0.
+        if len(digits) > _MAX_SURFACE_REF_DIGITS:
             raise DslError("Surface reference must be o0 through o7", _location(token))
-        index = int(digits)
-        if index < 0 or index > 7:
+        index = _digits_to_int(digits)
+        if index is None or index < 0 or index > 7:
             raise DslError("Surface reference must be o0 through o7", _location(token))
         return {"kind": "surface", "name": token["lexeme"], "loc": _location(token)}
 
