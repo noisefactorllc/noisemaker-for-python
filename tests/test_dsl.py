@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from noisemaker_cpu.dsl import compiler, DslError, compile_dsl, parse_dsl, tokenize_dsl
-from noisemaker_cpu.renderer import _meta, render_dsl, render_effect
+from noisemaker_cpu.renderer import _meta, ParameterRangeError, render_dsl, render_effect
 
 
 def _effects():
@@ -431,6 +431,29 @@ def test_cpu_sync_zero_iteration_volume_io_retains_typed_empty_volume():
     )
     result = render_dsl(source, width=3, height=2)
     assert (result.width, result.height) == (3, 2)
+
+
+def test_cpu_sync_nonpositive_volume_size_keeps_the_atlas_invariant():
+    """volumeSize below 1 allocates a clamped 1x1 atlas (textureDimension clamps
+    both axes to a positive extent), so the generator's own atlas-shape check
+    must compare against that clamp. Comparing against the raw parameter raised
+    a bogus internal "expected 0x0, received 1x1" for volumeSize 0 and
+    "expected 1x1, received 1x9" for -3."""
+    for volume_size in ("0", "-1", "0.0", "0.5", "-3"):
+        source = (
+            f"search synth3d, render; noise3d(volumeSize: {volume_size}).write3d(vol0, geo0); "
+            "read3d(vol0, geo0).render3d().write(o0)"
+        )
+        result = render_dsl(source, width=3, height=2)
+        assert (result.width, result.height) == (3, 2)
+
+    smallest = render_dsl(
+        "search synth3d, render; noise3d(volumeSize: 1).write3d(vol0, geo0); "
+        "read3d(vol0, geo0).render3d().write(o0)",
+        width=3,
+        height=2,
+    )
+    assert (smallest.width, smallest.height) == (3, 2)
 
 
 def test_dsl_resolves_a_deprecated_param_alias():

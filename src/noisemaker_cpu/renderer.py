@@ -613,7 +613,19 @@ def _size_component(spec, params, full_size, resources=None, axis="width"):
                 if "multiply" in spec:
                     value *= spec["multiply"]
                 if "power" in spec:
-                    value = float(value) ** spec["power"]
+                    # Volume atlases stack volumeSize slices: width is the slice
+                    # edge, height its square. Exponentiating the raw value
+                    # squared away the sign of a negative size (`(-3) ** 2 == 9`)
+                    # while the width axis clamped to 1, so the atlas came out
+                    # 1x9 and contradicted the `height == width ** 2` invariant
+                    # `_inherit_volume_size` enforces on the way back in. Clamp
+                    # the base first so a clamped size stays cubic.
+                    value = (
+                        _positive_extent(
+                            value, axis, f"{axis} from param '{spec['param']}'", round_half=True
+                        )
+                        ** spec["power"]
+                    )
             except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(
                     f"{axis} dimension from param '{spec['param']}' is not a finite number"
@@ -1070,8 +1082,17 @@ def _render_effect_once(
     if is_volume_domain and volume is None and domain != "volume-renderer":
         raise ValueError(f"{effect_id} did not produce outputTex3d")
     if volume is not None and domain in {"volume-generator", "volume-filter"}:
-        expected_width = volume_size
-        expected_height = volume_size**2
+        # Allocate exactly what textureDimension does: both atlas axes clamp to
+        # a positive extent (`_positive_extent`), so a volumeSize below 1 still
+        # yields a 1x1 atlas. Comparing against the raw parameter instead raised
+        # a bogus internal "expected 0x0, received 1x1" mismatch for volumeSize
+        # 0 or -1, i.e. the invariant disagreed with the atlas it describes.
+        # The clamped slice edge is also the base of the stacked height axis, so
+        # a non-positive size stays cubic (1x1) instead of clamping one axis and
+        # squaring the other into 1x9.
+        slice_edge = max(1, int(volume_size))
+        expected_width = slice_edge
+        expected_height = slice_edge**2
         if volume.width != expected_width or volume.height != expected_height:
             raise ValueError(
                 f"{effect_id} volume atlas expected {expected_width}x{expected_height}, "
