@@ -233,9 +233,13 @@ def fetch_manifest(version: str = CDN_VERSION) -> dict:
 _GLSL_PROGRAM_RE = re.compile(r"(\w+)\s*:\s*\{\s*glsl\s*:\s*`")
 
 
-def _skip_string(text: str, i: int) -> int:
-    """`text[i]` is a quote character (', ", or `); return the index just
-    past the matching close, honoring backslash escapes."""
+def _scan_string(text: str, i: int) -> tuple[int, bool]:
+    """`text[i]` is a quote character (', ", or `); return `(end, terminated)`
+    where `end` is the index just past the matching close (or `len(text)` when
+    the literal runs to end-of-text) and `terminated` says whether a close was
+    actually found. Honoring backslash escapes means a literal ending in one
+    leaves the scan at `len(text)`; `end` is clamped so callers can slice with
+    it without going past the text."""
     quote = text[i]
     i += 1
     n = len(text)
@@ -245,9 +249,16 @@ def _skip_string(text: str, i: int) -> int:
             i += 2
             continue
         if c == quote:
-            return i + 1
+            return i + 1, True
         i += 1
-    return i  # unterminated -- treat end-of-text as the boundary
+    return n, False
+
+
+def _skip_string(text: str, i: int) -> int:
+    """`text[i]` is a quote character (', ", or `); return the index just
+    past the matching close, or `len(text)` if the literal is unterminated
+    (never one past the text, even when the last character is a backslash)."""
+    return _scan_string(text, i)[0]
 
 
 def _extract_balanced(text: str, start: int) -> str:
@@ -302,13 +313,30 @@ def _normalize_js_literals(text: str) -> str:
     return "".join(out)
 
 
+_NUMBER_TOKEN_RE = re.compile(
+    r"""
+    0[xX][0-9a-fA-F]+            # hex integer
+  | 0[bB][01]+                  # binary integer
+  | 0[oO][0-7]+                 # octal integer
+  | (?:\d+(?:\.\d*)?|\.\d+)     # decimal, with optional fraction
+    (?:[eE][+-]?\d+)?           # optional exponent (digits required)
+  | (?:\+|-)??Infinity           # json5 infinities
+  | NaN                         # json5 not-a-number
+    """,
+    re.VERBOSE,
+)
+
+
 def _sanitize_bare_identifiers(text: str) -> str:
     """Replace value-position bare identifiers with 0 so json5 can parse an
     object whose UI-metadata fields reference minified module-scope constants
     (e.g. `max: s`, `step: e`). Keys (identifier followed by `:`) and
     true/false/null are preserved; string/template contents are never touched.
-    The rendering-relevant fields (type/default/uniform/define/texture/choices/
-    enum) are string/number/object literals and are unaffected."""
+    Number tokens are copied whole, so `1e5`, `5e-4`, `0x1E`, `0b101` and
+    `Infinity`/`NaN` never have their exponent or hex digits mistaken for a
+    bare identifier. The rendering-relevant fields (type/default/uniform/
+    define/texture/choices/enum) are string/number/object literals and are
+    unaffected."""
     out: list[str] = []
     i, n = 0, len(text)
     while i < n:
@@ -318,13 +346,11 @@ def _sanitize_bare_identifiers(text: str) -> str:
             i = _skip_string(text, i)
             out.append(text[start:i])
             continue
-        if c in "eE" and i > 0 and (text[i - 1].isdigit() or text[i - 1] == "."):
-            exponent_digit = i + 1
-            if exponent_digit < n and text[exponent_digit] in "+-":
-                exponent_digit += 1
-            if exponent_digit < n and text[exponent_digit].isdigit():
-                out.append(c)
-                i += 1
+        if c.isdigit() or (c == "." and i + 1 < n and text[i + 1].isdigit()) or text.startswith(("Infinity", "NaN"), i):
+            m = _NUMBER_TOKEN_RE.match(text, i)
+            if m and (m.end() >= n or not (text[m.end()].isalnum() or text[m.end()] in "_$")):
+                out.append(m.group(0))
+                i = m.end()
                 continue
         if c.isalpha() or c in "_$":
             j = i
@@ -485,8 +511,11 @@ def _extract_programs(bundle: str) -> dict[str, str]:
     for m in _GLSL_PROGRAM_RE.finditer(bundle):
         program = m.group(1)
         backtick_start = m.end() - 1
-        end = _skip_string(bundle, backtick_start)
-        programs[program] = bundle[backtick_start + 1 : end - 1]
+        end, terminated = _scan_string(bundle, backtick_start)
+        # Drop the closing backtick only when one was actually found; an
+        # unterminated template runs to the end of the bundle and keeps every
+        # character of its source.
+        programs[program] = bundle[backtick_start + 1 : end - 1 if terminated else end]
     return programs
 
 
