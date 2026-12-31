@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
-from noisemaker_cpu.external_input import MidiState  # noqa: E402
+from noisemaker_cpu.external_input import MidiState, parse_obj  # noqa: E402
 
 
 class MidiMessageRoutingTest(unittest.TestCase):
@@ -192,6 +192,55 @@ class MidiMessageRoutingTest(unittest.TestCase):
         self.assertEqual(state.handle_message(None), 0)
         self.assertEqual(state.handle_message([]), 0)
         self.assertEqual(int(state.note_grid.sum()), 0)
+
+
+class MeshParsingEdgeCaseTest(unittest.TestCase):
+    def test_non_numeric_face_component_degrades_to_the_fallback_vertex(self):
+        """``parseInt("a")`` is NaN upstream and ``NaN - 1`` fails the ``>= 0``
+        guard, so a non-numeric vertex reference takes the fallback vertex
+        instead of raising out of the parser."""
+        mesh = parse_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf a/1/1 b/2/2 c/3/3\n")
+        self.assertEqual(mesh["vertexCount"], 3)
+        self.assertEqual(mesh["positions"].tolist(), [0.0] * 9)
+
+    def test_partial_face_component_keeps_its_numeric_prefix(self):
+        """``parseInt`` reads the leading integer, so a numeric vertex reference
+        survives while the non-numeric uv/normal references fall back."""
+        mesh = parse_obj(
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.5 0.25\nvn 2 3 4\nf 1/1/1 2/x/2 3/y/3\n"
+        )
+        self.assertEqual(mesh["vertexCount"], 3)
+        # Reversed winding: the fan emits v1, v3, v2.
+        self.assertEqual(
+            mesh["positions"].tolist(), [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0]
+        )
+        self.assertEqual(mesh["uvs"].tolist(), [0.5, 0.25, 0.0, 0.0, 0.0, 0.0])
+        self.assertEqual(mesh["normals"].tolist(), [2.0, 3.0, 4.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0])
+
+    def test_truncated_vertex_line_zero_fills_the_missing_coordinates(self):
+        """``v 1 2`` has no third coordinate; ``parseFloat(undefined)`` is NaN
+        upstream, so the port keeps it at 0.0 instead of raising IndexError."""
+        mesh = parse_obj("v 1 2\nv 3 4 5\nv 1 2 3\nf 1 2 3\n")
+        self.assertEqual(mesh["vertexCount"], 3)
+        self.assertEqual(
+            mesh["positions"].tolist(), [1.0, 2.0, 0.0, 1.0, 2.0, 3.0, 3.0, 4.0, 5.0]
+        )
+
+    def test_truncated_texture_coordinate_line_defaults_the_missing_component(self):
+        mesh = parse_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.5\nf 1/1 2/1 3/1\n")
+        self.assertEqual(mesh["uvs"].tolist(), [0.5, 0.0] * 3)
+
+    def test_face_without_any_reference_still_uses_the_fallback_vertex(self):
+        mesh = parse_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf / / /\n")
+        self.assertEqual(mesh["vertexCount"], 3)
+        self.assertEqual(mesh["positions"].tolist(), [0.0] * 9)
+
+    def test_negative_face_index_is_still_the_fallback_vertex(self):
+        """OBJ relative (negative) indices are unsupported upstream: the ``>= 0``
+        guard sends them to the fallback, which the prefix parser must preserve."""
+        mesh = parse_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf -1 -2 -3\n")
+        self.assertEqual(mesh["vertexCount"], 3)
+        self.assertEqual(mesh["positions"].tolist(), [0.0] * 9)
 
 
 if __name__ == "__main__":

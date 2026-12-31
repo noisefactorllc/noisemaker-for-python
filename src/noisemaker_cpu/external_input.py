@@ -245,6 +245,34 @@ def _parse_float(text: str) -> float:
         return 0.0
 
 
+def _component(parts: list[str], index: int) -> float:
+    """Read one coordinate of a ``v``/``vn``/``vt`` line, defaulting to 0.0.
+
+    A truncated line (``v 1 2``) leaves the remaining components undefined
+    upstream, where ``parseFloat(undefined)`` is NaN; the port keeps the missing
+    coordinate at 0.0 rather than raising IndexError.
+    """
+    if index >= len(parts):
+        return 0.0
+    return _parse_float(parts[index])
+
+
+def _parse_index(text: str) -> int:
+    """JS parseInt semantics for one OBJ face index component.
+
+    ``parseInt`` reads a leading signed decimal prefix and yields NaN when there
+    is none. The upstream parser subtracts 1 from that value, so an empty or
+    non-numeric component fails every ``0 <= idx`` range test and lands on the
+    same fallback vertex a negative index already does. Returning -1 before the
+    subtraction keeps malformed face lines in the fallback path instead of
+    raising out of the parser.
+    """
+    match = re.match(r"\s*([+-]?\d+)", text)
+    if not match:
+        return -1
+    return int(match.group(1), 10)
+
+
 def parse_obj(obj_text: str) -> dict:
     """Parse Wavefront OBJ text into de-indexed triangle-soup vertex data.
 
@@ -282,34 +310,26 @@ def parse_obj(obj_text: str) -> dict:
         cmd = parts[0]
         if cmd == "v":
             raw_positions.append(
-                [
-                    _parse_float(parts[1]),
-                    _parse_float(parts[2]),
-                    _parse_float(parts[3]),
-                ]
+                [_component(parts, 1), _component(parts, 2), _component(parts, 3)]
             )
         elif cmd == "vn":
             raw_normals.append(
-                [
-                    _parse_float(parts[1]),
-                    _parse_float(parts[2]),
-                    _parse_float(parts[3]),
-                ]
+                [_component(parts, 1), _component(parts, 2), _component(parts, 3)]
             )
         elif cmd == "vt":
             raw_uvs.append(
-                [
-                    _parse_float(parts[1]),
-                    _parse_float(parts[2]),
-                ]
+                [_component(parts, 1), _component(parts, 2)]
             )
         elif cmd == "f":
             face_verts = []
             for i in range(1, len(parts)):
                 indices = parts[i].split("/")
-                v_idx = int(indices[0], 10) - 1
-                vt_idx = int(indices[1], 10) - 1 if len(indices) > 1 and indices[1] else -1
-                vn_idx = int(indices[2], 10) - 1 if len(indices) > 2 and indices[2] else -1
+                # `parseInt` semantics: an absent or non-numeric component is NaN,
+                # and `NaN - 1` fails the `0 <= idx` tests in `add_vertex` just like
+                # -1, so it degrades to the fallback vertex instead of raising.
+                v_idx = _parse_index(indices[0]) - 1
+                vt_idx = _parse_index(indices[1]) - 1 if len(indices) > 1 and indices[1] else -1
+                vn_idx = _parse_index(indices[2]) - 1 if len(indices) > 2 and indices[2] else -1
                 face_verts.append({"vIdx": v_idx, "vtIdx": vt_idx, "vnIdx": vn_idx})
             # Fan triangulation, reversed winding: OBJ CW to OpenGL CCW.
             for i in range(1, len(face_verts) - 1):
