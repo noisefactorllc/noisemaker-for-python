@@ -308,6 +308,14 @@ def resolve_automation_uniform(value, normalized_time, spec):
         return value
     resolved = evaluate_automation(value, normalized_time, spec)
     if spec is not None and spec.get("type") == "int":
+        # An oscillator can legitimately resolve to NaN/inf (a huge literal
+        # `speed` overflows the fdlibm argument reduction, e.g. sine speed
+        # 1e308 at t=0.5). The int consumer must refuse it with the same
+        # finite-number TypeError `coerce_discrete_int` raises for a literal,
+        # rather than leaking math.floor's ValueError ('cannot convert float
+        # NaN to integer') out of _js_round.
+        if not math.isfinite(resolved):
+            raise TypeError("Automation value for an integer parameter must be a finite number")
         return _js_round(resolved)
     return resolved
 

@@ -165,6 +165,100 @@ def test_a_binding_can_hold_an_osc_value_for_reuse_across_steps():
     assert np.array_equal(_rgba8(bound), _rgba8(numeric))
 
 
+@pytest.mark.parametrize("time", [0.5, 1.0, 2.0])
+def test_int_consumer_refuses_a_nonfinite_automation_result_as_a_type_error(time):
+    # A sine oscillator with an overflowing literal speed overflows the fdlibm
+    # argument reduction and resolves to NaN at these times; evaluate_automation
+    # keeps its unit contract and nothing clamps speed. Before this guard
+    # resolve_automation_uniform handed the NaN straight to _js_round, leaking
+    # ValueError('cannot convert float NaN to integer') out of the DSL's integer
+    # path, while every literal nonfinite value already raised TypeError from
+    # coerce_discrete_int. Both spellings of "unusable" must agree.
+    automation = {
+        "type": "Oscillator", "oscType": 0, "min": 0, "max": 1, "speed": 1e308, "offset": 0, "seed": 1,
+    }
+    assert not math.isfinite(evaluate_automation(automation, time))
+    with pytest.raises(TypeError, match="finite"):
+        resolve_automation_uniform(automation, time, {"type": "int", "default": 0})
+    # The same refusal on the observable end-to-end path: an int consumer
+    # (invert.mode) driven by the overflowing-speed oscillator.
+    with pytest.raises(TypeError, match="finite"):
+        render_dsl(
+            "search synth, filter\nnoise().invert(mode: osc(type: sine, speed: 1e308)).write(o0)\nrender(o0)",
+            width=2, height=1, time=time,
+        )
+
+
+@pytest.mark.parametrize(
+    ("label", "oscillator"),
+    [
+        # Clamps are not applied to `speed`, and a range wider than the axis
+        # range pushes the resolved value past float64: min -1e308 forces every
+        # sample to +inf, the reversed range to -inf.
+        ("inf", {"min": -1e308, "max": 1e308, "speed": 1}),
+        ("-inf", {"min": 1e308, "max": -1e308, "speed": 1}),
+    ],
+)
+def test_int_consumer_refuses_an_infinite_automation_result_the_same_way(label, oscillator):
+    # The guard's other half: _js_round raises OverflowError ('cannot convert
+    # float infinity to integer'), a different exception type and message from
+    # the NaN ValueError the case above covers. An int consumer must surface
+    # the one finite-number TypeError for both, so assert the inf spelling and
+    # not just NaN.
+    automation = {
+        "type": "Oscillator", "oscType": 0, "offset": 0, "seed": 1, **oscillator,
+    }
+    resolved = evaluate_automation(automation, 0.5)
+    assert not math.isfinite(resolved), f"{label}: expected a nonfinite resolve, got {resolved!r}"
+    with pytest.raises(TypeError, match="finite"):
+        resolve_automation_uniform(automation, 0.5, {"type": "int", "default": 0})
+
+
+@pytest.mark.parametrize("time", [0.5, 1.0])
+def test_float_consumer_without_range_reports_nonfinite_instead_of_returning_nan(time):
+    # The float consumers take the other branch of resolve_automation_uniform:
+    # no spec at all means "resolve unscaled", where the nonfinite guard above
+    # cannot see the result. `threshold.level` declares no min/max, so
+    # _automation_param_spec yields None and the NaN leaves here untouched to
+    # be refused one layer down by renderer._coerce. Without that refusal a NaN
+    # level reaches the kernel and the whole frame is nonfinite.
+    automation = {
+        "type": "Oscillator", "oscType": 0, "min": 0, "max": 1, "speed": 1e308, "offset": 0, "seed": 1,
+    }
+    assert not math.isfinite(evaluate_automation(automation, time))
+    assert math.isnan(resolve_automation_uniform(automation, time, None))
+
+    source = (
+        "search synth, filter\n"
+        "noise().threshold(level: osc(type: sine, speed: 1e308)).write(o0)\nrender(o0)"
+    )
+    with pytest.raises(TypeError, match="finite"):
+        render_dsl(source, width=2, height=1, time=time)
+
+
+@pytest.mark.parametrize("time", [0.5, 1.0])
+def test_bound_vector_component_keeps_a_nonfinite_value_but_renders_finite(time):
+    # A bound (heterogeneous) vec4 mixes one automation component with plain
+    # numbers. Its resolve path never applies the int guard, so an overflowing
+    # component stays NaN in the resolved params -- deliberately, since the
+    # consumer normalizes each component to the declared 0..1 range. Pin both
+    # halves so a future change cannot "fix" the NaN into a silent 0.0 instead
+    # of the declared range, which would move the rendered pixels.
+    automation = {
+        "type": "Oscillator", "oscType": 0, "min": 0, "max": 1, "speed": 1e308, "offset": 0, "seed": 1,
+    }
+    resolved = resolve_automation_uniform([automation, 0, 1, 1], time, None)
+    assert resolved[1:] == [0, 1, 1]
+    assert math.isnan(resolved[0])
+
+    source = (
+        "search synth\n"
+        "noise().remap(zone0_bounds: [osc(type: sine, speed: 1e308), 0, 1, 1]).write(o0)\nrender(o0)"
+    )
+    surface = render_dsl(source, width=2, height=2, time=time)
+    assert np.all(np.isfinite(surface.data))
+
+
 @pytest.mark.parametrize("call", ["midi(channel: 1, min: 0.8)", "audio(band: audioBand.low, min: 0.8)"])
 @pytest.mark.parametrize("binding", [False, True])
 def test_realtime_input_warns_and_keeps_the_offline_default(call, binding, capsys):

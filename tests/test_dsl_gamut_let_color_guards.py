@@ -140,59 +140,207 @@ def test_let_effect_partial_and_chain_work_as_surface_parameters():
 
 
 @pytest.mark.parametrize(
-    ("source", "expected_color", "expected_rgba", "expect_s002"),
+    ("source", "expected_color", "expected_rgba", "expect_s002", "expected_messages"),
     [
-        ("search synth\nsolid(color: .5).write(o0)\nrender(o0)\n", [0.5, 0.5, 0.5], [128, 128, 128, 255], True),
+        # Inline folded literals (0/0, 1/0) are still array *literals* at repair
+        # time, so they take the mat3/color early default and keep only the
+        # whole declared default -- one S002 per offending element naming it.
+        (
+            "search synth\nsolid(color: vec4(0 / 0, 1, 1, 1)).write(o0)\nrender(o0)\n",
+            [0.5, 0.5, 0.5],
+            [128, 128, 128, 255],
+            True,
+            ["Array element nan must be finite for 'color' in solid()"],
+        ),
+        (
+            "search synth\nsolid(color: vec4(1 / 0, 1, 1, 1)).write(o0)\nrender(o0)\n",
+            [0.5, 0.5, 0.5],
+            [128, 128, 128, 255],
+            True,
+            ["Array element inf must be finite for 'color' in solid()"],
+        ),
+        # A bound width-4 vec4 is *not* cloned away here: `solid.color` declares
+        # a 3-element default, so the matching_vector branch repairs the whole
+        # value to the declared neutral default -- the same observable result as
+        # the inline spelling, reached through the "Argument out of range" arm.
+        (
+            "search synth\nlet c = vec4(1 / 0, 1, 1, 1)\nsolid(color: c).write(o0)\nrender(o0)\n",
+            [0.5, 0.5, 0.5],
+            [128, 128, 128, 255],
+            True,
+            ["Argument out of range for 'color' in solid()"],
+        ),
+        # A *list* bound through let keeps the literal-normalization path, which
+        # zeroes the component silently -- no S002 at all -- unlike `vec4(...)`.
+        (
+            "search synth\nlet c = [1 / 0, 1, 1, 1]\nsolid(color: c).write(o0)\nrender(o0)\n",
+            [0, 1.0, 1.0, 1.0],
+            [0, 255, 255, 255],
+            False,
+            [],
+        ),
+        (
+            "search synth\nsolid(color: .5).write(o0)\nrender(o0)\n",
+            [0.5, 0.5, 0.5],
+            [128, 128, 128, 255],
+            True,
+            ["Argument out of range for 'color' in solid()"],
+        ),
         (
             "search synth\nsolid(color: vec2(1, 0)).write(o0)\nrender(o0)\n",
             [0.5, 0.5, 0.5],
             [128, 128, 128, 255],
             True,
+            ["Argument out of range for 'color' in solid()"],
         ),
         (
             "search synth\nlet c = .5\nsolid(color: c).write(o0)\nrender(o0)\n",
             [0.5, 0.5, 0.5],
             [128, 128, 128, 255],
             True,
+            ["Argument out of range for 'color' in solid()"],
         ),
         (
             "search synth\nlet c = vec2(1, 0)\nsolid(color: c).write(o0)\nrender(o0)\n",
             [0.5, 0.5, 0.5],
             [128, 128, 128, 255],
             True,
+            ["Argument out of range for 'color' in solid()"],
         ),
-        ("search synth\nsolid(color: true).write(o0)\nrender(o0)\n", [0.5, 0.5, 0.5], [128, 128, 128, 255], True),
-        ("search synth\nsolid(color: foo.bar).write(o0)\nrender(o0)\n", [0.5, 0.5, 0.5], [128, 128, 128, 255], True),
-        ("search synth\nsolid(color: bogus).write(o0)\nrender(o0)\n", [0.5, 0.5, 0.5], [128, 128, 128, 255], False),
-        ("search synth\nsolid(color: [NaN, 1, 1]).write(o0)\nrender(o0)\n", [0, 1, 1], [0, 255, 255, 255], True),
+        (
+            "search synth\nsolid(color: true).write(o0)\nrender(o0)\n",
+            [0.5, 0.5, 0.5],
+            [128, 128, 128, 255],
+            True,
+            ["Argument out of range for 'color' in solid()"],
+        ),
+        (
+            "search synth\nsolid(color: foo.bar).write(o0)\nrender(o0)\n",
+            [0.5, 0.5, 0.5],
+            [128, 128, 128, 255],
+            True,
+            ["Argument out of range for 'color' in solid()"],
+        ),
+        (
+            "search synth\nsolid(color: bogus).write(o0)\nrender(o0)\n",
+            [0.5, 0.5, 0.5],
+            [128, 128, 128, 255],
+            False,
+            [],
+        ),
+        # A bare [NaN, ...] list is a literal, so the non-numeric element takes
+        # the "must be a number" S002 and zeroes; a *let*-bound list of the same
+        # value reaches normalization instead and is zeroed silently.
+        (
+            "search synth\nsolid(color: [NaN, 1, 1]).write(o0)\nrender(o0)\n",
+            [0, 1, 1],
+            [0, 255, 255, 255],
+            True,
+            ["Array element must be a number for 'color' in solid()"],
+        ),
         (
             "search synth\nlet c = [NaN, 1, 1]\nsolid(color: c).write(o0)\nrender(o0)\n",
             [0, 1, 1],
             [0, 255, 255, 255],
             True,
+            ["Array element must be a number for 'color' in solid()"],
         ),
-        ("search synth\nsolid(color: vec3(NaN, 1, 1)).write(o0)\nrender(o0)\n", [0, 1, 1], [0, 255, 255, 255], True),
+        (
+            "search synth\nsolid(color: vec3(NaN, 1, 1)).write(o0)\nrender(o0)\n",
+            [0, 1, 1],
+            [0, 255, 255, 255],
+            True,
+            ["Argument out of range for 'color' in solid()"],
+        ),
         (
             "search synth\nsolid(color: vec3(0 / 0, 1, 1)).write(o0)\nrender(o0)\n",
             [0.5, 0.5, 0.5],
             [128, 128, 128, 255],
             True,
+            ["Array element nan must be finite for 'color' in solid()"],
         ),
         (
             "search synth\nlet c = [0 / 0, 1, 1]\nsolid(color: c).write(o0)\nrender(o0)\n",
             [0, 1, 1],
             [0, 255, 255, 255],
             False,
+            [],
+        ),
+        # The bare `NaN`/`Infinity` spellings are not numbers to the parser, so
+        # they never reach the "Array element ... must be finite" repair above:
+        # they arrive as an unsupported token, take the component-zeroing arm's
+        # "Argument out of range" S002 and zero only that component. The folded
+        # `0 / 0` spelling of the same NaN takes the opposite repair (whole
+        # neutral default), so both spellings are pinned here side by side.
+        (
+            "search synth\nsolid(color: vec4(NaN, 1, 1, 1)).write(o0)\nrender(o0)\n",
+            [0, 1.0, 1.0, 1.0],
+            [0, 255, 255, 255],
+            True,
+            ["Argument out of range for 'color' in solid()"],
+        ),
+        (
+            "search synth\nsolid(color: vec4(Infinity, 1, 1, 1)).write(o0)\nrender(o0)\n",
+            [0, 1.0, 1.0, 1.0],
+            [0, 255, 255, 255],
+            True,
+            ["Argument out of range for 'color' in solid()"],
+        ),
+        # `-Infinity` is not a value token at all (compile-time DslError
+        # "Expected number"), so the `-inf` element label is reachable only
+        # through a folded literal such as `-1 / 0`.
+        (
+            "search synth\nlet c = vec4(Infinity, 1, 1, 1)\nsolid(color: c).write(o0)\nrender(o0)\n",
+            [0, 1.0, 1.0, 1.0],
+            [0, 255, 255, 255],
+            True,
+            ["Argument out of range for 'color' in solid()"],
+        ),
+        (
+            "search synth\nlet c = vec4(0 / 0, 1, 1, 1)\nsolid(color: c).write(o0)\nrender(o0)\n",
+            [0.5, 0.5, 0.5],
+            [128, 128, 128, 255],
+            True,
+            ["Argument out of range for 'color' in solid()"],
+        ),
+        # One S002 per offending element, in element order, when a literal
+        # carries all three nonfinite spellings at once. The repair is still a
+        # single whole-default fallback, so the three messages must not be
+        # collapsed into one.
+        (
+            "search synth\nsolid(color: vec4(1 / 0, 0 / 0, -1 / 0, 1)).write(o0)\nrender(o0)\n",
+            [0.5, 0.5, 0.5],
+            [128, 128, 128, 255],
+            True,
+            [
+                "Array element inf must be finite for 'color' in solid()",
+                "Array element nan must be finite for 'color' in solid()",
+                "Array element -inf must be finite for 'color' in solid()",
+            ],
+        ),
+        # A narrower constructor (vec2) still reaches the same early repair:
+        # the branch is keyed on the parameter's declared type, not the
+        # constructor's width, so an inf in a 2-wide literal is repaired whole.
+        (
+            "search synth\nsolid(color: vec2(1 / 0, 0)).write(o0)\nrender(o0)\n",
+            [0.5, 0.5, 0.5],
+            [128, 128, 128, 255],
+            True,
+            ["Array element inf must be finite for 'color' in solid()"],
         ),
     ],
 )
 def test_malformed_and_nan_color_values_default_without_nan_pixels(
-    source, expected_color, expected_rgba, expect_s002
+    source, expected_color, expected_rgba, expect_s002, expected_messages
 ):
     plan = compile_dsl(source, _effects())
     assert plan["chains"][0]["steps"][0]["params"]["color"] == expected_color
     s002 = [d for d in plan["diagnostics"] if d["code"] == "S002"]
     assert bool(s002) is expect_s002
+    # The diagnostic text is the contract: it says *which* repair ran (whole
+    # default vs component zeroing) and *why*, so a silent behavior change
+    # cannot pass by keeping only the count.
+    assert [d["message"] for d in s002] == expected_messages
 
     surface = render_dsl(source, width=2, height=2)
     assert np.all(np.isfinite(surface.data))
