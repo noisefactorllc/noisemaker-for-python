@@ -73,8 +73,10 @@ class SignIsASeparateTokenTest(unittest.TestCase):
         self.assertEqual(_lexemes("--1"), ["-", "-", "1"])
 
     def test_exponent_keeps_its_own_sign(self):
-        self.assertEqual(_lexemes("-1e-3"), ["-", "1e-3"])
-        self.assertEqual(_lexemes("1.e-3"), ["1.e-3"])
+        # The literal ends before the exponent, so the exponent's sign is an
+        # operator token of its own, like the leading sign.
+        self.assertEqual(_lexemes("-1e-3"), ["-", "1", "e", "-", "3"])
+        self.assertEqual(_lexemes("1.e-3"), ["1", ".", "e", "-", "3"])
 
 
 class UnaryOnLiteralsTest(unittest.TestCase):
@@ -97,9 +99,11 @@ class UnaryOnLiteralsTest(unittest.TestCase):
 
     def test_negative_zero_and_exponent(self):
         self.assertEqual(math.copysign(1.0, _offset("-0")), -1.0)
-        self.assertEqual(_offset("-1e-3"), -0.001)
-        self.assertEqual(_offset("-1e3"), -1000.0)
-        self.assertEqual(_offset("-1e-3*1e-3"), -1e-06)
+        # Exponent spellings are not literals any more; the decimal-digit
+        # form carries the same values (see the rejection tests below).
+        self.assertEqual(_offset("-0.001"), -0.001)
+        self.assertEqual(_offset("-1000.0"), -1000.0)
+        self.assertEqual(_offset("-0.001*0.001"), -1e-06)
 
     def test_signed_constants_and_groups(self):
         self.assertEqual(_offset("-Math.PI"), -math.pi)
@@ -146,7 +150,7 @@ class SignedVectorElementTest(unittest.TestCase):
 
     def test_components_may_be_constants_or_arithmetic(self):
         self.assertEqual(_offset("vec2(Math.PI, -Math.PI)"), [math.pi, -math.pi])
-        self.assertEqual(_offset("vec3(-1,+2,-3.5e-2)"), [-1.0, 2.0, -0.035])
+        self.assertEqual(_offset("vec3(-1,+2,-0.035)"), [-1.0, 2.0, -0.035])
 
     def test_signed_arrays_keep_grouping(self):
         self.assertEqual(_offset("[-1,-2]"), [-1.0, -2.0])

@@ -246,26 +246,20 @@ def tokenize_dsl(source, options=None):
             push("string", value, location, value)
             continue
         if _DIGIT.match(char) or (char == "." and _DIGIT.match(at(1))):
+            # A number is a digit run, optionally followed by exactly one dot
+            # that itself has a digit after it. A dot with no digit behind it
+            # (`1.`, `1.2.`) and anything that looks like an exponent (`1e5`,
+            # `1E-3`, `.5e+1`) are not part of the literal: they lex as
+            # punctuation, identifiers and operators, so `1.2.3.` is
+            # `1.2` / `.3` / DOT and `0.5.foo` is `0.5` / DOT / `foo`.
             lexeme = ""
             while _DIGIT.match(at(0)):
                 lexeme += advance()
-            if at(0) == ".":
+            if at(0) == "." and _DIGIT.match(at(1)):
                 lexeme += advance()
                 while _DIGIT.match(at(0)):
                     lexeme += advance()
-            if at(0) in ("e", "E"):
-                lexeme += advance()
-                if at(0) in ("+", "-"):
-                    lexeme += advance()
-                while _DIGIT.match(at(0)):
-                    lexeme += advance()
-            try:
-                number = float(lexeme)
-            except ValueError:
-                # A truncated exponent like "1e" — keep every DSL failure a
-                # located DslError rather than leaking a bare ValueError.
-                raise DslError(f"Invalid numeric literal {json.dumps(lexeme)}", location) from None
-            push("number", lexeme, location, number)
+            push("number", lexeme, location, float(lexeme))
             continue
         if _IDENT_START.match(char):
             lexeme = advance()

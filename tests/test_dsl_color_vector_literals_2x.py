@@ -164,13 +164,17 @@ class VectorLiteralTest(unittest.TestCase):
         self.assertEqual(_binding("vec4(1, 2, 3, 4, 5)")["values"], [1.0, 2.0, 3.0, 4.0, 5.0])
 
     def test_extreme_and_signed_zero_components_survive(self):
-        value = _binding("vec2(1e-300, -0.0)")
+        # Exponent spellings are not literals; each is respelled as the decimal
+        # digit run that float() reads back bit-exactly (1e-300 and 1e-7).
+        tiny = "0." + "0" * 299 + "1"
+        self.assertEqual(float(tiny), 1e-300)
+        value = _binding(f"vec2({tiny}, -0.0)")
         self.assertEqual(value["values"][0], 1e-300)
         self.assertNotEqual(value["values"][0], 0.0)
         self.assertTrue(math.copysign(1.0, value["values"][1]) < 0)
         # A long mantissa keeps every bit the lexer read (float() round-trip).
-        long_value = _binding("vec3(123456789.123456789, 2.718281828459045, 1.0e-7)")
-        self.assertEqual(long_value["values"], [123456789.123456789, 2.718281828459045, 1e-7])
+        long_value = _binding("vec3(123456789.123456789, 2.718281828459045, 0.0000001)")
+        self.assertEqual(long_value["values"], [123456789.123456789, 2.718281828459045, 1e-07])
 
     def test_values_are_distinct_from_8_bit_quantization(self):
         value = _binding("vec4(1 / 255, 2 / 255, 3 / 255, 254 / 255)")

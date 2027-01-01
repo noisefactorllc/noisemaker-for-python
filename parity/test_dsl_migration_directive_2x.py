@@ -109,11 +109,27 @@ class GuardOrderTests(_Rejects):
         self.assert_p013("migration 1\nsearch synth\n", AFTER_SEARCH, 1, 1)
 
     def test_invalid_revisions_point_at_the_value_token(self):
-        for literal in ("0", "-1", "4294967296", "1.5", "abc", "+1", "0x10", "1e3"):
+        for literal in ("0", "-1", "4294967296", "1.5", "abc", "+1", "0x10"):
             with self.subTest(literal=literal):
                 self.assert_p013(
                     f"search synth\nmigration {literal}\n", BAD_REVISION, 2, 11
                 )
+
+    def test_in_range_decimal_digits_still_reach_the_plan(self):
+        # Positive control: the guard reads decimal digits, so a plain digit
+        # run in range is a valid revision under the split grammar too.
+        self.assertEqual(_accept("search synth\nmigration 1000\n"), (1000, 1000))
+
+    def test_split_exponent_suffix_is_a_syntax_error_not_a_revision_guard(self):
+        # `1e3` is no longer one literal: the number ends at `1` and `e3` is a
+        # suffix identifier, so the statement is malformed before the revision
+        # guard runs. The guard on decimal digits is unchanged (see above).
+        with self.assertRaises(DslError) as ctx:
+            parse_dsl("search synth\nmigration 1e3\n")
+        error = ctx.exception
+        self.assertIsNone(error.code)
+        self.assertEqual((error.line, error.column), (3, 1))
+        self.assertIn('Expected "("', str(error))
 
     def test_missing_revision_is_reported_at_the_eof_token(self):
         for source in ("search synth\nmigration\n", "search synth\nmigration /* c */\n"):

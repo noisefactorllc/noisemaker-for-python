@@ -10,7 +10,7 @@ effect-binding "arrow" callbacks; this file pins the rest of the surface:
   part declarations with bare chain tails, subchains (name/id and body),
   positional, keyword and mixed positional+keyword calls, use(), write3d(),
   vector, array and colour literals, strings, numbers (including the
-  ``1e999``/``x % 0`` deferred shapes), osc()/audio()/midi() input calls,
+  overlong-digit ``inf``/``x % 0`` deferred shapes), osc()/audio()/midi() input calls,
   write()/render statements, namespace-qualified ``from(ns, effect())``
   calls, and comments in the source.
 
@@ -79,10 +79,10 @@ def _emit(ast):
             seen.add("nan")
             return "(0 / 0)"
         if isinstance(node, float) and math.isinf(node):
-            # The lexer folds `1e999` to inf, so re-emitting the literal
-            # reproduces the very same float binding node.
+            # Exponents are not literals in the 2.x lexer; an overlong digit
+            # run is the only spelling that folds to infinity.
             seen.add("inf")
-            return "1e999" if node > 0 else "-1e999"
+            return INF if node > 0 else "-" + INF
         if isinstance(node, (int, float)):
             seen.add("number")
             return repr(node)
@@ -218,6 +218,8 @@ def _normalized(node):
 
 
 SEARCH = "search synth, mixer, filter\n"
+# 401 digits overflow float() to inf; `1e999` is `1` + identifier `e999` here.
+INF = "1" + "0" * 400
 
 PROGRAMS = {
     "directives": (
@@ -231,12 +233,12 @@ PROGRAMS = {
     ),
     "values": (
         SEARCH
-        + "let v3 = vec3(1, -2.5, 1e3)\n"
+        + "let v3 = vec3(1, -2.5, 1000.0)\n"
         + "let nested = vec3(#ff0000, vec2(1, 2), true)\n"
         + "let v2 = vec2(0.5, (1 + 2) * 3)\n"
         + "let arr = [1, -2, 0.25, [3, 4]]\n"
         + "let neg = -(5 % 0)\n"
-        + "let big = 1e999\n"
+        + "let big = " + INF + "\n"
         + "let hex = #ff8000\n"
         + "let rgba = #3b7f2aff\n"
         + "let exact = [0.23137254901960785, 0.4980392156862745, 0.16470588235294117]\n"
@@ -453,7 +455,7 @@ class UnparserRoundTripTest(unittest.TestCase):
             _string('both " and \' here')
 
     def test_deferred_and_unrepresentable_numbers(self):
-        ast = parse_dsl(SEARCH + "let cb = noise(seed: 3)\nlet big = 1e999\nlet mod = 5 % 0\nlet neg = -(5 % 0)\nlet inf = -1e999\n")
+        ast = parse_dsl(SEARCH + "let cb = noise(seed: 3)\nlet big = " + INF + "\nlet mod = 5 % 0\nlet neg = -(5 % 0)\nlet inf = -" + INF + "\n")
         self.assertTrue(math.isinf(ast["bindings"][1]["value"]))
         self.assertEqual(ast["bindings"][2]["value"]["kind"], "binary")
         self.assertEqual(ast["bindings"][3]["value"]["kind"], "unary")

@@ -20,6 +20,10 @@ from noisemaker_cpu.automation import _js_round, evaluate_automation, is_automat
 from noisemaker_cpu.dsl import DslError
 from noisemaker_cpu.renderer import render_dsl
 
+# `1e308` is not a DSL literal (an exponent splits off as a suffix), so DSL
+# sources spell the same value as a digit run; Python floats keep `1e308`.
+HUGE = "1" + "0" * 308
+
 _FIXTURE = json.loads((Path(__file__).parent / "data" / "osc-automation-golden.json").read_text())
 _SPECS = [None, {"min": 0, "max": 1}, {"min": -2, "max": 3}, {"type": "int"}, {"type": "int", "min": 1, "max": 5}]
 
@@ -184,7 +188,7 @@ def test_int_consumer_refuses_a_nonfinite_automation_result_as_a_type_error(time
     # (invert.mode) driven by the overflowing-speed oscillator.
     with pytest.raises(TypeError, match="finite"):
         render_dsl(
-            "search synth, filter\nnoise().invert(mode: osc(type: sine, speed: 1e308)).write(o0)\nrender(o0)",
+            f"search synth, filter\nnoise().invert(mode: osc(type: sine, speed: {HUGE})).write(o0)\nrender(o0)",
             width=2, height=1, time=time,
         )
 
@@ -230,7 +234,7 @@ def test_float_consumer_without_range_reports_nonfinite_instead_of_returning_nan
 
     source = (
         "search synth, filter\n"
-        "noise().threshold(level: osc(type: sine, speed: 1e308)).write(o0)\nrender(o0)"
+        f"noise().threshold(level: osc(type: sine, speed: {HUGE})).write(o0)\nrender(o0)"
     )
     with pytest.raises(TypeError, match="finite"):
         render_dsl(source, width=2, height=1, time=time)
@@ -253,7 +257,7 @@ def test_bound_vector_component_keeps_a_nonfinite_value_but_renders_finite(time)
 
     source = (
         "search synth\n"
-        "noise().remap(zone0_bounds: [osc(type: sine, speed: 1e308), 0, 1, 1]).write(o0)\nrender(o0)"
+        f"noise().remap(zone0_bounds: [osc(type: sine, speed: {HUGE}), 0, 1, 1]).write(o0)\nrender(o0)"
     )
     surface = render_dsl(source, width=2, height=2, time=time)
     assert np.all(np.isfinite(surface.data))

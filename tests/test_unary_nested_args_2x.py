@@ -48,8 +48,10 @@ class SignStaysAnOperatorTest(unittest.TestCase):
         self.assertEqual(_lexemes("+2.0"), ["+", "2.0"])
 
     def test_negative_exponent_keeps_its_own_sign(self):
-        self.assertEqual(_lexemes("-1e-3"), ["-", "1e-3"])
-        self.assertEqual(_lexemes("1.e-3"), ["1.e-3"])
+        # The literal ends before the exponent; the exponent's sign is an
+        # operator token, exactly like the leading sign.
+        self.assertEqual(_lexemes("-1e-3"), ["-", "1", "e", "-", "3"])
+        self.assertEqual(_lexemes("1.e-3"), ["1", ".", "e", "-", "3"])
 
     def test_double_negation_is_two_operators(self):
         self.assertEqual(_lexemes("--1"), ["-", "-", "1"])
@@ -60,7 +62,9 @@ class SignedArgumentValueTest(unittest.TestCase):
         self.assertEqual(_params("-0.5")["offset"], -0.5)
 
     def test_negative_scientific(self):
-        self.assertEqual(_params("-1e-3")["offset"], -0.001)
+        # Exponent forms are rejected now; the decimal-digit spelling of the
+        # same value must still parse and keep its sign.
+        self.assertEqual(_params("-0.001")["offset"], -0.001)
 
     def test_explicit_plus(self):
         self.assertEqual(_params("+2.0")["offset"], 2.0)
@@ -93,7 +97,7 @@ class SignedVectorComponentTest(unittest.TestCase):
         self.assertEqual(_params("vec2(--1, - -2)")["offset"], [1.0, 2.0])
 
     def test_negative_scientific_inside_vector(self):
-        self.assertEqual(_params("vec2(-1e-3, +2.0)")["offset"], [-0.001, 2.0])
+        self.assertEqual(_params("vec2(-0.001, +2.0)")["offset"], [-0.001, 2.0])
 
     def test_negative_components_across_lines(self):
         params = _params("vec2(-1,\n -0.5)")
@@ -140,7 +144,7 @@ class NestedCallArgumentTest(unittest.TestCase):
             "solid(color: #336699).channel(\n"
             "  offset: vec2(-1,\n"
             "              -0.5), // trailing\n"
-            "  scale: -1e-3\n"
+            "  scale: -0.001\n"
             ").write(o0)\n"
             "render(o0)"
         )
@@ -150,7 +154,7 @@ class NestedCallArgumentTest(unittest.TestCase):
     def test_negation_inside_let_arithmetic(self):
         source = (
             "search synth, filter\n"
-            "let m = -1e-3 * +2.0\n"
+            "let m = -0.001 * +2.0\n"
             "solid(color: #336699).channel(offset: m, scale: --1).write(o0)\n"
             "render(o0)"
         )

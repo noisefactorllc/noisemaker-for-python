@@ -191,10 +191,16 @@ def test_read_unwritten_surface_raises():
         render_dsl("search synth, filter\nread(o5).invert().write(o0)\nrender(o0)", width=4, height=4)
 
 
-def test_malformed_numeric_literal_is_a_dsl_error():
-    # A truncated exponent must surface as a located DslError, not a bare ValueError.
-    with pytest.raises(DslError, match="Invalid numeric literal"):
-        tokenize_dsl("noise(scaleX: 1e)")
+def test_truncated_exponent_splits_and_is_a_located_dsl_error():
+    # An exponent is never part of the literal, so `1e` is the number `1` plus the
+    # identifier `e`; the malformed statement is reported by the parser as a
+    # located DslError rather than a bare ValueError escaping from float().
+    assert [(tok["type"], tok["lexeme"]) for tok in tokenize_dsl("noise(scaleX: 1e)")
+            if tok["type"] != "eof"] == [
+        ("identifier", "noise"), ("punctuation", "("), ("identifier", "scaleX"),
+        ("punctuation", ":"), ("number", "1"), ("identifier", "e"), ("punctuation", ")")]
+    with pytest.raises(DslError, match="Expected"):
+        parse_dsl("search synth\nnoise(scaleX: 1e).write(o0)\nrender(o0)")
 
 
 def test_render_effect_samples_pooled_inputs_nearest():

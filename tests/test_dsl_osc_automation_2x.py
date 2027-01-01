@@ -19,6 +19,10 @@ from noisemaker_cpu.dsl import DslError, compile_dsl
 from noisemaker_cpu.renderer import _meta
 
 EFFECTS = _meta()["effects"]
+
+# Exponents are not part of a literal in this grammar; this digit run overflows
+# to ``inf`` like the old ``1e400`` spelling did.
+OVERFLOWING_LITERAL = "1" + "0" * 400
 _DEFAULTS = {"type": "Oscillator", "oscType": 0, "min": 0, "max": 1, "speed": 1, "offset": 0, "seed": 1}
 
 
@@ -101,7 +105,7 @@ class OscInvalidArgumentTests(unittest.TestCase):
             with self.assertRaisesRegex(DslError, r"osc\(\) min must be a number or a nested osc\(\)"):
                 _level(call)
         with self.assertRaisesRegex(DslError, r"osc\(\) speed must be a number"):
-            _level("osc(speed: 1e400)")
+            _level(f"osc(speed: {OVERFLOWING_LITERAL})")
         with self.assertRaisesRegex(DslError, r"osc\(\) min must be a number"):
             _level("osc(min: 1 % 0)")
 

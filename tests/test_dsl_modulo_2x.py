@@ -32,6 +32,11 @@ def _binding(expr):
     return parse_dsl(source)["bindings"][0]["value"]
 
 
+# Exponents are not part of a literal in this grammar, so an overflowing value
+# is spelled as its plain digit run (the float is ``inf``).
+OVERFLOWING_LITERAL = "1" + "0" * 400
+
+
 class TestModuloToken(unittest.TestCase):
     def test_percent_is_an_operator_token(self):
         self.assertIn(("operator", "%"), [(t["type"], t["lexeme"]) for t in _tokens("a % b")])
@@ -71,9 +76,10 @@ class TestModuloValues(unittest.TestCase):
         self.assertEqual(_binding("1 / 4"), 0.25)
 
     def test_infinite_dividend_is_nan_like_js(self):
-        # `1e999` parses to Infinity, and JS `Infinity % 2` is NaN; Python's
-        # fmod raises ValueError there, so the fold must not leak it.
-        self.assertTrue(math.isnan(_binding("1e999 % 2")))
+        # An overflowing digit run parses to Infinity, and JS `Infinity % 2` is
+        # NaN; Python's fmod raises ValueError there, so the fold must not leak
+        # it.
+        self.assertTrue(math.isnan(_binding(OVERFLOWING_LITERAL + " % 2")))
 
     def test_all_results_are_floats(self):
         for expr in ("7 % 3", "-7 % 3", "7 % -3", "5.5 % 2", "1 / 4"):

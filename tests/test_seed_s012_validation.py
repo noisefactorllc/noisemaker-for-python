@@ -12,7 +12,8 @@ src/noisemaker_cpu/renderer.py):
   forwards the literal or the resolved let value into `params["seed"]` and
   lets the renderer's `_coerce` enforce the contract. So `seed: 1.5` and
   `seed: <let float>` compile and are rounded at render time, while
-  `seed: -1` / `seed: 1e999` compile and are rejected by the renderer.
+  `seed: -1` / `seed: <overflowing digit run>` compile and are rejected by the
+  renderer.
 * There is no `randInt` / `pick` value function: those spellings are unknown
   effects, not random draws.
 * No diagnostic codes S012 or S013 exist anywhere in this checkout (only
@@ -44,6 +45,11 @@ def _step_params(body, namespaces="synth, render"):
 
 def _render(body):
     return render_dsl(f"search synth\n{body}\nrender(o0)", width=8, height=8).to_rgba8()
+
+
+# An exponent is not part of a literal in this grammar, so the non-finite
+# spelling is a plain digit run whose float value overflows to ``inf``.
+NON_FINITE_LITERAL = "1" + "0" * 400
 
 
 class UnderscoreSeedIsUndeclaredTests(unittest.TestCase):
@@ -100,7 +106,7 @@ class DeclaredSeedCompileContractTests(unittest.TestCase):
 
     def test_non_finite_literal_is_forwarded_unescaped(self):
         self.assertEqual(
-            _step_params("curl(seed: 1e999).write(o0)")["seed"], float("inf")
+            _step_params(f"curl(seed: {NON_FINITE_LITERAL}).write(o0)")["seed"], float("inf")
         )
 
     def test_random_integer_calls_are_unknown_effects_not_draws(self):
@@ -132,7 +138,7 @@ class SeedRangeIsEnforcedAtRenderTests(unittest.TestCase):
 
     def test_non_finite_seed_is_rejected_by_the_renderer(self):
         with self.assertRaises(TypeError) as raised:
-            _render("noise(seed: 1e999).write(o0)")
+            _render(f"noise(seed: {NON_FINITE_LITERAL}).write(o0)")
         self.assertIn("must be an integer", str(raised.exception))
 
 
