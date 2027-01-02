@@ -155,6 +155,73 @@ def oracle_param_records() -> dict:
     return json.loads(run.stdout)
 
 
+def _default_index(spec: dict, ospec: dict, dflt) -> int:
+    """The integer a declared default stands for.
+
+    An enum/member default may be spelled as a shared-enum member name
+    ("channel.r", "oscType.sine") rather than a number; the name resolves
+    through the choices or shared enum of *either* catalog, so the default's
+    index (not a ValueError from `int()`) sizes the variant. A parameter the
+    port's bundle omits is documented only by the oracle's record, so the
+    resolution spec is restricted to the identifying keys (`type`, `choices`,
+    `enum`, `enumPath`): bounds stay out of it, since only the index matters.
+    An unspellable default falls back to 0 like a defaultless parameter.
+
+    Only the types `_coerce` actually spells names for (`int`, `enum`,
+    `member`) are resolved: a `palette`-typed default is passed through
+    verbatim by `_coerce`, so a name there would resolve to 0 regardless.
+    """
+    if dflt is None or isinstance(dflt, bool):
+        return int(dflt or 0)
+    if isinstance(dflt, (int, float)):
+        return int(dflt)
+    if isinstance(dflt, str):
+        # Identity keys resolve from the port's spec first, then the oracle's
+        # record; an empty `choices` dict is treated as absent so a shared
+        # `enum` can still spell the name.
+        member: dict = {}
+        for source in (spec, ospec):
+            for key in ("type", "enum", "enumPath", "choices"):
+                if key in source and (source[key] or key != "choices"):
+                    member.setdefault(key, source[key])
+        if member.get("type") not in ("int", "enum", "member"):
+            return 0
+        member["default"] = None
+        # Imported here: parity-matrix loads parity.py before the port package
+        # is on the path in some entrypoints.
+        from noisemaker_cpu.renderer import _coerce
+
+        try:
+            resolved = _coerce(member, dflt, None)
+        except (TypeError, ValueError):
+            return 0
+        if isinstance(resolved, (int, float)) and not isinstance(resolved, bool):
+            return int(resolved)
+    return 0
+
+
+def _declared_indices(spec: dict, ospec: dict) -> set:
+    """The member indexes either catalog declares for an enum/member parameter.
+
+    Inline `choices` win, else the shared enum named by `enum`/`enumPath`; the
+    port's bundle is consulted before the oracle's record. Only numeric values
+    are indexes -- a `None` group heading declares no member.
+    """
+    from noisemaker_cpu.renderer import _member_choices
+
+    for source in (spec, ospec):
+        if not source:
+            continue
+        choices = _member_choices(source)
+        if choices:
+            return {
+                int(value)
+                for value in choices.values()
+                if isinstance(value, (int, float)) and not isinstance(value, bool)
+            }
+    return set()
+
+
 def _matrix_values(pname: str, spec: dict, ospec: dict) -> list:
     """The (label, value) bindings one parameter contributes to the matrix."""
     otype = ospec.get("type")
@@ -225,7 +292,33 @@ def _matrix_values(pname: str, spec: dict, ospec: dict) -> list:
     if dflt is None:
         dflt = ospec.get("default")
     if ptype in ("int", "enum", "member", "palette"):
-        base = int(dflt or 0)
+        base = _default_index(spec, ospec, dflt)
+        if ptype in ("enum", "member"):
+            # A member variant must name a declared index. The default can be
+            # the *last* member, where `base + 1` names no member at all, and
+            # an enum whose indexes do not start at 0 has no 0th member to
+            # bind: clamp both ends to the declared set instead of emitting a
+            # stray index or an inverted pair.
+            declared = _declared_indices(spec, ospec)
+            if declared:
+                values = sorted(declared)
+                if len(values) == 1:
+                    return [("min", values[0])]
+                higher = [value for value in values if value > base]
+                # A default at or below the first declared index (including the
+                # defaultless case) has higher[0] == values[0], which would bind
+                # values[0] for both ends; pair the two lowest members instead.
+                # No higher member (default at/above the last index) clamps to
+                # the last declared member, as before.
+                if not higher:
+                    return [("min", values[0]), ("max", values[-1])]
+                if higher[0] == values[0]:
+                    return [("min", values[0]), ("max", values[1])]
+                return [("min", values[0]), ("max", higher[0])]
+        # A default below zero with no documented bounds has no 0th index: pair
+        # it with its own interior instead of emitting min > max.
+        if base < 0:
+            return [("min", base - 1), ("max", base + 1)]
         return [("min", 0), ("max", base + 1)]
     if ptype == "float":
         base = float(dflt or 0.0)

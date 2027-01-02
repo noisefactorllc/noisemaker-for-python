@@ -3,17 +3,199 @@ weekly-gate sample that renders recorded matrix cases against the pinned
 oracle."""
 
 import importlib.util
+import inspect
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import unittest
 from importlib.machinery import SourceFileLoader
+from pathlib import Path
 
-import pytest
+try:
+    import pytest
+except ImportError:  # a pytest-less interpreter still runs this file under unittest
+    pytest = None
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
+
+# The port package is normally installed (`pip install -e .[dev]`), but the
+# card's `python3 -m unittest` must also work from a bare checkout with no
+# network: put the in-tree source on the path when the import fails, since the
+# matrix harness re-execs the interpreter and would otherwise try to provision
+# a venv it cannot download.
+try:
+    import noisemaker_cpu  # noqa: F401
+except ImportError:
+    sys.path.insert(0, os.path.join(_ROOT, "src"))
+
+
+def _values(pname, spec, ospec=None):
+    return _pmx._matrix_values(pname, spec, ospec or {})
+
+
+# ---------------------------------------------------------------------------
+# pytest-less fallback: this file's cases are plain functions plus the
+# `tmp_path`/`monkeypatch` fixtures and the `parametrize`/`skipif` marks, so a
+# small shim plus a `load_tests` hook runs the identical bodies under
+# `python3 -m unittest tests.test_parity_matrix`. Under pytest none of this
+# block is defined and the real fixtures and marks apply.
+if pytest is None:
+
+    class _Mark:
+        def __init__(self, name):
+            self.name = name
+
+        def __getattr__(self, name):
+            return _Mark(name)
+
+        def __call__(self, *args, **kwargs):
+            def _decorate(target):
+                return _record(target, self.name, args, kwargs)
+
+            if not args and not kwargs:
+                return _decorate
+            if len(args) == 1 and callable(args[0]) and not kwargs:
+                return _record(args[0], self.name, (), {})
+            return _decorate
+
+    def _record(target, name, args, kwargs):
+        target._marks = getattr(target, "_marks", []) + [(name, args, kwargs)]
+        return target
+
+    class _Raises:
+        def __init__(self, expected, match=None):
+            self.expected, self.match = expected, match
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, kind, value, trace):
+            assert kind is not None, f"{self.expected.__name__} not raised"
+            assert issubclass(kind, self.expected), kind
+            if self.match is not None:
+                assert self.match in str(value), str(value)
+            return True
+
+    class _MonkeyPatch:
+        def __init__(self):
+            self._undo = []
+
+        def setattr(self, target, name, value):
+            self._undo.append((target, name, getattr(target, name), False))
+            setattr(target, name, value)
+
+        def setenv(self, name, value):
+            self._undo.append((os.environ, name, os.environ.get(name), True))
+            os.environ[name] = value
+
+        def delenv(self, name, raising=True):
+            assert not raising or name in os.environ, name
+            self._undo.append((os.environ, name, os.environ.get(name), True))
+            os.environ.pop(name, None)
+
+        def undo(self):
+            for target, name, value, is_env in reversed(self._undo):
+                if is_env:
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
+                else:
+                    setattr(target, name, value)
+
+    _FIXTURES = {}
+
+    def _fixture(target=None, **kwargs):
+        if target is None:
+            return _fixture
+
+        def _provide():
+            made = target()
+            if inspect.isgenerator(made):
+                yield next(made), lambda: next(made, None)
+            else:
+                yield made, lambda: None
+
+        _FIXTURES[target.__name__] = _provide
+        return target
+
+    _shim = type(sys)("pytest")
+    _shim.mark = _Mark("mark")
+    _shim.fixture = _fixture
+    _shim.raises = _Raises
+    _shim.fail = lambda message="", pytrace=True: (_ for _ in ()).throw(AssertionError(message))
+    pytest = _shim
+    # scripts/parity-matrix's bootstrap probes `import pytest` to decide whether
+    # this interpreter already has the full runtime; register the shim so the
+    # probe answers for the same interpreter the tests are running in.
+    sys.modules["pytest"] = _shim
+
+    def _skip_conditions(marks):
+        # pytest's skipif skips when its first argument (a bool or a callable
+        # returning one) is true; the reason lives in the keyword, not args.
+        return [
+            (
+                bool(a[0]() if callable(a[0]) else a[0]) if a else True,
+                _kw.get("reason") or "marked skipif",
+            )
+            for n, a, _kw in marks
+            if n == "skipif"
+        ]
+
+    def test_pytest_less_shim_applies_noarg_fixture_and_marks_to_real_cases():
+        events = []
+
+        @pytest.fixture()
+        def probe_fixture():
+            events.append("setup")
+            yield 41
+            events.append("teardown")
+
+        @pytest.mark.parametrize("arg", [1])
+        @pytest.mark.slow()
+        @pytest.mark.alpha
+        def test_probe_case(probe_fixture, arg):
+            events.append(("body", probe_fixture, arg))
+            assert probe_fixture == 41
+            assert arg == 1
+
+        try:
+            assert "probe_fixture" in _FIXTURES
+            recorded = [(name, args, kwargs) for name, args, kwargs in test_probe_case._marks]
+            assert ("slow", (), {}) in recorded
+            assert ("alpha", (), {}) in recorded
+            assert ("parametrize", ("arg", [1]), {}) in recorded
+            _run_case(test_probe_case, arg=1)
+            assert events == ["setup", ("body", 41, 1), "teardown"]
+        finally:
+            _FIXTURES.pop("probe_fixture", None)
+
+    def test_pytest_less_shim_records_skipif_condition_and_keyword_reason():
+        @pytest.mark.skipif(True, reason="unconditional")
+        @pytest.mark.skipif(False, reason="runs")
+        @pytest.mark.skipif(lambda: True, reason="lazy")
+        def probe_skips():
+            pass
+
+        conditions = _skip_conditions(probe_skips._marks)
+        # Decorators apply bottom-up, so marks record in reverse source order;
+        # every condition and keyword reason must survive.
+        assert conditions == [(True, "lazy"), (False, "runs"), (True, "unconditional")]
+        # A skipif with no reason keeps the default label instead of dropping.
+        assert _skip_conditions(_record(lambda: None, "skipif", (True,), {})._marks) == [(True, "marked skipif")]
+        # The recorded mark on the real oracle case is honoured: skipped when
+        # its prerequisites are missing, so it must not silently run without them.
+        oracle_case = [(n, a, kw) for n, a, kw in globals()["test_sampled_parameter_matrix_matches_the_pinned_oracle_byte_exact"]._marks
+                       if n == "skipif"]
+        assert oracle_case, "oracle case lost its skipif mark"
+        condition, reason = _skip_conditions(oracle_case)[0]
+        assert reason == "JS oracle (node + noisemaker-cpu) not available"
+        assert condition == (not (shutil.which("node") and os.path.exists(os.path.join(CPU_DIR, "bin", "noisemaker-cpu.js"))))
+
 
 _loader = SourceFileLoader("_parity_matrix_test_module", os.path.join(_ROOT, "scripts", "parity-matrix"))
 _spec = importlib.util.spec_from_loader(_loader.name, _loader)
@@ -21,8 +203,73 @@ _pmx = importlib.util.module_from_spec(_spec)
 _loader.exec_module(_pmx)
 
 
-def _values(pname, spec, ospec=None):
-    return _pmx._matrix_values(pname, spec, ospec or {})
+def _run_case(fn, **supplied):
+    """Call one case with its fixtures materialized and undone afterwards."""
+    teardowns, kwargs = [], {}
+    for name in inspect.signature(fn).parameters:
+        if name in supplied:
+            kwargs[name] = supplied[name]
+            continue
+        if name == "tmp_path":
+            tmp = Path(tempfile.mkdtemp(prefix="nm-parity-"))
+            teardowns.append(lambda: shutil.rmtree(tmp, ignore_errors=True))
+            kwargs[name] = tmp
+        elif name == "monkeypatch":
+            patch = _MonkeyPatch()
+            teardowns.append(patch.undo)
+            kwargs[name] = patch
+        else:
+            made = _FIXTURES[name]()
+            value, finish = next(made)
+            teardowns.append(finish)
+            kwargs[name] = value
+    try:
+        fn(**kwargs)
+    finally:
+        for finish in reversed(teardowns):
+            finish()
+
+
+def _make_test(fn, index=None, params=None):
+    def case(_self):
+        supplied = {}
+        if params is not None:
+            given = next(a for name, a, _kw in getattr(fn, "_marks") if name == "parametrize")
+            names = given[0] if isinstance(given[0], str) else tuple(given[0])
+            values = given[1][index]
+            supplied.update(zip((names,) if isinstance(names, str) else names, (values,) if isinstance(names, str) else values))
+        _run_case(fn, **supplied)
+
+    case.__name__ = fn.__name__ if index is None else f"{fn.__name__}_{index}"
+    return case
+
+
+def load_tests(loader, tests, pattern):
+    suite = unittest.TestSuite()
+    for name, fn in sorted(globals().items()):
+        if not name.startswith("test_") or not inspect.isfunction(fn):
+            continue
+        marks = getattr(fn, "_marks", [])
+        # Every skip condition and its reason: _skip_conditions is the single
+        # implementation of pytest's skipif semantics (first argument truthy,
+        # callable invoked, reason from the keyword).
+        skips = _skip_conditions(marks)
+        # unittest has no marker selection, so the fallback reproduces the push
+        # gate's default selection (`-m "not slow"`): slow-marked cases are
+        # deselected (not registered, like a pytest deselection that never
+        # reports a skip) unless NOISEMAKER_PARITY_SLOW opts them back in.
+        if any(n == "slow" for n, _a, _kw in marks) and not os.environ.get("NOISEMAKER_PARITY_SLOW"):
+            continue
+        parametrize = tuple(a for n, a, _kw in marks if n == "parametrize")
+        assert len(parametrize) <= 1, f"{name}: one parametrize axis per case"
+        variants = [None] if not parametrize else range(len(parametrize[0][1]))
+        for index in variants:
+            body = _make_test(fn, index, parametrize[0] if parametrize else None)
+            for condition, reason in skips:
+                body = unittest.skipIf(condition, reason)(body)
+            cls = type(name if index is None else f"{name}_{index}", (unittest.TestCase,), {"test_case": body})
+            suite.addTest(cls("test_case"))
+    return suite
 
 
 @pytest.mark.parametrize("name", ["iterationCount", "stateSize", "volumeSize"])
@@ -108,6 +355,175 @@ def test_documented_min_max_bind_the_documented_bounds():
 def test_generic_int_binds_zero_and_default_plus_one():
     spec = {"type": "int", "default": 3}
     assert _values("mode", spec) == [("min", 0), ("max", 4)]
+
+
+def test_named_member_default_sizes_the_variant_by_its_index():
+    # filter/channel and synth/osc2d spell their enum/member default as a
+    # shared-enum member name ("channel.r", "oscType.sine"), so the int() the
+    # matrix used to apply raises ValueError. The index the name stands for
+    # sizes the variant instead: r is the 0th channel, sine the 0th oscType.
+    assert _values("channel", {"type": "member", "default": "channel.r", "enum": "channel"}) == [
+        ("min", 0),
+        ("max", 1),
+    ]
+    assert _values("oscType", {"type": "member", "default": "oscType.sine", "enum": "oscType"}) == [
+        ("min", 0),
+        ("max", 1),
+    ]
+    # An empty inline choices dict is treated as absent, so the shared enum
+    # still spells the name; a shared enum the port's bundle omits but the
+    # oracle's record carries resolves the same way.
+    assert _values("channel", {"type": "member", "default": "channel.r", "enum": "channel", "choices": {}}) == [
+        ("min", 0),
+        ("max", 1),
+    ]
+    assert _values("channel", {"type": "member", "default": "channel.r"}, {"enum": "channel"}) == [
+        ("min", 0),
+        ("max", 1),
+    ]
+    # A non-zero shared-enum member sizes past the 0th member, not at it:
+    # SHARED_ENUMS["channel"] is r=0, g=1, b=2.
+    assert _values("channel", {"type": "member", "default": "channel.b", "enum": "channel"}) == [
+        ("min", 0),
+        ("max", 3),
+    ]
+    # An unspellable default keeps the defaultless fallback rather than raising.
+    assert _values("mode", {"type": "int", "default": "not-a-member"}) == [("min", 0), ("max", 1)]
+    # A name default on a type _coerce passes through verbatim (palette) has no
+    # index to resolve, so it takes the same fallback instead of raising.
+    assert _values("index", {"type": "palette", "default": "palette.brushedMetal"}) == [("min", 0), ("max", 1)]
+
+
+def test_last_member_default_stays_inside_the_declared_indexes():
+    # The default may be the *last* declared member (channel.a is index 3), so
+    # `base + 1` would bind index 4, which _coerce accepts as an out-of-enum
+    # number while no member declares it. The pair clamps to the declared set.
+    assert _values("channel", {"type": "member", "default": "channel.a", "enum": "channel"}) == [
+        ("min", 0),
+        ("max", 3),
+    ]
+    # A single-member enum has no interior pair to bind at all.
+    assert _values("mode", {"type": "member", "default": "mode.only", "choices": {"only": 0}}) == [("min", 0)]
+
+
+def test_member_variants_name_declared_indexes_for_any_numbering():
+    # An enum whose indexes do not start at 0 has no 0th member: the emit must
+    # name declared indexes only, and stay ordered. A `None` choice is a group
+    # heading and declares no member.
+    spec = {"type": "member", "default": "m.second", "choices": {"group": None, "first": 5, "second": 6, "third": 7}}
+    assert _values("m", spec) == [("min", 5), ("max", 7)]
+    assert _values("m", {"type": "member", "default": "m.first", "choices": {"group": None, "first": 5, "second": 6}}) == [
+        ("min", 5),
+        ("max", 6),
+    ]
+    # The shared-enum path has no inline choices, so it reaches the declared
+    # clamp: a default below the first declared index (negative here) must not
+    # bind the same member at both ends.
+    assert _values("m", {"type": "member", "enum": "channel", "default": -5}) == [("min", 0), ("max", 1)]
+    assert _values("channel", {"type": "member", "enum": "channel"}) == [("min", 0), ("max", 1)]
+    # Inline choices take the direct numeric path: the bounds span the set.
+    assert _values("m", {"type": "member", "choices": {"first": 5, "second": 6}}) == [
+        ("min", 5),
+        ("max", 6),
+    ]
+    assert _values("m", {"type": "member", "choices": {"first": 5, "second": 6, "third": 7}}) == [
+        ("min", 5),
+        ("max", 7),
+    ]
+    # A default sitting above every declared index still binds two distinct
+    # declared members.
+    assert _values("m", {"type": "member", "default": 99, "choices": {"first": 5, "second": 6, "third": 7}}) == [
+        ("min", 5),
+        ("max", 7),
+    ]
+
+
+def test_negative_int_default_without_bounds_does_not_invert_its_pair():
+    # An int default below zero with no documented bound has no 0th index; the
+    # pair must stay ordered rather than emitting min 0 > max -2.
+    assert _values("offset", {"type": "int", "default": -3}) == [("min", -4), ("max", -2)]
+    # A documented bound still wins over the default-derived fallback.
+    assert _values("offset", {"type": "int", "default": -3, "min": -8, "max": -1}) == [("min", -8), ("max", -1)]
+
+
+def test_every_catalog_member_variant_names_a_declared_index_and_stays_ordered():
+    # The catalog-wide form of both fixes: for every enum/member parameter no
+    # emitted bound may fall outside the declared index set, and no pair may be
+    # inverted. This is the class of bug the two cases above pin.
+    from noisemaker_cpu.renderer import _member_choices, _meta
+
+    stray, inverted = [], []
+    for eid, spec in _meta()["effects"].items():
+        for pname, pspec in spec["params"].items():
+            values = _values(pname, pspec, {})
+            if len(values) != 2:
+                continue
+            low, high = values[0][1], values[1][1]
+            # Only scalar numeric pairs are ordered; the vector pairs are
+            # direction extremes (vec3 [1, 0, 0] vs [0, 0, 1]) by design.
+            if isinstance(low, (int, float)) and isinstance(high, (int, float)) and not isinstance(low, bool):
+                if low > high:
+                    inverted.append((eid, pname, values))
+            choices = _member_choices(pspec) if pspec.get("type") in ("enum", "member") else {}
+            if choices and pspec.get("min") is None and pspec.get("max") is None:
+                allowed = {int(item) for item in choices.values() if isinstance(item, (int, float))}
+                for _label, value in values:
+                    if isinstance(value, int) and not isinstance(value, bool) and value not in allowed:
+                        stray.append((eid, pname, value, sorted(allowed)))
+    assert stray == []
+    assert inverted == []
+
+
+def test_every_catalog_variant_binds_and_stays_inside_its_choice_set():
+    # The invariant the matrix depends on for the whole catalog, not one case:
+    # every (parameter, bound) the matrix emits must be a value _coerce accepts
+    # on the port side, and a numeric enum/member variant must name a declared
+    # member. This is what the old `int(dflt or 0)` broke: it raised before any
+    # variant existed.
+    effects = _pmx._parity._meta()["effects"]
+    from noisemaker_cpu.renderer import _coerce
+
+    unbound, stray = [], []
+    for eid, spec in effects.items():
+        for pname, pspec in spec["params"].items():
+            values = _values(pname, pspec, {})
+            for label, value in values:
+                try:
+                    _coerce(pspec, value, pname)
+                except Exception as exc:  # noqa: BLE001 - any rejection is the bug
+                    unbound.append((eid, pname, label, value, repr(exc)))
+            choices = pspec.get("choices")
+            if pspec.get("type") not in ("enum", "member") or not isinstance(choices, dict) or not choices:
+                continue
+            declared = {int(item) for item in choices.values() if isinstance(item, (int, float))}
+            for label, value in values:
+                if value not in declared:
+                    stray.append((eid, pname, label, value, sorted(declared)))
+    assert unbound == []
+    assert stray == []
+
+
+def test_every_named_default_in_the_catalog_sizes_a_variant():
+    # The catalog invariant behind the case above: no declared name default may
+    # take the matrix down while it builds the whole-catalog case list.
+    effects = _pmx._parity._meta()["effects"]
+    named = sorted(
+        (eid, pname)
+        for eid, spec in effects.items()
+        for pname, pspec in spec["params"].items()
+        if isinstance(pspec.get("default"), str) and pspec.get("type") in ("int", "enum", "member", "palette")
+    )
+    assert named == [
+        ("filter/channel", "channel"),
+        ("filter/palette", "index"),
+        ("filter3d/palette3d", "index"),
+        ("synth/osc2d", "oscType"),
+    ]
+    for eid, pname in named:
+        spec = effects[eid]["params"][pname]
+        values = _values(pname, spec, {})
+        assert values, (eid, pname)
+        assert all(isinstance(value, int) for _label, value in values), (eid, pname, values)
 
 
 def _cache_entry(**over):
